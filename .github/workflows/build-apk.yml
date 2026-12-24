@@ -2,7 +2,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, build-17-gatt-diagnostics]
+    branches: [main, build-17-gatt-diagnostics, build-18-ble-timing-capture]
 permissions:
   contents: read
 jobs:
