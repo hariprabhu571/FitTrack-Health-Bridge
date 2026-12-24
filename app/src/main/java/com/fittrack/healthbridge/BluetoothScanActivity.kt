@@ -41,6 +41,12 @@ class BluetoothScanActivity : Activity() {
  private var lastCaptureReport = ""
  private var latestDecoded = "No verified weight decoded yet"
  private var decodedCount = 0
+ private var candidateWeightKg: Double? = null
+ private var candidateSinceMs = 0L
+ private var candidateLastMs = 0L
+ private var candidateSamples = 0
+ private var candidateSettled = false
+ private var distinctDecodedWeights = mutableSetOf<String>()
  private var captureStage = "ESTIMATED_IDLE"
  private var previousPayload: String? = null
  private var changeCount = 0
@@ -77,6 +83,8 @@ class BluetoothScanActivity : Activity() {
  private fun showCaptureReport() {
   val report = "HB-411 advertising capture (no GATT connection)\nAuto stages are packet-activity estimates, not verified scale state or weight.\nStage: " + captureStage +
    "\nDecoded: " + latestDecoded + "\nVerified decoded packets: " + decodedCount +
+   "\nCandidate: " + (candidateWeightKg?.let { "%.2f kg | repeated=%d | settled=%s | hardware stable NOT confirmed".format(Locale.US, it, candidateSamples, candidateSettled) } ?: "none") +
+   "\nDistinct decoded weights: " + distinctDecodedWeights.size +
    "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
    "\n\nRaw BLE advertising packets:\n" + diagnosticSamples.joinToString("\n\n")
@@ -213,6 +221,19 @@ class BluetoothScanActivity : Activity() {
      if (decoded.reading != null) {
       val reading = decoded.reading
       decodedCount++
+      val now = SystemClock.elapsedRealtime()
+      val key = "%.2f".format(Locale.US, reading.weightKg)
+      distinctDecodedWeights.add(key)
+      if (candidateWeightKg == null || kotlin.math.abs(candidateWeightKg!! - reading.weightKg) > 0.01 || now - candidateLastMs > 3000L) {
+       candidateWeightKg = reading.weightKg
+       candidateSinceMs = now
+       candidateSamples = 1
+       candidateSettled = false
+      } else {
+       candidateSamples++
+       candidateSettled = candidateSamples >= 5 && now - candidateSinceMs >= 2000L
+      }
+      candidateLastMs = now
       latestDecoded = "%.2f kg | stable=%s | status=%d | ADC=%d | alg=%d".format(Locale.US, reading.weightKg, reading.stable, reading.status, reading.adc, reading.algorithmId)
      } else if (decodedCount == 0) latestDecoded = decoded.reason
      if (diagnosticSamples.size < 250) {
@@ -271,6 +292,12 @@ class BluetoothScanActivity : Activity() {
   lastCaptureReport = ""
   latestDecoded = "No verified weight decoded yet"
   decodedCount = 0
+  candidateWeightKg = null
+  candidateSinceMs = 0L
+  candidateLastMs = 0L
+  candidateSamples = 0
+  candidateSettled = false
+  distinctDecodedWeights.clear()
   lastPayload = ""
   captureStage = "ESTIMATED_IDLE"
   previousPayload = null
