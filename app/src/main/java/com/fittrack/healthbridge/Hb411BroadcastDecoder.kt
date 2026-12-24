@@ -26,6 +26,7 @@ object Hb411BroadcastDecoder {
             manufacturer.add(value)
         }
         manufacturer.add(raw)
+        val sdkAvailable = runCatching { Class.forName("com.pinwang.ailinkble.AiLinkPwdUtil") }.isSuccess
         var validFrameFound = false
         for (candidate in manufacturer) {
             if (candidate.size < 20) continue
@@ -42,7 +43,8 @@ object Hb411BroadcastDecoder {
                 if (reading != null) return Result(reading, "Decoded LingYang frame")
             }
         }
-        return if (validFrameFound) Result(null, "Valid HB-411 encrypted frame; Elink decrypt library missing or payload rejected")
+        return if (validFrameFound && !sdkAvailable) Result(null, "Valid encrypted HB-411 frame; AiLinkPwdUtil SDK class NOT installed")
+        else if (validFrameFound) Result(null, "SDK present but decrypt or plaintext validation failed")
         else Result(null, "No checksum-valid CID 0x16 frame")
     }
 
