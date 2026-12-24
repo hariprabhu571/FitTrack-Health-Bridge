@@ -7,6 +7,7 @@ android {
  kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+ implementation("com.github.elinkthings:AILinkSecretAndroid:2.0.0")
  implementation("androidx.activity:activity-ktx:1.9.3")
  implementation("androidx.health.connect:connect-client:1.1.0")
  implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
