@@ -49,13 +49,15 @@ class BluetoothScanActivity : Activity() {
  }
  private fun showCaptureReport() {
   val report = "HB-411 advertising capture (no GATT connection)\nStage: " + captureStage +
-   "\nSamples: " + diagnosticSamples.size +
+   "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
    "\n\nRaw BLE advertising packets:\n" + diagnosticSamples.joinToString("\n\n")
   lastCaptureReport = report
   status.text = report
  }
  private var gatt: BluetoothGatt? = null
+ private var connectionStartedAt = 0L
+ private var connectionAttempt = 0
  private val cccd = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
  private val subscriptions = ArrayDeque<BluetoothGattCharacteristic>()
  private val measurementLog = mutableListOf<String>()
@@ -101,7 +103,8 @@ class BluetoothScanActivity : Activity() {
  private var lastRssi: Int? = null
  private val gattCallback = object : BluetoothGattCallback() {
   override fun onConnectionStateChange(g: BluetoothGatt, code: Int, state: Int) {
-   runOnUiThread { status.append("\nConnection state: $state, code: $code" + if (code == 147) " (GATT connection failed; exact cause unknown)" else "") }
+   val elapsed = SystemClock.elapsedRealtime() - connectionStartedAt
+   runOnUiThread { status.append("\nAttempt $connectionAttempt after ${elapsed}ms; Connection state: $state, code: $code" + if (code == 147) " (GATT connection failed; exact cause unknown)" else "") }
    if (code == BluetoothGatt.GATT_SUCCESS && state == BluetoothProfile.STATE_CONNECTED) {
     if (!g.discoverServices()) runOnUiThread { status.append("\nDiscovery could not start") }
    } else if (state == BluetoothProfile.STATE_DISCONNECTED || code != BluetoothGatt.GATT_SUCCESS) {
@@ -157,7 +160,9 @@ class BluetoothScanActivity : Activity() {
    gatt = null
    subscriptions.clear()
    measurementLog.clear()
-   status.text = "Connecting to HB-411... Keep scale awake."
+   connectionAttempt++
+   connectionStartedAt = SystemClock.elapsedRealtime()
+   status.text = "Connecting to HB-411... Attempt $connectionAttempt; keep scale awake."
    val device: BluetoothDevice = scannedScale ?: run { status.text = "Scan first to locate HB-411, then connect using the scanned device."; return }
    status.append("\nUsing scanned device: " + device.address + ", RSSI: " + lastRssi)
    gatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
@@ -175,7 +180,7 @@ class BluetoothScanActivity : Activity() {
    if (address.equals(scaleAddress, ignoreCase = true)) {
     if (diagnosticMode) {
      val raw = result.scanRecord?.bytes?.joinToString("") { "%02X".format(it.toInt() and 255) } ?: "none"
-     if (raw != lastPayload && diagnosticSamples.size < 40) {
+     if (diagnosticSamples.size < 250) {
       lastPayload = raw
       diagnosticSamples.add("[" + captureStage + "] +" + (SystemClock.elapsedRealtime() - captureStart) + "ms " + clockFormat.format(Date()) + " | RSSI " + result.rssi + " dBm | payload: " + raw)
      }
