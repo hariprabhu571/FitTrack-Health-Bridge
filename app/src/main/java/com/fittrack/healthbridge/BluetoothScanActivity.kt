@@ -26,6 +26,9 @@ import android.os.SystemClock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -33,6 +36,11 @@ import android.widget.TextView
 
 class BluetoothScanActivity : Activity() {
  private lateinit var status: TextView
+ private lateinit var ageInput: EditText
+ private lateinit var heightInput: EditText
+ private lateinit var sexInput: Spinner
+ private lateinit var compositionOutput: TextView
+ private var lastReading: Hb411BroadcastDecoder.Reading? = null
  private var scanning = false
  private var diagnosticMode = false
  private val diagnosticSamples = mutableListOf<String>()
@@ -99,7 +107,7 @@ class BluetoothScanActivity : Activity() {
    "\nLast hardware-confirmed stable weight: " + (lastHardwareStableKg?.let { "%.2f kg".format(Locale.US, it) } ?: "none") +
    "\nCompleted candidate (NOT hardware confirmed): " + (completedCandidateKg?.let { "%.2f kg".format(Locale.US, it) } ?: "none") +
    "\nCompletion packets without stable flag: $completionWithoutStableCount" +
-   "\nHealth Connect write: DISABLED (hardware stability unverified)" +
+   "\nHealth Connect write: DISABLED (manual validation stage)" +
    "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
    "\n\nRaw BLE advertising packets:\n" + diagnosticSamples.joinToString("\n\n")
@@ -236,6 +244,7 @@ class BluetoothScanActivity : Activity() {
      val decoded = Hb411BroadcastDecoder.decode(result.scanRecord)
      if (decoded.reading != null) {
       val reading = decoded.reading
+      lastReading = reading
       decodedCount++
       decodedStatusCounts[reading.status] = (decodedStatusCounts[reading.status] ?: 0) + 1
       val decision = measurementTracker.observe(reading.weightKg, reading.stable, reading.status)
@@ -278,6 +287,16 @@ class BluetoothScanActivity : Activity() {
   super.onCreate(savedInstanceState)
   val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,32,24,24) }
   layout.addView(TextView(this).apply { text = "HB-411 Bluetooth discovery (local only)"; textSize = 21f })
+  layout.addView(TextView(this).apply { text = "Manual body composition validation: enter profile details" })
+  ageInput = EditText(this).apply { hint = "Age (years)"; inputType = 2 }
+  heightInput = EditText(this).apply { hint = "Height (cm)"; inputType = 2 }
+  sexInput = Spinner(this).apply { adapter = ArrayAdapter(this@BluetoothScanActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Male", "Female")) }
+  layout.addView(ageInput)
+  layout.addView(heightInput)
+  layout.addView(sexInput)
+  layout.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
+  compositionOutput = TextView(this).apply { text = "Body composition: scan first, then calculate."; textSize = 17f }
+  layout.addView(compositionOutput)
   layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
   layout.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
   layout.addView(Button(this).apply { text = "Optional mark: Scale OFF"; setOnClickListener { markStage("OFF") } })
@@ -294,6 +313,23 @@ class BluetoothScanActivity : Activity() {
   status = TextView(this).apply { text = "Turn on Bluetooth and wake the scale before scanning."; textSize = 15f }
   layout.addView(status)
   setContentView(ScrollView(this).apply { addView(layout) })
+ }
+ private fun calculateComposition() {
+  val reading = lastReading ?: run { compositionOutput.text = "No decoded HB-411 reading. Capture advertising first."; return }
+  val age = ageInput.text.toString().toIntOrNull()
+  val height = heightInput.text.toString().toIntOrNull()
+  if (age == null || height == null || age !in 1..120 || height !in 80..250) {
+   compositionOutput.text = "Enter valid age (1–120) and height (80–250 cm)."
+   return
+  }
+  if (reading.adc !in 1..1000) {
+   compositionOutput.text = "Weight: %.2f kg. Impedance unavailable; body composition cannot be calculated.".format(Locale.US, reading.weightKg)
+   return
+  }
+  val sex = if (sexInput.selectedItemPosition == 0) Sex.Male else Sex.Female
+  val result = JinghuaweiAlgorithm.calculate(reading.weightKg, reading.adc, sex, age, height)
+  compositionOutput.text = if (result == null) "Invalid body composition inputs." else
+   "Weight: %.2f kg | ADC: %d | Algorithm ID: %d\\nBMI: %.1f\\nBody fat: %.1f%%\\nSubcutaneous fat: %.1f%%\\nVisceral fat index: %d\\nMuscle: %.1f%%\\nWater: %.1f%%\\nProtein: %.1f%%\\nBone mass: %.1f kg\\nBMR: %d kcal/day\\nBody age: %d\\n\\nThese values are estimated from weight, impedance and profile, not individually transmitted by the scale. Manual test only; nothing saved to Health Connect.".format(Locale.US, reading.weightKg, reading.adc, reading.algorithmId, result.bmi, result.bodyFatPercent, result.subcutaneousFatPercent, result.visceralFat, result.musclePercent, result.waterPercent, result.proteinPercent, result.boneMassKg, result.bmrKcal, result.bodyAge)
  }
  private fun scan() {
   val permissions = if (Build.VERSION.SDK_INT >= 31)
@@ -319,6 +355,8 @@ class BluetoothScanActivity : Activity() {
   hardwareStableTrueCount = 0
   hardwareStableFalseCount = 0
   measurementTracker.reset()
+  lastReading = null
+  compositionOutput.text = "Body composition: awaiting scale reading"
   lastHardwareStableKg = null
   completedCandidateKg = null
   completionWithoutStableCount = 0
