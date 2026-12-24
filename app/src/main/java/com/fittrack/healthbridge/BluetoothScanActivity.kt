@@ -133,7 +133,6 @@ class BluetoothScanActivity : Activity() {
     subscribeNext(g)
    }
   }
- }
  @Suppress("DEPRECATION")
  override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
   logMeasurement("NOTIFY ${characteristic.uuid}: ${hex(characteristic.value ?: byteArrayOf())}")
@@ -144,6 +143,7 @@ class BluetoothScanActivity : Activity() {
  override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, statusCode: Int) {
   logMeasurement("CCCD ${descriptor.characteristic.uuid}: status $statusCode")
   subscribeNext(g)
+ }
  }
  private fun connectScale() {
   if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
