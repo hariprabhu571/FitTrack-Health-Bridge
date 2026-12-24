@@ -16,10 +16,10 @@ import kotlin.math.sin
 class BodyModelActivity : Activity() {
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 30, 24, 30); setBackgroundColor(Color.rgb(13,21,31)) }
-  root.addView(TextView(this).apply { text = "Interactive body view"; textSize = 25f; setTextColor(Color.WHITE) })
-  root.addView(TextView(this).apply { text = "Drag to rotate · Pinch to zoom · Tap a region\nIllustrative model only; the scale cannot measure regional fat."; textSize = 14f; setTextColor(Color.LTGRAY) })
-  val info = TextView(this).apply { text = "Select a body region"; textSize = 17f; setTextColor(Color.rgb(110,220,193)) }
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 30, 24, 30); setBackgroundColor(FitTrackTheme.palette(this@BodyModelActivity).background) }
+  root.addView(TextView(this).apply { text = "Interactive body view"; textSize = 25f; setTextColor(FitTrackTheme.palette(this@BodyModelActivity).text) })
+  root.addView(TextView(this).apply { text = "Drag to rotate · Pinch to zoom · Tap a region\nIllustrative model only; the scale cannot measure regional fat."; textSize = 14f; setTextColor(FitTrackTheme.palette(this@BodyModelActivity).secondaryText) })
+  val info = TextView(this).apply { text = "Select a body region"; textSize = 17f; setTextColor(FitTrackTheme.palette(this@BodyModelActivity).accent) }
   root.addView(BodyView(info), LinearLayout.LayoutParams(-1, 0, 1f))
   root.addView(info)
   setContentView(root)
@@ -60,11 +60,11 @@ class BodyModelActivity : Activity() {
     val zEdge=project(part.x,part.y,part.z+part.rz)
     val radiusX=kotlin.math.hypot(a.first-x,zEdge.first-x).coerceAtLeast(5f)
     val radiusY=kotlin.math.abs(b.second-y).coerceAtLeast(5f)
-    p.color=if(part.name==selectedName) Color.rgb(100,205,185) else Color.rgb(43,100,113); p.style=Paint.Style.FILL
-    p.shader=android.graphics.RadialGradient(x-radiusX*.3f,y-radiusY*.25f,maxOf(radiusX,radiusY),p.color,Color.rgb(20,45,58),android.graphics.Shader.TileMode.CLAMP)
+    p.color=if(part.name==selectedName) FitTrackTheme.palette(this@BodyModelActivity).accent else FitTrackTheme.palette(this@BodyModelActivity).elevated; p.style=Paint.Style.FILL
+    p.shader=android.graphics.RadialGradient(x-radiusX*.3f,y-radiusY*.25f,maxOf(radiusX,radiusY),p.color,FitTrackTheme.palette(this@BodyModelActivity).surface,android.graphics.Shader.TileMode.CLAMP)
     canvas.drawOval(x-radiusX,y-radiusY,x+radiusX,y+radiusY,p)
     p.shader=null
-    p.color=Color.rgb(110,220,193);p.style=Paint.Style.STROKE;p.strokeWidth=3f
+    p.color=FitTrackTheme.palette(this@BodyModelActivity).accent;p.style=Paint.Style.STROKE;p.strokeWidth=3f
     canvas.drawOval(x-radiusX,y-radiusY,x+radiusX,y+radiusY,p)
     p.style=Paint.Style.FILL
    }
