@@ -2,7 +2,7 @@ name: Android validation
 
 on:
   push:
-    branches: [fix/hb411-stability-validation]
+    branches: [main]
   workflow_dispatch:
 
 jobs:
