@@ -297,6 +297,8 @@ class BluetoothScanActivity : Activity() {
   layout.addView(ageInput)
   layout.addView(heightInput)
   layout.addView(sexInput)
+  restoreProfile()
+  layout.addView(Button(this).apply { text = "Save profile"; setOnClickListener { saveProfile() } })
   layout.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
   compositionOutput = TextView(this).apply { text = "Body composition: scan first, then calculate."; textSize = 17f }
   layout.addView(compositionOutput)
@@ -322,6 +324,25 @@ class BluetoothScanActivity : Activity() {
   layout.addView(status)
   setContentView(ScrollView(this).apply { addView(layout) })
  }
+ private fun restoreProfile() {
+  val prefs = getSharedPreferences("hb411_profile", Context.MODE_PRIVATE)
+  if (prefs.contains("age")) ageInput.setText(prefs.getInt("age", 0).toString())
+  if (prefs.contains("height")) heightInput.setText(prefs.getInt("height", 0).toString())
+  sexInput.setSelection(prefs.getInt("sex", 0).coerceIn(0, 1))
+ }
+ private fun saveProfile(): Boolean {
+  val age = ageInput.text.toString().toIntOrNull()
+  val height = heightInput.text.toString().toIntOrNull()
+  if (age == null || age !in 1..120 || height == null || height !in 80..250) {
+   Toast.makeText(this, "Enter valid age and height first.", Toast.LENGTH_SHORT).show()
+   return false
+  }
+  getSharedPreferences("hb411_profile", Context.MODE_PRIVATE).edit()
+   .putInt("age", age).putInt("height", height)
+   .putInt("sex", sexInput.selectedItemPosition).apply()
+  Toast.makeText(this, "Profile saved on this phone.", Toast.LENGTH_SHORT).show()
+  return true
+ }
  private fun calculateComposition(autoSave: Boolean = false) {
   val reading = lastReading ?: run { compositionOutput.text = "No decoded HB-411 reading. Capture advertising first."; return }
   val age = ageInput.text.toString().toIntOrNull()
@@ -335,6 +356,9 @@ class BluetoothScanActivity : Activity() {
    return
   }
   val sex = if (sexInput.selectedItemPosition == 0) Sex.Male else Sex.Female
+  getSharedPreferences("hb411_profile", Context.MODE_PRIVATE).edit()
+   .putInt("age", age).putInt("height", height)
+   .putInt("sex", sexInput.selectedItemPosition).apply()
   val result = JinghuaweiAlgorithm.calculate(reading.weightKg, reading.adc, sex, age, height)
   compositionOutput.text = if (result == null) "Invalid body composition inputs." else
    "Weight: %.2f kg | ADC: %d | Algorithm ID: %d\nBMI: %.1f\nBody fat: %.1f%%\nSubcutaneous fat: %.1f%%\nVisceral fat index: %d\nMuscle: %.1f%%\nWater: %.1f%%\nProtein: %.1f%%\nBone mass: %.1f kg\nBMR: %d kcal/day\nBody age: %d\n\nThese values are estimated from weight, impedance and profile, not individually transmitted by the scale. Estimates calculated from scale impedance and profile.".format(Locale.US, reading.weightKg, reading.adc, reading.algorithmId, result.bmi, result.bodyFatPercent, result.subcutaneousFatPercent, result.visceralFat, result.musclePercent, result.waterPercent, result.proteinPercent, result.boneMassKg, result.bmrKcal, result.bodyAge)
