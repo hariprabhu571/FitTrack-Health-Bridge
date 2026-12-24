@@ -2,7 +2,7 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, build-17-gatt-diagnostics, build-18-ble-timing-capture, build-19-auto-capture]
+    branches: [main, build-17-gatt-diagnostics, build-18-ble-timing-capture, build-19-auto-capture, build-21-ailink-decoder]
 permissions:
   contents: read
 jobs:
