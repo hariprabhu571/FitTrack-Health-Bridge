@@ -45,6 +45,9 @@ class BluetoothScanActivity : Activity() {
  private val decodedStatusCounts = sortedMapOf<Int, Int>()
  private var hardwareStableTrueCount = 0
  private var hardwareStableFalseCount = 0
+ private var lastHardwareStableKg: Double? = null
+ private var completedCandidateKg: Double? = null
+ private var completionWithoutStableCount = 0
  private var candidateWeightKg: Double? = null
  private var candidateSinceMs = 0L
  private var candidateLastMs = 0L
@@ -92,6 +95,9 @@ class BluetoothScanActivity : Activity() {
    "\nUnique advertising payloads: " + uniquePayloads.size +
    "\nDecoded status counts: " + decodedStatusCounts.entries.joinToString { "${it.key}=${it.value}" } +
    "\nDecoded hardware stable flags: true=$hardwareStableTrueCount, false=$hardwareStableFalseCount" +
+   "\nLast hardware-confirmed stable weight: " + (lastHardwareStableKg?.let { "%.2f kg".format(Locale.US, it) } ?: "none") +
+   "\nCompleted candidate (NOT hardware confirmed): " + (completedCandidateKg?.let { "%.2f kg".format(Locale.US, it) } ?: "none") +
+   "\nCompletion packets without stable flag: $completionWithoutStableCount" +
    "\nHealth Connect write: DISABLED (hardware stability unverified)" +
    "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
@@ -231,7 +237,14 @@ class BluetoothScanActivity : Activity() {
       val reading = decoded.reading
       decodedCount++
       decodedStatusCounts[reading.status] = (decodedStatusCounts[reading.status] ?: 0) + 1
-      if (reading.stable) hardwareStableTrueCount++ else hardwareStableFalseCount++
+      if (reading.stable) {
+       hardwareStableTrueCount++
+       lastHardwareStableKg = reading.weightKg
+      } else hardwareStableFalseCount++
+      if (reading.status == 255) {
+       completedCandidateKg = reading.weightKg
+       if (!reading.stable) completionWithoutStableCount++
+      }
       val now = SystemClock.elapsedRealtime()
       val key = "%.2f".format(Locale.US, reading.weightKg)
       distinctDecodedWeights.add(key)
@@ -307,6 +320,9 @@ class BluetoothScanActivity : Activity() {
   decodedStatusCounts.clear()
   hardwareStableTrueCount = 0
   hardwareStableFalseCount = 0
+  lastHardwareStableKg = null
+  completedCandidateKg = null
+  completionWithoutStableCount = 0
   candidateWeightKg = null
   candidateSinceMs = 0L
   candidateLastMs = 0L
