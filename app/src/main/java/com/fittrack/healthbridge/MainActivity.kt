@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
   layout.addView(Button(this).apply { text = "Body measurements"; setOnClickListener { startActivity(Intent(this@MainActivity, BodyMeasurementsActivity::class.java)) } })
   output = TextView(this).apply { text = "Nothing uploaded. Grant access to check records."; textSize = 17f }
   layout.addView(output)
+  layout.addView(FitTrackBottomNav.create(this))
   setContentView(ScrollView(this).apply { addView(layout) })
  }
  private fun checkRecords() {
