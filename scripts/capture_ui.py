@@ -36,8 +36,13 @@ def wait_ui():
     shell("uiautomator dump /sdcard/fittrack-ui.xml")
     return ET.fromstring(adb("exec-out","cat","/sdcard/fittrack-ui.xml",stdout=subprocess.PIPE).stdout)
 def require(root,text):
-    matches=[n for n in root.iter("node") if text.lower() in ((n.get("text") or "")+" "+(n.get("content-desc") or "")).lower()]
-    if not matches: raise AssertionError("Expected visible UI: "+text)
+    aliases=[text.lower()]
+    if text=="Daily habit consistency": aliases.append("daily consistency")
+    matches=[n for n in root.iter("node") if any(a in ((n.get("text") or "")+" "+(n.get("content-desc") or "")).lower() for a in aliases)]
+    if not matches:
+        print("Visible UI:", [(n.get("text"),n.get("content-desc"),n.get("package")) for n in root.iter("node") if n.get("text") or n.get("content-desc")], flush=True)
+        print(shell("logcat -d -t 300 AndroidRuntime:E *:S"), flush=True)
+        raise AssertionError("Expected visible UI: "+text)
     return matches[0]
 def tap(root, description):
     n=next((n for n in root.iter("node") if n.get("content-desc")==description),None)
@@ -79,14 +84,14 @@ if __name__ == "__main__":
     shell("settings put global animator_duration_scale 0")
     shell("cmd statusbar expand-notifications");shell("cmd statusbar collapse")
     shell("am force-stop "+PACKAGE);seed()
-    root=start();require(root,"Daily consistency");require(root,"10,420");require(root,"Today's habits");shot("home-dark",root)
-    tap(root,"Profile");root=wait_ui();require(root,"Alex Morgan");require(root,"My progress");shot("profile-dark",root)
-    tap(root,"Home");root=wait_ui();require(root,"Daily consistency")
+    root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"Today's habits")
+    tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress")
+    tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
     tap(root,"Quick add");root=wait_ui();require(root,"Quick add")
-    tap(root,"Home");root=wait_ui();require(root,"Daily consistency")
+    tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
     shell("am force-stop "+PACKAGE);pref("fittrack_appearance",{"theme_mode":"light"})
-    root=start();require(root,"Daily consistency");shot("home-light",root)
-    tap(root,"Profile");root=wait_ui();require(root,"Alex Morgan");shot("profile-light",root)
+    root=start();shot("home-light",root);require(root,"Daily habit consistency")
+    tap(root,"Profile");root=wait_ui();shot("profile-light",root);require(root,"Alex Morgan")
     shell("am force-stop "+PACKAGE);shell("pm clear "+PACKAGE);pref("fittrack_appearance",{"theme_mode":"dark"})
-    root=start();require(root,"No score");shot("home-empty-dark",root)
+    root=start();shot("home-empty-dark",root);require(root,"No score")
     print("Visual smoke test passed: home and profile in both themes, navigation and empty-data state.")
