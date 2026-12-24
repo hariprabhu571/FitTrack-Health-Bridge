@@ -20,6 +20,7 @@ class BodyMeasurementsActivity : Activity() {
  private lateinit var summary: TextView
 
  override fun onCreate(savedInstanceState: Bundle?) {
+  if(FitTrackTheme.isDark(this)) setTheme(android.R.style.Theme_Material_NoActionBar)
   super.onCreate(savedInstanceState)
   val root = LinearLayout(this).apply {
    orientation = LinearLayout.VERTICAL
@@ -48,7 +49,7 @@ class BodyMeasurementsActivity : Activity() {
    root.addView(TextView(this).apply { text = label; textSize = 15f; setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).text) })
    val input = EditText(this).apply {
     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-    setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+    setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).text); setHintTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).secondaryText)
     hint = "Optional"
     val saved = prefs.getFloat(key, 0f)
     if (saved > 0f) setText(saved.toString())
@@ -59,7 +60,7 @@ class BodyMeasurementsActivity : Activity() {
   summary = TextView(this).apply { textSize = 16f; setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).accent); setPadding(0, 24, 0, 24) }
   root.addView(Button(this).apply { text = "Save measurements"; setOnClickListener { save() } })
   root.addView(summary)
-  heading("Body map information is illustrative. A tape measure cannot identify fat in individual body regions.", 13f, Color.LTGRAY)
+  heading("Body map information is illustrative. A tape measure cannot identify fat in individual body regions.", 13f, FitTrackTheme.palette(this).secondaryText)
   showSummary()
   root.addView(FitTrackBottomNav.create(this))
   setContentView(ScrollView(this).apply { addView(root) })
@@ -91,3 +92,4 @@ class BodyMeasurementsActivity : Activity() {
   summary.text = prefix + "Waist-to-hip ratio: " + ratio + "\nThis is a measurement ratio, not a regional body-fat reading."
  }
 }
+

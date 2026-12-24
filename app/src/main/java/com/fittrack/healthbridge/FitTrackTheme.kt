@@ -73,6 +73,7 @@ object FitTrackTheme {
         }
 
     fun fadeIn(view: View, durationMs: Long = 220L) {
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) { view.alpha = 1f; return }
         view.alpha = 0f
         view.animate().alpha(1f).setDuration(durationMs).start()
     }
@@ -81,3 +82,4 @@ object FitTrackTheme {
         view.setTextColor(if (secondary) palette.secondaryText else palette.text)
     }
 }
+

@@ -1,0 +1,187 @@
+package com.fittrack.healthbridge
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
+import java.util.UUID
+
+/** Habit history is independent of the legacy scale history: edits never overwrite measurements. */
+object FitTrackHabits {
+    const val PREFS = "fittrack_habits"
+    private const val HABITS = "items"
+    private const val LOGS = "logs"
+    enum class Mode(val label: String, val unit: String) {
+        MANUAL("Manual checkbox", "checks"), STEPS("Steps", "steps"),
+        SLEEP("Sleep", "hours"), WEIGHT("Weight measurement", "readings"),
+        PROTEIN("Protein", "g"), CALORIES("Nutrition calories", "kcal"),
+        WATER("Hydration", "L"), EXERCISE("Exercise", "min")
+    }
+    enum class Status { COMPLETE, MISSED, NO_DATA, FUTURE, UNSCHEDULED, PENDING }
+    data class Habit(
+        val id: String = UUID.randomUUID().toString(),
+        val name: String,
+        val description: String = "",
+        val icon: String = "✓",
+        val mode: Mode = Mode.MANUAL,
+        val target: Double = 1.0,
+        val weeklyTarget: Int = 0,
+        val weekdays: Set<Int> = (1..7).toSet(),
+        val created: LocalDate = LocalDate.now(),
+        val archived: Boolean = false,
+        val reminder: String = ""
+    )
+    data class DailyItem(val id: String, val name: String, val status: Status, val mode: Mode)
+    data class Summary(val complete: Int, val missed: Int, val unknown: Int, val current: Int, val best: Int) {
+        val percentage: Int? get() = if (complete + missed == 0) null else (100.0 * complete / (complete + missed)).toInt()
+    }
+    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun array(raw: String?) = runCatching { JSONArray(raw ?: "[]") }.getOrDefault(JSONArray())
+    private fun obj(raw: String?) = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+    fun list(c: Context): List<Habit> {
+        val a = array(prefs(c).getString(HABITS, null))
+        return (0 until a.length()).mapNotNull { i ->
+            runCatching {
+                val j = a.getJSONObject(i)
+                val d = j.optJSONArray("weekdays")
+                val days = if (d == null) (1..7).toSet() else (0 until d.length()).map { d.getInt(it) }.filter { it in 1..7 }.toSet()
+                Habit(j.getString("id"), j.getString("name"), j.optString("description"),
+                    j.optString("icon", "✓"), Mode.valueOf(j.optString("mode", "MANUAL")),
+                    j.optDouble("target", 1.0), j.optInt("weeklyTarget", 0), days,
+                    LocalDate.parse(j.getString("created")), j.optBoolean("archived"),
+                    j.optString("reminder"))
+            }.getOrNull()
+        }
+    }
+    private fun write(c: Context, h: List<Habit>) {
+        val a = JSONArray()
+        h.forEach { item ->
+            a.put(JSONObject().put("id", item.id).put("name", item.name)
+                .put("description", item.description).put("icon", item.icon)
+                .put("mode", item.mode.name).put("target", item.target)
+                .put("weeklyTarget", item.weeklyTarget).put("weekdays", JSONArray(item.weekdays.sorted()))
+                .put("created", item.created.toString()).put("archived", item.archived)
+                .put("reminder", item.reminder))
+        }
+        prefs(c).edit().putString(HABITS, a.toString()).apply()
+    }
+    fun save(c: Context, h: Habit) {
+        require(h.name.isNotBlank() && h.target.isFinite() && h.target > 0 && h.weekdays.isNotEmpty())
+        require(h.weeklyTarget in 0..h.weekdays.size)
+        val all = list(c)
+        write(c, if (all.any { it.id == h.id }) all.map { if (it.id == h.id) h else it } else all + h)
+    }
+    fun delete(c: Context, id: String) {
+        write(c, list(c).filterNot { it.id == id })
+        val log = obj(prefs(c).getString(LOGS, null))
+        log.remove(id)
+        prefs(c).edit().putString(LOGS, log.toString()).apply()
+    }
+    fun setManual(c: Context, h: Habit, date: LocalDate, status: Status) {
+        require(h.mode == Mode.MANUAL && !date.isAfter(LocalDate.now()) && !date.isBefore(h.created) && date.dayOfWeek.value in h.weekdays)
+        val all = obj(prefs(c).getString(LOGS, null))
+        val log = all.optJSONObject(h.id) ?: JSONObject()
+        when (status) {
+            Status.COMPLETE, Status.MISSED -> log.put(date.toString(), status.name)
+            else -> log.remove(date.toString())
+        }
+        all.put(h.id, log)
+        prefs(c).edit().putString(LOGS, all.toString()).apply()
+    }
+    /** Reads a snapshot once; calendar rendering never repeatedly parses preferences per day. */
+    class Snapshot(c: Context) {
+        private val logs = obj(prefs(c).getString(LOGS, null))
+        private val synced = obj(c.getSharedPreferences("fittrack_sync", Context.MODE_PRIVATE).getString("days", null))
+        private val manualLogs = FitTrackData(c).logs().groupBy { it.date }
+        private val localWeights = c.getSharedPreferences("hb411_history", Context.MODE_PRIVATE)
+            .getString("records", "").orEmpty().lineSequence()
+            .mapNotNull { line -> runCatching { LocalDate.parse(line.take(10)) }.getOrNull()
+                ?.takeIf { Regex("""\|\s*[0-9.]+ kg""").containsMatchIn(line) } }
+            .groupingBy { it }.eachCount()
+        fun value(h: Habit, date: LocalDate): Double? {
+            val day = synced.optJSONObject(date.toString())
+            val key = when (h.mode) {
+                Mode.STEPS -> "steps"
+                Mode.SLEEP -> "sleepHours"
+                Mode.PROTEIN -> "protein"
+                Mode.CALORIES -> "calories"
+                Mode.WATER -> "water"
+                Mode.EXERCISE -> "exerciseMinutes"
+                Mode.WEIGHT -> return if ((localWeights[date] ?: 0) > 0 || (day?.optDouble("weight", Double.NaN)?.takeIf { it.isFinite() && it > 0 } != null) || manualLogs[date.toString()].orEmpty().any { it.values["manualWeight"]?.let { v -> v.isFinite() && v > 0 } == true }) 1.0 else null
+                Mode.MANUAL -> return null
+            }
+            return day?.optDouble(key, Double.NaN)?.takeIf { it.isFinite() && it >= 0 }
+                ?: manualLogs[date.toString()].orEmpty().mapNotNull { it.values[key]?.takeIf { v -> v.isFinite() && v >= 0 } }.takeIf { it.isNotEmpty() }?.sum()
+        }
+        fun status(h: Habit, date: LocalDate, today: LocalDate = LocalDate.now()): Status {
+            var observed = value(h, date)
+            // A partial historical day cached before midnight cannot establish failure.
+            // Manual meal/exercise logs likewise may be incomplete, so only completed targets count.
+            if (date < today && observed != null && observed < h.target && h.mode != Mode.MANUAL && h.mode != Mode.WEIGHT) {
+                val key = when (h.mode) {
+                    Mode.STEPS -> "steps"; Mode.SLEEP -> "sleepHours"; Mode.PROTEIN -> "protein"
+                    Mode.CALORIES -> "calories"; Mode.WATER -> "water"; Mode.EXERCISE -> "exerciseMinutes"
+                    else -> ""
+                }
+                val day = synced.optJSONObject(date.toString())
+                val updated = day?.optLong(key + "UpdatedAt", 0L) ?: 0L
+                val endOfDay = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                if (updated < endOfDay) observed = null
+            }
+            return evaluate(date, today, h.created, h.weekdays, h.mode, h.target,
+                logs.optJSONObject(h.id)?.optString(date.toString()), observed)
+        }
+    }
+    /** No-data is neither success nor failure; only a valid observation or explicit manual mark counts. */
+    fun evaluate(date: LocalDate, today: LocalDate, created: LocalDate, weekdays: Set<Int>,
+                 mode: Mode, target: Double, manual: String?, observed: Double?): Status {
+        if (date.isAfter(today)) return Status.FUTURE
+        if (date.isBefore(created) || date.dayOfWeek.value !in weekdays) return Status.UNSCHEDULED
+        if (mode == Mode.MANUAL) return when (manual) {
+            Status.COMPLETE.name -> Status.COMPLETE
+            Status.MISSED.name -> Status.MISSED
+            else -> if (date == today) Status.PENDING else Status.NO_DATA
+        }
+        if (observed == null || !observed.isFinite() || observed < 0) return Status.NO_DATA
+        if (observed >= target) return Status.COMPLETE
+        return if (date == today) Status.PENDING else Status.MISSED
+    }
+    fun summarize(states: List<Status>): Summary {
+        var running = 0
+        var best = 0
+        for (s in states) {
+            when (s) {
+                Status.COMPLETE -> { running++; best = maxOf(best, running) }
+                Status.UNSCHEDULED, Status.FUTURE -> Unit
+                else -> running = 0
+            }
+        }
+        // A still-open day cannot break a current streak before the end of that day.
+        val current = states.dropLastWhile { it == Status.PENDING || it == Status.FUTURE || it == Status.UNSCHEDULED }
+            .asReversed().takeWhile { it == Status.COMPLETE || it == Status.UNSCHEDULED }
+            .count { it == Status.COMPLETE }
+        return Summary(states.count { it == Status.COMPLETE }, states.count { it == Status.MISSED },
+            states.count { it == Status.NO_DATA || it == Status.PENDING }, current, best)
+    }
+    fun todayItems(c: Context): List<DailyItem> {
+        val today = LocalDate.now()
+        val s = Snapshot(c)
+        return list(c).filter { !it.archived && today.dayOfWeek.value in it.weekdays && !today.isBefore(it.created) }
+            .map { DailyItem(it.id, it.name, s.status(it, today), it.mode) }
+    }
+    fun todaySummary(c: Context): String {
+        val items = todayItems(c)
+        return if (items.isEmpty()) "No habits scheduled today" else "${items.count { it.status == Status.COMPLETE }} / ${items.size} completed"
+    }
+    fun toggleToday(c: Context, id: String) {
+        val h = list(c).firstOrNull { it.id == id && !it.archived && it.mode == Mode.MANUAL } ?: return
+        val today = LocalDate.now()
+        if (today.dayOfWeek.value !in h.weekdays || today.isBefore(h.created)) return
+        val status = Snapshot(c).status(h, today)
+        setManual(c, h, today, if (status == Status.COMPLETE) Status.PENDING else Status.COMPLETE)
+    }
+    fun weekRange(today: LocalDate): LocalDate = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+}
