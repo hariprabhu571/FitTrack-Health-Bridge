@@ -2,6 +2,10 @@ package com.fittrack.healthbridge
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -206,6 +210,12 @@ class BluetoothScanActivity : Activity() {
   layout.addView(Button(this).apply { text = "Mark: Scale ON"; setOnClickListener { markStage("ON") } })
   layout.addView(Button(this).apply { text = "Mark: Weight stable"; setOnClickListener { markStage("STABLE") } })
   layout.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
+  layout.addView(Button(this).apply { text = "Copy full diagnostic report"; setOnClickListener {
+   val report = if (lastCaptureReport.isNotBlank()) lastCaptureReport else status.text.toString()
+   val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+   clipboard.setPrimaryClip(ClipData.newPlainText("HB-411 diagnostics", report))
+   Toast.makeText(this@BluetoothScanActivity, "Report copied", Toast.LENGTH_SHORT).show()
+  } })
   layout.addView(Button(this).apply { text = "Disconnect scale"; setOnClickListener { gatt?.disconnect(); gatt?.close(); gatt = null; status.text = "Disconnected." } })
   status = TextView(this).apply { text = "Turn on Bluetooth and wake the scale before scanning."; textSize = 15f }
   layout.addView(status)
