@@ -48,19 +48,11 @@ object Hb411BroadcastDecoder {
 
     private fun decryptLingYang(ciphertext: ByteArray): ByteArray? {
         // Optional runtime SDK bridge; avoid a hard compile-time dependency.
-        val names = listOf(
-            "com.pinwang.ailinkble.AiLinkPwdUtil",
-            "com.elinkthings.ailinksecretlib.AiLinkBleCheckUtil"
-        )
-        for (name in names) {
-            val plain = runCatching {
-                val cls = Class.forName(name)
-                val method = cls.getMethod("decryptLingYang", ByteArray::class.java)
-                method.invoke(null, ciphertext) as? ByteArray
-            }.getOrNull()
-            if (plain != null) return plain
-        }
-        return null
+        return runCatching {
+            val cls = Class.forName("com.pinwang.ailinkble.AiLinkPwdUtil")
+            val method = cls.getMethod("decryptLingYang", ByteArray::class.java)
+            method.invoke(null, ciphertext) as? ByteArray
+        }.getOrNull()
     }
 
     private fun parsePlain(bytes: ByteArray): Reading? {
