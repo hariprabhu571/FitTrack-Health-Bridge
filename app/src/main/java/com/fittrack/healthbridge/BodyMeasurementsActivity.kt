@@ -61,6 +61,7 @@ class BodyMeasurementsActivity : Activity() {
   root.addView(summary)
   heading("Body map information is illustrative. A tape measure cannot identify fat in individual body regions.", 13f, Color.LTGRAY)
   showSummary()
+  root.addView(FitTrackBottomNav.create(this))
   setContentView(ScrollView(this).apply { addView(root) })
  }
 
