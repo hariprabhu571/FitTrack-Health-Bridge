@@ -22,6 +22,7 @@ class BodyModelActivity : Activity() {
   val info = TextView(this).apply { text = "Select a body region"; textSize = 17f; setTextColor(FitTrackTheme.palette(this@BodyModelActivity).accent) }
   root.addView(BodyView(info), LinearLayout.LayoutParams(-1, 0, 1f))
   root.addView(info)
+  root.addView(FitTrackBottomNav.create(this))
   setContentView(root)
  }
  private data class Part(val name:String,val x:Float,val y:Float,val z:Float,val rx:Float,val ry:Float,val rz:Float)
