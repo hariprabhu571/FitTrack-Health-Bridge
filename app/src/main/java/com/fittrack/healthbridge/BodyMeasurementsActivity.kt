@@ -24,9 +24,9 @@ class BodyMeasurementsActivity : Activity() {
   val root = LinearLayout(this).apply {
    orientation = LinearLayout.VERTICAL
    setPadding(40, 48, 40, 48)
-   setBackgroundColor(Color.rgb(15, 22, 32))
+   setBackgroundColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).background)
   }
-  fun heading(value: String, size: Float, color: Int = Color.WHITE) {
+  fun heading(value: String, size: Float, color: Int = FitTrackTheme.palette(this).text) {
    root.addView(TextView(this).apply {
     text = value; textSize = size; setTextColor(color)
     if (size >= 22f) setTypeface(null, Typeface.BOLD)
@@ -34,7 +34,7 @@ class BodyMeasurementsActivity : Activity() {
    })
   }
   heading("Body measurements", 27f)
-  heading("Track your measurements over time. All values stay on this phone.", 14f, Color.LTGRAY)
+  heading("Track your measurements over time. All values stay on this phone.", 14f, FitTrackTheme.palette(this).secondaryText)
   val items = listOf(
    "waist" to "Waist circumference (cm)",
    "hip" to "Hip circumference (cm)",
@@ -45,7 +45,7 @@ class BodyMeasurementsActivity : Activity() {
    "thigh" to "Thigh circumference (cm)"
   )
   items.forEach { (key, label) ->
-   root.addView(TextView(this).apply { text = label; textSize = 15f; setTextColor(Color.WHITE) })
+   root.addView(TextView(this).apply { text = label; textSize = 15f; setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).text) })
    val input = EditText(this).apply {
     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
     setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
@@ -56,7 +56,7 @@ class BodyMeasurementsActivity : Activity() {
    fields[key] = input
    root.addView(input)
   }
-  summary = TextView(this).apply { textSize = 16f; setTextColor(Color.rgb(142, 216, 197)); setPadding(0, 24, 0, 24) }
+  summary = TextView(this).apply { textSize = 16f; setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).accent); setPadding(0, 24, 0, 24) }
   root.addView(Button(this).apply { text = "Save measurements"; setOnClickListener { save() } })
   root.addView(summary)
   heading("Body map information is illustrative. A tape measure cannot identify fat in individual body regions.", 13f, Color.LTGRAY)
