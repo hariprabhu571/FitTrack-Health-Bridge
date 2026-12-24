@@ -3,6 +3,11 @@ package com.fittrack.healthbridge
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.pm.PackageManager
@@ -18,6 +23,49 @@ import android.widget.TextView
 class BluetoothScanActivity : Activity() {
  private lateinit var status: TextView
  private var scanning = false
+
+ private var gatt: BluetoothGatt? = null
+ private val scaleAddress = "FF:FF:00:20:15:EC"
+ private val gattCallback = object : BluetoothGattCallback() {
+  override fun onConnectionStateChange(g: BluetoothGatt, code: Int, state: Int) {
+   runOnUiThread { status.append("\nConnection state: $state, code: $code") }
+   if (code == BluetoothGatt.GATT_SUCCESS && state == BluetoothProfile.STATE_CONNECTED) {
+    if (!g.discoverServices()) runOnUiThread { status.append("\nDiscovery could not start") }
+   } else if (state == BluetoothProfile.STATE_DISCONNECTED || code != BluetoothGatt.GATT_SUCCESS) {
+    g.close()
+    if (gatt === g) gatt = null
+   }
+  }
+  override fun onServicesDiscovered(g: BluetoothGatt, code: Int) {
+   val report = if (code != BluetoothGatt.GATT_SUCCESS) "Discovery failed: $code" else
+    g.services.joinToString("\n\n") { service ->
+     "Service: SERVICE_UUID\n".replace("SERVICE_UUID", service.uuid.toString()) + service.characteristics.joinToString("\n") { ch ->
+      val flags = mutableListOf<String>()
+      if (ch.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) flags.add("READ")
+      if (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) flags.add("NOTIFY")
+      if (ch.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) flags.add("INDICATE")
+      if (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) flags.add("WRITE")
+      "  Characteristic: " + ch.uuid.toString() + " [" + flags.joinToString() + "]"
+     }
+    }
+   runOnUiThread { status.text = "HB-411 GATT discovery\n\n$report\n\nNo measurement data was read or transmitted." }
+  }
+ }
+ private fun connectScale() {
+  if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+   requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 102)
+   return
+  }
+  val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
+  if (adapter == null || !adapter.isEnabled) { status.text = "Enable Bluetooth first."; return }
+  try {
+   gatt?.close()
+   status.text = "Connecting to HB-411... Keep scale awake."
+   val device: BluetoothDevice = adapter.getRemoteDevice(scaleAddress)
+   gatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+  } catch (e: Exception) { status.text = "Connection error: " + e.message }
+ }
+
  private val handler = Handler(Looper.getMainLooper())
  private val found = linkedMapOf<String, String>()
  private val callback = object : ScanCallback() {
@@ -38,6 +86,8 @@ class BluetoothScanActivity : Activity() {
   val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,32,24,24) }
   layout.addView(TextView(this).apply { text = "HB-411 Bluetooth discovery (local only)"; textSize = 21f })
   layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { scan() } })
+  layout.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
+  layout.addView(Button(this).apply { text = "Disconnect scale"; setOnClickListener { gatt?.disconnect(); gatt?.close(); gatt = null; status.text = "Disconnected." } })
   status = TextView(this).apply { text = "Turn on Bluetooth and wake the scale before scanning."; textSize = 15f }
   layout.addView(status)
   setContentView(ScrollView(this).apply { addView(layout) })
@@ -73,12 +123,15 @@ class BluetoothScanActivity : Activity() {
  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
   if (requestCode == 101 && grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) scan()
+  else if (requestCode == 102 && grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) connectScale()
   else status.text = "Bluetooth permission needed to scan."
  }
  override fun onDestroy() {
   if (scanning) try {
    (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner?.stopScan(callback)
   } catch (_: Exception) {}
+  gatt?.close()
+  gatt = null
   super.onDestroy()
  }
 }
