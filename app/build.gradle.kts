@@ -2,7 +2,20 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
  namespace = "com.fittrack.healthbridge"
  compileSdk = 36
- defaultConfig { applicationId = "com.fittrack.healthbridge"; minSdk = 28; targetSdk = 35; versionCode = 1; versionName = "0.1" }
+ defaultConfig { applicationId = "com.fittrack.healthbridge"; minSdk = 28; targetSdk = 35; versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1).coerceAtLeast(1); versionName = "0.2" }
+ val signingPath = System.getenv("FITTRACK_KEYSTORE_PATH")
+ val signingPassword = System.getenv("FITTRACK_KEYSTORE_PASSWORD")
+ val signingAlias = System.getenv("FITTRACK_KEY_ALIAS")
+ val signingKeyPassword = System.getenv("FITTRACK_KEY_PASSWORD")
+ if (!signingPath.isNullOrBlank() && !signingPassword.isNullOrBlank() && !signingAlias.isNullOrBlank() && !signingKeyPassword.isNullOrBlank()) {
+  signingConfigs { create("fittrack") {
+   storeFile = file(signingPath)
+   storePassword = signingPassword
+   keyAlias = signingAlias
+   keyPassword = signingKeyPassword
+  } }
+  buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("fittrack"); isMinifyEnabled = false } }
+ }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = "17" }
 }
