@@ -1,6 +1,7 @@
 package com.fittrack.healthbridge
 
 import android.os.Bundle
+import android.content.Intent
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
    else output.text = "Health Connect is unavailable."
   } })
   layout.addView(Button(this).apply { text = "Check records"; setOnClickListener { checkRecords() } })
+  layout.addView(Button(this).apply { text = "Scan HB-411 Bluetooth"; setOnClickListener { startActivity(Intent(this@MainActivity, BluetoothScanActivity::class.java)) } })
   output = TextView(this).apply { text = "Nothing uploaded. Grant access to check records."; textSize = 17f }
   layout.addView(output)
   setContentView(ScrollView(this).apply { addView(layout) })
