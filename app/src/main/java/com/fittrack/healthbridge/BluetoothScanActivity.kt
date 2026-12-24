@@ -42,6 +42,9 @@ class BluetoothScanActivity : Activity() {
  private var latestDecoded = "No verified weight decoded yet"
  private var decodedCount = 0
  private val uniquePayloads = mutableSetOf<String>()
+ private val decodedStatusCounts = sortedMapOf<Int, Int>()
+ private var hardwareStableTrueCount = 0
+ private var hardwareStableFalseCount = 0
  private var candidateWeightKg: Double? = null
  private var candidateSinceMs = 0L
  private var candidateLastMs = 0L
@@ -87,6 +90,8 @@ class BluetoothScanActivity : Activity() {
    "\nCandidate: " + (candidateWeightKg?.let { "%.2f kg | repeated=%d | settled=%s | hardware stable NOT confirmed".format(Locale.US, it, candidateSamples, candidateSettled) } ?: "none") +
    "\nDistinct decoded weights: " + distinctDecodedWeights.size +
    "\nUnique advertising payloads: " + uniquePayloads.size +
+   "\nDecoded status counts: " + decodedStatusCounts.entries.joinToString { "${it.key}=${it.value}" } +
+   "\nDecoded hardware stable flags: true=$hardwareStableTrueCount, false=$hardwareStableFalseCount" +
    "\nHealth Connect write: DISABLED (hardware stability unverified)" +
    "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
@@ -225,6 +230,8 @@ class BluetoothScanActivity : Activity() {
      if (decoded.reading != null) {
       val reading = decoded.reading
       decodedCount++
+      decodedStatusCounts[reading.status] = (decodedStatusCounts[reading.status] ?: 0) + 1
+      if (reading.stable) hardwareStableTrueCount++ else hardwareStableFalseCount++
       val now = SystemClock.elapsedRealtime()
       val key = "%.2f".format(Locale.US, reading.weightKg)
       distinctDecodedWeights.add(key)
@@ -297,6 +304,9 @@ class BluetoothScanActivity : Activity() {
   latestDecoded = "No verified weight decoded yet"
   decodedCount = 0
   uniquePayloads.clear()
+  decodedStatusCounts.clear()
+  hardwareStableTrueCount = 0
+  hardwareStableFalseCount = 0
   candidateWeightKg = null
   candidateSinceMs = 0L
   candidateLastMs = 0L
