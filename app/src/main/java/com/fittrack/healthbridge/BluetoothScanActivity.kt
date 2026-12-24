@@ -2,6 +2,10 @@ package com.fittrack.healthbridge
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -306,6 +310,8 @@ class BluetoothScanActivity : Activity() {
   historyOutput = TextView(this)
   layout.addView(historyOutput)
   layout.addView(Button(this).apply { text = "Refresh history"; setOnClickListener { refreshHistory() } })
+  layout.addView(Button(this).apply { text = "Export history to file"; setOnClickListener { exportHistory() } })
+  layout.addView(Button(this).apply { text = "Import history from file"; setOnClickListener { importHistory() } })
   refreshHistory()
   layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
   layout.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
@@ -378,6 +384,48 @@ class BluetoothScanActivity : Activity() {
  private fun refreshHistory() {
   val history = getSharedPreferences("hb411_history", Context.MODE_PRIVATE).getString("records", "").orEmpty()
   historyOutput?.text = history.ifBlank { "No saved measurements yet." }
+ }
+ private fun exportHistory() {
+  val records = getSharedPreferences("hb411_history", Context.MODE_PRIVATE).getString("records", "").orEmpty()
+  if (records.isBlank()) { Toast.makeText(this, "No history to export", Toast.LENGTH_SHORT).show(); return }
+  val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+   addCategory(Intent.CATEGORY_OPENABLE)
+   type = "text/plain"
+   putExtra(Intent.EXTRA_TITLE, "fittrack-hb411-history.txt")
+  }
+  startActivityForResult(intent, 301)
+ }
+ private fun importHistory() {
+  val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+   addCategory(Intent.CATEGORY_OPENABLE)
+   type = "text/plain"
+  }
+  startActivityForResult(intent, 302)
+ }
+ @Deprecated("Android activity result compatibility")
+ override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+  super.onActivityResult(requestCode, resultCode, data)
+  if (resultCode != Activity.RESULT_OK) return
+  val uri: Uri = data?.data ?: return
+  try {
+   val prefs = getSharedPreferences("hb411_history", Context.MODE_PRIVATE)
+   if (requestCode == 301) {
+    val records = prefs.getString("records", "").orEmpty()
+    contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(records) }
+     ?: throw IllegalStateException("Cannot open destination")
+    Toast.makeText(this, "History exported", Toast.LENGTH_LONG).show()
+   } else if (requestCode == 302) {
+    val incoming = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+     ?: throw IllegalStateException("Cannot open file")
+    if (incoming.length > 250000 || incoming.lines().any { it.isNotBlank() && !it.matches(Regex("^\\\\d{4}-\\\\d{2}-\\\\d{2} .*\\\\| .*")) })
+     throw IllegalArgumentException("Invalid history file")
+    val existing = prefs.getString("records", "").orEmpty()
+    val merged = (incoming.lines() + existing.lines()).filter { it.isNotBlank() }.distinct().joinToString("\\n")
+    prefs.edit().putString("records", merged).apply()
+    refreshHistory()
+    Toast.makeText(this, "History imported", Toast.LENGTH_LONG).show()
+   }
+  } catch (e: Exception) { Toast.makeText(this, "History operation failed: ${e.message}", Toast.LENGTH_LONG).show() }
  }
  private fun scan() {
   val permissions = if (Build.VERSION.SDK_INT >= 31)
