@@ -26,7 +26,7 @@ object Hb411BroadcastDecoder {
             manufacturer.add(value)
         }
         manufacturer.add(raw)
-        val sdkAvailable = runCatching { Class.forName("com.pinwang.ailinkble.AiLinkPwdUtil") }.isSuccess
+        val sdkAvailable = listOf("com.pinwang.ailinkble.AiLinkPwdUtil", "com.elinkthings.ailinksecretlib.AiLinkBleCheckUtil").any { runCatching { Class.forName(it) }.isSuccess }
         var validFrameFound = false
         for (candidate in manufacturer) {
             if (candidate.size < 20) continue
@@ -38,9 +38,11 @@ object Hb411BroadcastDecoder {
                 val checksum = encrypted.fold(0) { sum, b -> (sum + (b.toInt() and 255)) and 255 }
                 if (checksum != (frame[9].toInt() and 255)) continue
                 validFrameFound = true
-                val plain = decryptLingYang(encrypted) ?: continue
-                val reading = parsePlain(plain)
-                if (reading != null) return Result(reading, "Decoded LingYang frame")
+                val plaintexts = listOfNotNull(decryptLingYang(encrypted), decryptBroadcast(cid, frame[1].toInt() and 255, frame[2].toInt() and 255, encrypted))
+                for (plain in plaintexts) {
+                    val reading = parsePlain(plain)
+                    if (reading != null) return Result(reading, "Decoded HB-411 encrypted frame")
+                }
             }
         }
         return if (validFrameFound && !sdkAvailable) Result(null, "Valid encrypted HB-411 frame; AiLinkPwdUtil SDK class NOT installed")
@@ -56,6 +58,12 @@ object Hb411BroadcastDecoder {
             method.invoke(null, ciphertext) as? ByteArray
         }.getOrNull()
     }
+
+    private fun decryptBroadcast(cid: Int, vid: Int, pid: Int, encrypted: ByteArray): ByteArray? = runCatching {
+        val cls = Class.forName("com.elinkthings.ailinksecretlib.AiLinkBleCheckUtil")
+        val method = cls.getMethod("decryptBroadcast", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, ByteArray::class.java)
+        method.invoke(null, cid, vid, pid, encrypted) as? ByteArray
+    }.getOrNull()
 
     private fun parsePlain(bytes: ByteArray): Reading? {
         if (bytes.size < 10) return null
