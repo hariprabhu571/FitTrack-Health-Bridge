@@ -38,6 +38,8 @@ class BluetoothScanActivity : Activity() {
  private val stageMarkers = mutableListOf<String>()
  private var lastPayload = ""
  private var lastCaptureReport = ""
+ private var latestDecoded = "No verified weight decoded yet"
+ private var decodedCount = 0
  private var captureStage = "ESTIMATED_IDLE"
  private var previousPayload: String? = null
  private var changeCount = 0
@@ -73,6 +75,7 @@ class BluetoothScanActivity : Activity() {
  }
  private fun showCaptureReport() {
   val report = "HB-411 advertising capture (no GATT connection)\nAuto stages are packet-activity estimates, not verified scale state or weight.\nStage: " + captureStage +
+   "\nDecoded: " + latestDecoded + "\nVerified decoded packets: " + decodedCount +
    "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
    "\n\nRaw BLE advertising packets:\n" + diagnosticSamples.joinToString("\n\n")
@@ -205,6 +208,12 @@ class BluetoothScanActivity : Activity() {
     if (diagnosticMode) {
      val raw = result.scanRecord?.bytes?.joinToString("") { "%02X".format(it.toInt() and 255) } ?: "none"
      autoClassify(raw)
+     val decoded = Hb411BroadcastDecoder.decode(result.scanRecord)
+     if (decoded.reading != null) {
+      val reading = decoded.reading
+      decodedCount++
+      latestDecoded = "%.2f kg | stable=%s | status=%d | ADC=%d | alg=%d".format(Locale.US, reading.weightKg, reading.stable, reading.status, reading.adc, reading.algorithmId)
+     } else if (decodedCount == 0) latestDecoded = decoded.reason
      if (diagnosticSamples.size < 250) {
       lastPayload = raw
       diagnosticSamples.add("[" + captureStage + "] +" + (SystemClock.elapsedRealtime() - captureStart) + "ms " + clockFormat.format(Date()) + " | RSSI " + result.rssi + " dBm | payload: " + raw)
@@ -259,6 +268,8 @@ class BluetoothScanActivity : Activity() {
   diagnosticSamples.clear()
   stageMarkers.clear()
   lastCaptureReport = ""
+  latestDecoded = "No verified weight decoded yet"
+  decodedCount = 0
   lastPayload = ""
   captureStage = "ESTIMATED_IDLE"
   previousPayload = null
