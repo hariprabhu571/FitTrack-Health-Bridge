@@ -44,21 +44,21 @@ object FitTrackTheme {
 
     fun palette(activity: Activity): Palette = if (isDark(activity)) Palette(
         background = Color.rgb(0, 0, 0),
-        surface = Color.rgb(15, 15, 17),
-        elevated = Color.rgb(25, 25, 28),
-        text = Color.rgb(243, 243, 245),
-        secondaryText = Color.rgb(167, 167, 174),
-        divider = Color.rgb(45, 45, 50),
+        surface = Color.rgb(17, 17, 17),
+        elevated = Color.rgb(28, 28, 28),
+        text = Color.rgb(245, 245, 245),
+        secondaryText = Color.rgb(174, 174, 174),
+        divider = Color.rgb(47, 47, 47),
         accent = Color.rgb(192, 178, 225),
         success = Color.rgb(155, 198, 172),
         missed = Color.rgb(217, 157, 161)
     ) else Palette(
         background = Color.rgb(255, 255, 255),
-        surface = Color.rgb(247, 247, 249),
-        elevated = Color.rgb(239, 239, 242),
-        text = Color.rgb(23, 23, 26),
-        secondaryText = Color.rgb(103, 103, 111),
-        divider = Color.rgb(221, 221, 226),
+        surface = Color.rgb(247, 247, 247),
+        elevated = Color.rgb(237, 237, 237),
+        text = Color.rgb(22, 22, 22),
+        secondaryText = Color.rgb(95, 95, 95),
+        divider = Color.rgb(221, 221, 221),
         accent = Color.rgb(126, 106, 167),
         success = Color.rgb(73, 131, 96),
         missed = Color.rgb(169, 88, 98)

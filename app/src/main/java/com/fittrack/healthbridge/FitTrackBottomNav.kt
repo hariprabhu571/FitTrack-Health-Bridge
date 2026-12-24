@@ -2,66 +2,62 @@ package com.fittrack.healthbridge
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Color
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 
-/**
- * Reusable, minimal bottom navigation for the existing native Android screens.
- * Tabs with implemented destinations are interactive; unbuilt destinations are not faked.
- */
+/** Fixed five-position navigation. The centre action is quick logging, not a fake tab. */
 object FitTrackBottomNav {
-    private data class Destination(val label: String, val activity: Class<out Activity>)
-    private val destinations = listOf(
-        Destination("Home", MainActivity::class.java),
-        Destination("Measure", BluetoothScanActivity::class.java),
-        Destination("Progress", ProgressDashboardActivity::class.java),
-        Destination("Body", BodyModelActivity::class.java),
-        Destination("Tape", BodyMeasurementsActivity::class.java)
-    )
+    const val DESTINATION = "fittrack_ui_destination"
+    private data class Item(val title: String,val icon: String)
+    private val items = listOf(Item("Home","home"),Item("Measure","measure"),Item("Quick add","plus"),Item("Analytics","analytics"),Item("Profile","profile"))
 
     fun create(activity: Activity): LinearLayout {
-        val palette = FitTrackTheme.palette(activity)
-        val density = activity.resources.displayMetrics.density
-        val bar = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(6.dp(density), 8.dp(density), 6.dp(density), 8.dp(density))
-            background = GradientDrawable().apply {
-                setColor(palette.surface)
-                setStroke(1.dp(density), palette.divider)
-                cornerRadius = 18f * density
-            }
+        val current=when(activity) {
+            is BodyModelActivity, is BodyMeasurementsActivity, is BluetoothScanActivity -> "Measure"
+            is ProgressDashboardActivity -> "Analytics"
+            else -> "Home"
         }
-        destinations.forEach { item ->
-            val selected = activity.javaClass == item.activity
-            val button = TextView(activity).apply {
-                text = item.label
-                gravity = Gravity.CENTER
-                textSize = 12f
-                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(if (selected) palette.accent else palette.secondaryText)
-                minHeight = 48.dp(density)
-                contentDescription = "Open ${item.label}"
-                isSelected = selected
-                setOnClickListener {
-                    if (!selected) {
-                        animate().scaleX(0.93f).scaleY(0.93f).setDuration(90).withEndAction {
-                            activity.startActivity(Intent(activity, item.activity).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                            })
-                            activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-                        }.start()
+        return create(activity,current) { page ->
+            activity.startActivity(Intent(activity,MainActivity::class.java).apply {
+                putExtra(DESTINATION,page);addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        }
+    }
+
+    fun create(activity: Activity, current: String, navigate: (String)->Unit): LinearLayout {
+        val p=FitTrackTheme.palette(activity)
+        fun dp(n:Int)=FitTrackUi.dp(activity,n)
+        val bar=LinearLayout(activity).apply {
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(6),dp(5),dp(6),dp(5))
+            background=FitTrackUi.round(activity,p.surface,22,p.divider)
+        }
+        items.forEach { item ->
+            val centre=item.title=="Quick add"
+            val selected=item.title==current && !centre
+            val tint=if(selected)p.accent else p.secondaryText
+            val tab=LinearLayout(activity).apply {
+                orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+                minimumHeight=dp(58);isClickable=true;isFocusable=true;isSelected=selected
+                contentDescription=item.title
+                background=FitTrackUi.ripple(activity,Color.TRANSPARENT,18)
+                if(centre) {
+                    val disc=FrameLayout(activity).apply {
+                        background=FitTrackUi.round(activity,p.accent,32)
+                        addView(FitTrackUi.icon(activity,"plus",Color.BLACK),FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER))
                     }
+                    addView(disc,LinearLayout.LayoutParams(dp(46),dp(46)))
+                } else {
+                    addView(FitTrackUi.icon(activity,item.icon,tint),LinearLayout.LayoutParams(dp(22),dp(22)).apply{bottomMargin=dp(5)})
+                    addView(FitTrackUi.label(activity,item.title,11f,!selected,selected).apply{setTextColor(tint);gravity=Gravity.CENTER})
                 }
+                setOnClickListener{navigate(item.title)}
             }
-            bar.addView(button, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            bar.addView(tab,LinearLayout.LayoutParams(0,-2,1f))
         }
         return bar
     }
-
-    private fun Int.dp(density: Float) = (this * density + 0.5f).toInt()
 }
