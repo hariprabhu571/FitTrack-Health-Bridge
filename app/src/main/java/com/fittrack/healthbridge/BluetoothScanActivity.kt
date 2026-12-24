@@ -38,7 +38,27 @@ class BluetoothScanActivity : Activity() {
  private val stageMarkers = mutableListOf<String>()
  private var lastPayload = ""
  private var lastCaptureReport = ""
- private var captureStage = "OFF"
+ private var captureStage = "ESTIMATED_IDLE"
+ private var previousPayload: String? = null
+ private var changeCount = 0
+ private var lastChangeAt = 0L
+ private fun autoClassify(raw: String) {
+  val now = SystemClock.elapsedRealtime()
+  if (previousPayload != null && previousPayload != raw) {
+   changeCount++
+   lastChangeAt = now
+  }
+  previousPayload = raw
+  val next = when {
+   changeCount >= 3 && now - lastChangeAt >= 2500L -> "ESTIMATED_QUIET_PAYLOAD"
+   changeCount >= 3 -> "ESTIMATED_ACTIVE_PAYLOAD"
+   else -> "ESTIMATED_ADVERTISING"
+  }
+  if (next != captureStage) {
+   captureStage = next
+   stageMarkers.add("[AUTO $next] +" + (now - captureStart) + "ms")
+  }
+ }
  private var captureStart = 0L
  private val clockFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
@@ -52,7 +72,7 @@ class BluetoothScanActivity : Activity() {
   showCaptureReport()
  }
  private fun showCaptureReport() {
-  val report = "HB-411 advertising capture (no GATT connection)\nStage: " + captureStage +
+  val report = "HB-411 advertising capture (no GATT connection)\nAuto stages are packet-activity estimates, not verified scale state or weight.\nStage: " + captureStage +
    "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
    "\n\nRaw BLE advertising packets:\n" + diagnosticSamples.joinToString("\n\n")
@@ -184,6 +204,7 @@ class BluetoothScanActivity : Activity() {
    if (address.equals(scaleAddress, ignoreCase = true)) {
     if (diagnosticMode) {
      val raw = result.scanRecord?.bytes?.joinToString("") { "%02X".format(it.toInt() and 255) } ?: "none"
+     autoClassify(raw)
      if (diagnosticSamples.size < 250) {
       lastPayload = raw
       diagnosticSamples.add("[" + captureStage + "] +" + (SystemClock.elapsedRealtime() - captureStart) + "ms " + clockFormat.format(Date()) + " | RSSI " + result.rssi + " dBm | payload: " + raw)
@@ -206,9 +227,9 @@ class BluetoothScanActivity : Activity() {
   layout.addView(TextView(this).apply { text = "HB-411 Bluetooth discovery (local only)"; textSize = 21f })
   layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
   layout.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
-  layout.addView(Button(this).apply { text = "Mark: Scale OFF"; setOnClickListener { markStage("OFF") } })
-  layout.addView(Button(this).apply { text = "Mark: Scale ON"; setOnClickListener { markStage("ON") } })
-  layout.addView(Button(this).apply { text = "Mark: Weight stable"; setOnClickListener { markStage("STABLE") } })
+  layout.addView(Button(this).apply { text = "Optional mark: Scale OFF"; setOnClickListener { markStage("OFF") } })
+  layout.addView(Button(this).apply { text = "Optional mark: Scale ON"; setOnClickListener { markStage("ON") } })
+  layout.addView(Button(this).apply { text = "Optional mark: Weight stable"; setOnClickListener { markStage("STABLE") } })
   layout.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
   layout.addView(Button(this).apply { text = "Copy full diagnostic report"; setOnClickListener {
    val report = if (lastCaptureReport.isNotBlank()) lastCaptureReport else status.text.toString()
@@ -239,12 +260,15 @@ class BluetoothScanActivity : Activity() {
   stageMarkers.clear()
   lastCaptureReport = ""
   lastPayload = ""
-  captureStage = "OFF"
+  captureStage = "ESTIMATED_IDLE"
+  previousPayload = null
+  changeCount = 0
+  lastChangeAt = 0L
   captureStart = SystemClock.elapsedRealtime()
   scannedScale = null
   lastRssi = null
   status.text = if (diagnosticMode) "Capturing advertising for 25 seconds. Start with scale OFF, then wake it." else "Scanning... step on scale to wake it."
-  if (diagnosticMode) markStage("OFF")
+  if (diagnosticMode) stageMarkers.add("[AUTO ESTIMATED_IDLE] +0ms")
   try {
    scanning = true
    scanner.startScan(callback)
