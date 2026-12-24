@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
   layout.addView(Button(this).apply { text = "Check records"; setOnClickListener { checkRecords() } })
   layout.addView(Button(this).apply { text = "Scan HB-411 Bluetooth"; setOnClickListener { startActivity(Intent(this@MainActivity, BluetoothScanActivity::class.java)) } })
   layout.addView(Button(this).apply { text = "Progress dashboard"; setOnClickListener { startActivity(Intent(this@MainActivity, ProgressDashboardActivity::class.java)) } })
+  layout.addView(Button(this).apply { text = "Interactive body view"; setOnClickListener { startActivity(Intent(this@MainActivity, BodyModelActivity::class.java)) } })
   layout.addView(Button(this).apply { text = "Body measurements"; setOnClickListener { startActivity(Intent(this@MainActivity, BodyMeasurementsActivity::class.java)) } })
   output = TextView(this).apply { text = "Nothing uploaded. Grant access to check records."; textSize = 17f }
   layout.addView(output)
