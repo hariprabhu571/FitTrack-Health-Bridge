@@ -417,10 +417,10 @@ class BluetoothScanActivity : Activity() {
    } else if (requestCode == 302) {
     val incoming = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
      ?: throw IllegalStateException("Cannot open file")
-    if (incoming.length > 250000 || incoming.lines().any { it.isNotBlank() && !it.matches(Regex("^\\\\d{4}-\\\\d{2}-\\\\d{2} .*\\\\| .*")) })
+    if (incoming.length > 250000 || incoming.lines().any { it.isNotBlank() && !it.matches(Regex("""^\d{4}-\d{2}-\d{2} .*\| .*""")) })
      throw IllegalArgumentException("Invalid history file")
     val existing = prefs.getString("records", "").orEmpty()
-    val merged = (incoming.lines() + existing.lines()).filter { it.isNotBlank() }.distinct().joinToString("\\n")
+    val merged = (incoming.lines() + existing.lines()).filter { it.isNotBlank() }.distinct().joinToString("\n")
     prefs.edit().putString("records", merged).apply()
     refreshHistory()
     Toast.makeText(this, "History imported", Toast.LENGTH_LONG).show()
