@@ -16,9 +16,9 @@ import java.util.Locale
 /** Local-only overview; reads existing HB-411 history without altering its storage format. */
 class ProgressDashboardActivity : Activity() {
  private data class Entry(val date: String, val weight: Float, val bmi: Float?, val fat: Float?, val muscle: Float?, val water: Float?, val protein: Float?)
- private val ink = Color.rgb(235, 244, 247)
- private val muted = Color.rgb(159, 177, 188)
- private val accent = Color.rgb(106, 219, 192)
+ private val ink get() = FitTrackTheme.palette(this).text
+ private val muted get() = FitTrackTheme.palette(this).secondaryText
+ private val accent get() = FitTrackTheme.palette(this).accent
 
  override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState) }
  override fun onResume() { super.onResume(); render() }
@@ -34,7 +34,7 @@ class ProgressDashboardActivity : Activity() {
  }
  private fun render() {
   val entries = history()
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 48, 36, 48); setBackgroundColor(Color.rgb(14, 22, 32)) }
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 48, 36, 48); setBackgroundColor(FitTrackTheme.palette(this@ProgressDashboardActivity).background) }
   fun label(t: String, size: Float, color: Int = ink) {
    root.addView(TextView(this).apply { text = t; textSize = size; setTextColor(color); setPadding(0, 0, 0, 22) })
   }
@@ -87,7 +87,7 @@ class ProgressDashboardActivity : Activity() {
    if (right <= left || bottom <= top || points.isEmpty()) return
    val min = (points.minOrNull() ?: 0f) - 1f
    val max = (points.maxOrNull() ?: 0f) + 1f
-   paint.color = Color.rgb(60, 78, 90); paint.strokeWidth = 2f
+   paint.color = FitTrackTheme.palette(this@ProgressDashboardActivity).divider; paint.strokeWidth = 2f
    for (i in 0..3) { val y = top + (bottom - top) * i / 3f; canvas.drawLine(left, y, right, y, paint) }
    fun x(i: Int) = if (points.size == 1) (left + right) / 2f else left + (right - left) * i / (points.size - 1)
    fun y(v: Float) = bottom - (v - min) / (max - min) * (bottom - top)
