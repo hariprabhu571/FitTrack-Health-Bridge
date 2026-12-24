@@ -24,6 +24,7 @@ class BodyModelActivity : Activity() {
   root.addView(info)
   setContentView(root)
  }
+ private data class Part(val name:String,val x:Float,val y:Float,val z:Float,val rx:Float,val ry:Float,val rz:Float)
  private inner class BodyView(private val info: TextView) : View(this) {
   private val p = Paint(Paint.ANTI_ALIAS_FLAG)
   private var angle = 0.3f
@@ -39,7 +40,6 @@ class BodyModelActivity : Activity() {
    Part("Left leg", -.28f,1.28f,0f,.25f,.96f,.28f),
    Part("Right leg", .28f,1.28f,0f,.25f,.96f,.28f)
   )
-  private data class Part(val name:String,val x:Float,val y:Float,val z:Float,val rx:Float,val ry:Float,val rz:Float)
   private fun project(x:Float,y:Float,z:Float): Pair<Float,Float> {
    val c=cos(angle); val s=sin(angle)
    val xx=x*c+z*s; val depth= -x*s+z*c
