@@ -30,6 +30,10 @@ class BodyModelActivity : Activity() {
   private var angle = 0.3f
   private var zoom = 1f
   private var lastX = 0f
+  private var downX = 0f
+  private var downY = 0f
+  private var moved = false
+  private var selectedName: String? = null
   private var lastSpan = 0f
   private val parts = listOf(
    Part("Head", 0f, -2.1f, 0f, .35f,.42f,.34f),
@@ -43,7 +47,7 @@ class BodyModelActivity : Activity() {
   private fun project(x:Float,y:Float,z:Float): Pair<Float,Float> {
    val c=cos(angle); val s=sin(angle)
    val xx=x*c+z*s; val depth= -x*s+z*c
-   val scale=height.coerceAtMost(width*1.6f)/5.8f*zoom * (3.5f/(3.5f+depth*.18f))
+   val scale=height.toFloat().coerceAtMost(width*1.6f)/5.8f*zoom * (3.5f/(3.5f+depth*.18f))
    return Pair(width/2f+xx*scale,height/2f+y*scale)
   }
   override fun onDraw(canvas:Canvas) {
@@ -53,10 +57,13 @@ class BodyModelActivity : Activity() {
     val (x,y)=project(part.x,part.y,part.z)
     val a=project(part.x+part.rx,part.y,part.z)
     val b=project(part.x,part.y+part.ry,part.z)
-    val radiusX=kotlin.math.abs(a.first-x).coerceAtLeast(5f)
+    val zEdge=project(part.x,part.y,part.z+part.rz)
+    val radiusX=kotlin.math.hypot(a.first-x,zEdge.first-x).coerceAtLeast(5f)
     val radiusY=kotlin.math.abs(b.second-y).coerceAtLeast(5f)
-    p.color=Color.rgb(43,100,113); p.style=Paint.Style.FILL
+    p.color=if(part.name==selectedName) Color.rgb(100,205,185) else Color.rgb(43,100,113); p.style=Paint.Style.FILL
+    p.shader=android.graphics.RadialGradient(x-radiusX*.3f,y-radiusY*.25f,maxOf(radiusX,radiusY),p.color,Color.rgb(20,45,58),android.graphics.Shader.TileMode.CLAMP)
     canvas.drawOval(x-radiusX,y-radiusY,x+radiusX,y+radiusY,p)
+    p.shader=null
     p.color=Color.rgb(110,220,193);p.style=Paint.Style.STROKE;p.strokeWidth=3f
     canvas.drawOval(x-radiusX,y-radiusY,x+radiusX,y+radiusY,p)
     p.style=Paint.Style.FILL
@@ -64,9 +71,10 @@ class BodyModelActivity : Activity() {
   }
   override fun onTouchEvent(e:MotionEvent):Boolean {
    when(e.actionMasked) {
-    MotionEvent.ACTION_DOWN -> {lastX=e.x;return true}
-    MotionEvent.ACTION_POINTER_DOWN -> {if(e.pointerCount>=2) lastSpan=kotlin.math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1));return true}
+    MotionEvent.ACTION_DOWN -> {lastX=e.x;downX=e.x;downY=e.y;moved=false;return true}
+    MotionEvent.ACTION_POINTER_DOWN -> {moved=true;if(e.pointerCount>=2) lastSpan=kotlin.math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1));return true}
     MotionEvent.ACTION_MOVE -> {
+     if(kotlin.math.hypot(e.x-downX,e.y-downY)>12f) moved=true
      if(e.pointerCount>=2) {
       val span=kotlin.math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1))
       if(lastSpan>0f) zoom=(zoom*span/lastSpan).coerceIn(.6f,2.3f)
@@ -75,12 +83,17 @@ class BodyModelActivity : Activity() {
      invalidate();return true
     }
     MotionEvent.ACTION_UP -> {
-     if(kotlin.math.abs(e.x-lastX)<12f) {
+     if(!moved) {
       val selected=parts.minByOrNull { part ->
        val (x,y)=project(part.x,part.y,part.z)
        val dx=e.x-x;val dy=e.y-y;dx*dx+dy*dy
       }
-      info.text=selected?.name?.let { "$it · illustrative region (no regional fat estimate)" } ?: "Select a body region"
+      selectedName=selected?.name
+      val prefs=getSharedPreferences("fittrack_body_measurements", MODE_PRIVATE)
+      val keys=when(selectedName) { "Torso" -> listOf("chest","waist"); "Pelvis" -> listOf("hip"); "Left arm","Right arm" -> listOf("upper_arm","wrist"); "Left leg","Right leg" -> listOf("thigh"); else -> emptyList() }
+      val measurements=keys.mapNotNull { key -> prefs.getFloat(key,0f).takeIf { it>0f }?.let { "$key: $it cm" } }.joinToString("\n")
+      info.text="${selectedName ?: "Region"} · illustrative, not regional fat\n$measurements"
+      invalidate()
      }
      lastSpan=0f;return true
     }

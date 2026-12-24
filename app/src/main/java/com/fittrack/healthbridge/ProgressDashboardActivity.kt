@@ -20,7 +20,7 @@ class ProgressDashboardActivity : Activity() {
  private val muted = Color.rgb(159, 177, 188)
  private val accent = Color.rgb(106, 219, 192)
 
- override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); render() }
+ override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState) }
  override fun onResume() { super.onResume(); render() }
 
  private fun history(): List<Entry> {
@@ -40,6 +40,12 @@ class ProgressDashboardActivity : Activity() {
   }
   label("Your progress", 29f)
   label("Private, on-device measurements", 14f, muted)
+  val goals = getSharedPreferences("fittrack_goals", MODE_PRIVATE)
+  val target = goals.getFloat("target", 0f)
+  val start = goals.getFloat("start", 0f)
+  val goalInput = android.widget.EditText(this).apply { hint = "Target weight (kg)"; setHintTextColor(muted); setTextColor(ink); inputType = 8194; if(target > 0) setText(target.toString()) }
+  root.addView(goalInput)
+  root.addView(Button(this).apply { text = "Save weight goal"; setOnClickListener { val v = goalInput.text.toString().toFloatOrNull(); if(v == null || !v.isFinite() || v !in 25f..350f) { goalInput.error = "Enter a valid target"; return@setOnClickListener }; goals.edit().putFloat("target",v).putFloat("start",entries.firstOrNull()?.weight ?: 0f).apply(); render() } })
   if (entries.isEmpty()) {
    label("No completed HB-411 measurements saved yet. Capture a stable measurement to unlock your trends.", 17f)
   } else {
@@ -47,6 +53,17 @@ class ProgressDashboardActivity : Activity() {
    label(String.format(Locale.US, "%.2f kg", latest.weight), 38f, accent)
    label("Latest measurement · " + latest.date, 14f, muted)
    if (entries.size > 1) label(String.format(Locale.US, "%+.2f kg since oldest saved reading", latest.weight - entries.last().weight), 17f)
+   if(target > 0f) {
+    label(String.format(Locale.US,"Goal %.1f kg · %.1f kg remaining",target,kotlin.math.abs(latest.weight-target)),17f)
+    if(start > 0f && start != target) {
+     val progress = ((latest.weight-start)/(target-start)*100).coerceIn(0f,100f).toInt()
+     root.addView(android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max=100; setProgress(progress,true) })
+     label("$progress% of goal journey",15f,accent)
+    }
+   }
+   val recent = entries.take(7)
+   label(String.format(Locale.US,"Recent %d readings average: %.2f kg",recent.size,recent.map { it.weight }.average()),16f)
+   if(entries.size > 1) label(String.format(Locale.US,"Change since previous: %+.2f kg",latest.weight-entries[1].weight),16f)
    val metrics = listOf("BMI" to latest.bmi, "Body fat %" to latest.fat, "Muscle %" to latest.muscle, "Water %" to latest.water, "Protein %" to latest.protein)
    metrics.forEach { (name, value) -> if (value != null) label("$name  ·  " + String.format(Locale.US, "%.1f", value), 17f) }
    label("Weight trend", 21f)
@@ -58,7 +75,9 @@ class ProgressDashboardActivity : Activity() {
   }
   root.addView(Button(this).apply { text = "Body measurements"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BodyMeasurementsActivity::class.java)) } })
   root.addView(Button(this).apply { text = "Measure with HB-411"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BluetoothScanActivity::class.java)) } })
+  root.addView(Button(this).apply { text = "Explore body model"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BodyModelActivity::class.java)) } })
   setContentView(ScrollView(this).apply { addView(root) })
+  root.alpha = 0f; root.animate().alpha(1f).setDuration(280).start()
  }
  private inner class TrendView(private val points: List<Float>) : View(this) {
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
