@@ -23,6 +23,9 @@ import android.widget.TextView
 class BluetoothScanActivity : Activity() {
  private lateinit var status: TextView
  private var scanning = false
+ private var diagnosticMode = false
+ private val diagnosticSamples = mutableListOf<String>()
+ private var lastPayload = ""
 
  private var gatt: BluetoothGatt? = null
  private val scaleAddress = "FF:FF:00:20:15:EC"
@@ -79,10 +82,18 @@ class BluetoothScanActivity : Activity() {
    val services = result.scanRecord?.serviceUuids?.joinToString { it.uuid.toString() } ?: "none advertised"
    found[address] = "$name | $address | RSSI ${result.rssi} dBm | Services: $services"
    if (address.equals(scaleAddress, ignoreCase = true)) {
+    if (diagnosticMode) {
+     val raw = result.scanRecord?.bytes?.joinToString("") { "%02X".format(it.toInt() and 255) } ?: "none"
+     if (raw != lastPayload && diagnosticSamples.size < 40) {
+      lastPayload = raw
+      diagnosticSamples.add("RSSI " + result.rssi + " dBm | payload: " + raw)
+     }
+     status.text = "HB-411 advertising capture (no GATT connection)\nSamples: " + diagnosticSamples.size + "\n\n" + diagnosticSamples.joinToString("\n\n")
+    }
     scannedScale = result.device
     lastRssi = result.rssi
    }
-   status.text = "Devices found: ${found.size}\n\n" + found.values.joinToString("\n\n")
+   if (!diagnosticMode) status.text = "Devices found: ${found.size}\n\n" + found.values.joinToString("\n\n")
   }
   override fun onScanFailed(errorCode: Int) {
    scanning = false
@@ -93,7 +104,8 @@ class BluetoothScanActivity : Activity() {
   super.onCreate(savedInstanceState)
   val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,32,24,24) }
   layout.addView(TextView(this).apply { text = "HB-411 Bluetooth discovery (local only)"; textSize = 21f })
-  layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { scan() } })
+  layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
+  layout.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
   layout.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
   layout.addView(Button(this).apply { text = "Disconnect scale"; setOnClickListener { gatt?.disconnect(); gatt?.close(); gatt = null; status.text = "Disconnected." } })
   status = TextView(this).apply { text = "Turn on Bluetooth and wake the scale before scanning."; textSize = 15f }
@@ -114,9 +126,11 @@ class BluetoothScanActivity : Activity() {
   if (scanning) return
   val scanner = adapter.bluetoothLeScanner ?: run { status.text = "BLE scanner unavailable."; return }
   found.clear()
+  diagnosticSamples.clear()
+  lastPayload = ""
   scannedScale = null
   lastRssi = null
-  status.text = "Scanning... step on scale to wake it."
+  status.text = if (diagnosticMode) "Capturing advertising for 25 seconds. Start with scale OFF, then wake it." else "Scanning... step on scale to wake it."
   try {
    scanning = true
    scanner.startScan(callback)
@@ -127,7 +141,7 @@ class BluetoothScanActivity : Activity() {
      if (found.isEmpty()) status.text = "No BLE devices found. Wake scale and retry."
      else status.append("\n\nScan complete.")
     }
-   }, 12000)
+   }, if (diagnosticMode) 25000L else 12000L)
   } catch (e: Exception) { scanning = false; status.text = "Scan error: ${e.message}" }
  }
  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
