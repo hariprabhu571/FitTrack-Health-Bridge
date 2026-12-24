@@ -5,7 +5,9 @@ import android.app.Activity
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattCharacteristic
+import java.util.UUID
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.le.ScanCallback
@@ -54,6 +56,46 @@ class BluetoothScanActivity : Activity() {
   status.text = report
  }
  private var gatt: BluetoothGatt? = null
+ private val cccd = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+ private val subscriptions = ArrayDeque<BluetoothGattCharacteristic>()
+ private val measurementLog = mutableListOf<String>()
+ private fun hex(data: ByteArray) = data.joinToString("") { "%02X".format(it.toInt() and 255) }
+ private fun logMeasurement(message: String) {
+  runOnUiThread {
+   measurementLog.add(message)
+   if (measurementLog.size > 150) measurementLog.removeAt(0)
+   status.append("\n" + message)
+  }
+ }
+ @Suppress("DEPRECATION")
+ private fun subscribeNext(g: BluetoothGatt) {
+  if (gatt !== g) return
+  val ch = if (subscriptions.isEmpty()) null else subscriptions.removeFirst()
+  if (ch == null) { logMeasurement("Subscription setup complete. Step on scale to observe raw notifications."); return }
+  if (!g.setCharacteristicNotification(ch, true)) {
+   logMeasurement("Local notification enable failed: ${ch.uuid}")
+   subscribeNext(g)
+   return
+  }
+  val descriptor = ch.getDescriptor(cccd)
+  if (descriptor == null) {
+   logMeasurement("No CCCD: ${ch.uuid}")
+   subscribeNext(g)
+   return
+  }
+  val value = if (ch.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
+   BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+  val started = if (Build.VERSION.SDK_INT >= 33) {
+   g.writeDescriptor(descriptor, value) == BluetoothGatt.GATT_SUCCESS
+  } else {
+   descriptor.value = value
+   g.writeDescriptor(descriptor)
+  }
+  if (!started) {
+   logMeasurement("CCCD write could not start: ${ch.uuid}")
+   subscribeNext(g)
+  }
+ }
  private val scaleAddress = "FF:FF:00:20:15:EC"
  private var scannedScale: BluetoothDevice? = null
  private var lastRssi: Int? = null
@@ -63,6 +105,7 @@ class BluetoothScanActivity : Activity() {
    if (code == BluetoothGatt.GATT_SUCCESS && state == BluetoothProfile.STATE_CONNECTED) {
     if (!g.discoverServices()) runOnUiThread { status.append("\nDiscovery could not start") }
    } else if (state == BluetoothProfile.STATE_DISCONNECTED || code != BluetoothGatt.GATT_SUCCESS) {
+    subscriptions.clear()
     g.close()
     if (gatt === g) gatt = null
    }
@@ -79,8 +122,28 @@ class BluetoothScanActivity : Activity() {
       "  Characteristic: " + ch.uuid.toString() + " [" + flags.joinToString() + "]"
      }
     }
-   runOnUiThread { status.text = "HB-411 GATT discovery\n\n$report\n\nNo measurement data was read or transmitted." }
+   runOnUiThread { status.text = "HB-411 GATT discovery\\n\\n$report\\n\\nListening for raw notifications (no decoding yet)." }
+   if (code == BluetoothGatt.GATT_SUCCESS) {
+    subscriptions.clear()
+    g.services.forEach { service -> service.characteristics.forEach { ch ->
+     if (ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0)
+      subscriptions.add(ch)
+    } }
+    logMeasurement("Notifiable characteristics: ${subscriptions.size}")
+    subscribeNext(g)
+   }
   }
+ }
+ @Suppress("DEPRECATION")
+ override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+  logMeasurement("NOTIFY ${characteristic.uuid}: ${hex(characteristic.value ?: byteArrayOf())}")
+ }
+ override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+  logMeasurement("NOTIFY ${characteristic.uuid}: ${hex(value)}")
+ }
+ override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, statusCode: Int) {
+  logMeasurement("CCCD ${descriptor.characteristic.uuid}: status $statusCode")
+  subscribeNext(g)
  }
  private fun connectScale() {
   if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
@@ -92,6 +155,8 @@ class BluetoothScanActivity : Activity() {
   try {
    gatt?.close()
    gatt = null
+   subscriptions.clear()
+   measurementLog.clear()
    status.text = "Connecting to HB-411... Keep scale awake."
    val device: BluetoothDevice = scannedScale ?: run { status.text = "Scan first to locate HB-411, then connect using the scanned device."; return }
    status.append("\nUsing scanned device: " + device.address + ", RSSI: " + lastRssi)
