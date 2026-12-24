@@ -45,6 +45,7 @@ class BluetoothScanActivity : Activity() {
  private val decodedStatusCounts = sortedMapOf<Int, Int>()
  private var hardwareStableTrueCount = 0
  private var hardwareStableFalseCount = 0
+ private val measurementTracker = Hb411MeasurementTracker()
  private var lastHardwareStableKg: Double? = null
  private var completedCandidateKg: Double? = null
  private var completionWithoutStableCount = 0
@@ -237,14 +238,11 @@ class BluetoothScanActivity : Activity() {
       val reading = decoded.reading
       decodedCount++
       decodedStatusCounts[reading.status] = (decodedStatusCounts[reading.status] ?: 0) + 1
-      if (reading.stable) {
-       hardwareStableTrueCount++
-       lastHardwareStableKg = reading.weightKg
-      } else hardwareStableFalseCount++
-      if (reading.status == 255) {
-       completedCandidateKg = reading.weightKg
-       if (!reading.stable) completionWithoutStableCount++
-      }
+      val decision = measurementTracker.observe(reading.weightKg, reading.stable, reading.status)
+      if (reading.stable) hardwareStableTrueCount++ else hardwareStableFalseCount++
+      lastHardwareStableKg = decision.hardwareConfirmedKg
+      completedCandidateKg = if (decision.completedWithoutStable) decision.candidateKg else null
+      if (reading.status == 255 && !reading.stable) completionWithoutStableCount++
       val now = SystemClock.elapsedRealtime()
       val key = "%.2f".format(Locale.US, reading.weightKg)
       distinctDecodedWeights.add(key)
@@ -320,6 +318,7 @@ class BluetoothScanActivity : Activity() {
   decodedStatusCounts.clear()
   hardwareStableTrueCount = 0
   hardwareStableFalseCount = 0
+  measurementTracker.reset()
   lastHardwareStableKg = null
   completedCandidateKg = null
   completionWithoutStableCount = 0
