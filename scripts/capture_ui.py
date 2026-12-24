@@ -32,9 +32,18 @@ def pref(name, values):
         shell("rm "+remote)
 
 def wait_ui():
-    time.sleep(2)
-    shell("uiautomator dump /sdcard/fittrack-ui.xml")
-    return ET.fromstring(adb("exec-out","cat","/sdcard/fittrack-ui.xml",stdout=subprocess.PIPE).stdout)
+    root=None
+    for attempt in range(5):
+        time.sleep(2)
+        shell("uiautomator dump /sdcard/fittrack-ui.xml")
+        root=ET.fromstring(adb("exec-out","cat","/sdcard/fittrack-ui.xml",stdout=subprocess.PIPE).stdout)
+        if any(n.get("package")==PACKAGE for n in root.iter("node")): return root
+        # A system shade or lockscreen can overlay a correctly started app.
+        shell("cmd statusbar collapse")
+        shell("input keyevent 4")
+        shell("input keyevent 82")
+        shell("am start -W -n "+PACKAGE+"/.MainActivity")
+    return root
 def require(root,text):
     aliases=[text.lower()]
     if text=="Daily habit consistency": aliases.append("daily consistency")
@@ -54,6 +63,8 @@ def shot(name, root):
         adb("exec-out","screencap","-p",stdout=f)
     ET.ElementTree(root).write(OUT/(name+".xml"),encoding="utf-8")
 def start():
+    shell("cmd statusbar collapse")
+    shell("wm dismiss-keyguard")
     shell("am start -W -n "+PACKAGE+"/.MainActivity")
     return wait_ui()
 def seed():
@@ -82,7 +93,7 @@ if __name__ == "__main__":
     shell("settings put global window_animation_scale 0")
     shell("settings put global transition_animation_scale 0")
     shell("settings put global animator_duration_scale 0")
-    shell("cmd statusbar expand-notifications");shell("cmd statusbar collapse")
+    shell("cmd statusbar collapse");shell("input keyevent 82")
     shell("am force-stop "+PACKAGE);seed()
     root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"Today's habits")
     tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress")
