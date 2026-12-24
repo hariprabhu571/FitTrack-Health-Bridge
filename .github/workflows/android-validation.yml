@@ -24,10 +24,28 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - name: Unit tests and debug APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: Restore release signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FITTRACK_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fittrack-release.jks"
+          fi
+      - name: Unit tests and APK builds
+        env:
+          FITTRACK_KEYSTORE_PATH: ${{ runner.temp }}/fittrack-release.jks
+          FITTRACK_KEYSTORE_PASSWORD: ${{ secrets.FITTRACK_KEYSTORE_PASSWORD }}
+          FITTRACK_KEY_ALIAS: ${{ secrets.FITTRACK_KEY_ALIAS }}
+          FITTRACK_KEY_PASSWORD: ${{ secrets.FITTRACK_KEY_PASSWORD }}
+        run: |
+          gradle --no-daemon testDebugUnitTest assembleDebug
+          if [ -f "$FITTRACK_KEYSTORE_PATH" ]; then
+            gradle --no-daemon assembleRelease
+          fi
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: fittrack-hb411-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
