@@ -29,11 +29,30 @@ class BluetoothScanActivity : Activity() {
  private var scanning = false
  private var diagnosticMode = false
  private val diagnosticSamples = mutableListOf<String>()
+ private val stageMarkers = mutableListOf<String>()
  private var lastPayload = ""
+ private var lastCaptureReport = ""
  private var captureStage = "OFF"
  private var captureStart = 0L
  private val clockFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
+ private fun markStage(stage: String) {
+  if (!diagnosticMode || captureStart == 0L) {
+   status.append("\nStart advertising capture before marking stages.")
+   return
+  }
+  captureStage = stage
+  stageMarkers.add("[MARK $stage] +" + (SystemClock.elapsedRealtime() - captureStart) + "ms " + clockFormat.format(Date()))
+  showCaptureReport()
+ }
+ private fun showCaptureReport() {
+  val report = "HB-411 advertising capture (no GATT connection)\nStage: " + captureStage +
+   "\nSamples: " + diagnosticSamples.size +
+   "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
+   "\n\nRaw BLE advertising packets:\n" + diagnosticSamples.joinToString("\n\n")
+  lastCaptureReport = report
+  status.text = report
+ }
  private var gatt: BluetoothGatt? = null
  private val scaleAddress = "FF:FF:00:20:15:EC"
  private var scannedScale: BluetoothDevice? = null
@@ -95,7 +114,7 @@ class BluetoothScanActivity : Activity() {
       lastPayload = raw
       diagnosticSamples.add("[" + captureStage + "] +" + (SystemClock.elapsedRealtime() - captureStart) + "ms " + clockFormat.format(Date()) + " | RSSI " + result.rssi + " dBm | payload: " + raw)
      }
-     status.text = "HB-411 advertising capture (no GATT connection)\nStage: " + captureStage + "\nSamples: " + diagnosticSamples.size + "\n\n" + diagnosticSamples.joinToString("\n\n")
+     showCaptureReport()
     }
     scannedScale = result.device
     lastRssi = result.rssi
@@ -113,9 +132,9 @@ class BluetoothScanActivity : Activity() {
   layout.addView(TextView(this).apply { text = "HB-411 Bluetooth discovery (local only)"; textSize = 21f })
   layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
   layout.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
-  layout.addView(Button(this).apply { text = "Mark: Scale OFF"; setOnClickListener { captureStage = "OFF"; status.append("\n[MARK] OFF +" + (SystemClock.elapsedRealtime() - captureStart) + "ms") } })
-  layout.addView(Button(this).apply { text = "Mark: Scale ON"; setOnClickListener { captureStage = "ON"; status.append("\n[MARK] ON +" + (SystemClock.elapsedRealtime() - captureStart) + "ms") } })
-  layout.addView(Button(this).apply { text = "Mark: Weight stable"; setOnClickListener { captureStage = "STABLE"; status.append("\n[MARK] STABLE +" + (SystemClock.elapsedRealtime() - captureStart) + "ms") } })
+  layout.addView(Button(this).apply { text = "Mark: Scale OFF"; setOnClickListener { markStage("OFF") } })
+  layout.addView(Button(this).apply { text = "Mark: Scale ON"; setOnClickListener { markStage("ON") } })
+  layout.addView(Button(this).apply { text = "Mark: Weight stable"; setOnClickListener { markStage("STABLE") } })
   layout.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
   layout.addView(Button(this).apply { text = "Disconnect scale"; setOnClickListener { gatt?.disconnect(); gatt?.close(); gatt = null; status.text = "Disconnected." } })
   status = TextView(this).apply { text = "Turn on Bluetooth and wake the scale before scanning."; textSize = 15f }
@@ -137,12 +156,15 @@ class BluetoothScanActivity : Activity() {
   val scanner = adapter.bluetoothLeScanner ?: run { status.text = "BLE scanner unavailable."; return }
   found.clear()
   diagnosticSamples.clear()
+  stageMarkers.clear()
+  lastCaptureReport = ""
   lastPayload = ""
   captureStage = "OFF"
   captureStart = SystemClock.elapsedRealtime()
   scannedScale = null
   lastRssi = null
   status.text = if (diagnosticMode) "Capturing advertising for 25 seconds. Start with scale OFF, then wake it." else "Scanning... step on scale to wake it."
+  if (diagnosticMode) markStage("OFF")
   try {
    scanning = true
    scanner.startScan(callback)
