@@ -1,0 +1,31 @@
+# Third-party notices
+
+## LocalScale BLE broadcast decoder
+
+The HB-411 advertising frame decoding implementation in `Hb411BroadcastDecoder.kt` is adapted from `BroadcastCodec.kt` in [LocalScale](https://github.com/anxkhn/localscale), copyright (c) 2026 Anas Khan, under the MIT License.
+
+MIT License
+
+Copyright (c) 2026 Anas Khan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Elink SDK
+
+LocalScale bundles `AILinkSecretAndroid.jar`, `AILinkUtils.jar`, and native `libAILinkBle-lib.so` files. These SDK components may have licensing terms distinct from LocalScale's MIT-licensed application source. They have **not** been copied into this repository. Until the SDK's redistribution and use terms are confirmed and its binary integrated, the app cannot decrypt HB-411 measurements.
