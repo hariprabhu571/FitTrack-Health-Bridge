@@ -26,9 +26,11 @@ class BluetoothScanActivity : Activity() {
 
  private var gatt: BluetoothGatt? = null
  private val scaleAddress = "FF:FF:00:20:15:EC"
+ private var scannedScale: BluetoothDevice? = null
+ private var lastRssi: Int? = null
  private val gattCallback = object : BluetoothGattCallback() {
   override fun onConnectionStateChange(g: BluetoothGatt, code: Int, state: Int) {
-   runOnUiThread { status.append("\nConnection state: $state, code: $code") }
+   runOnUiThread { status.append("\nConnection state: $state, code: $code" + if (code == 147) " (GATT connection failed; exact cause unknown)" else "") }
    if (code == BluetoothGatt.GATT_SUCCESS && state == BluetoothProfile.STATE_CONNECTED) {
     if (!g.discoverServices()) runOnUiThread { status.append("\nDiscovery could not start") }
    } else if (state == BluetoothProfile.STATE_DISCONNECTED || code != BluetoothGatt.GATT_SUCCESS) {
@@ -60,8 +62,10 @@ class BluetoothScanActivity : Activity() {
   if (adapter == null || !adapter.isEnabled) { status.text = "Enable Bluetooth first."; return }
   try {
    gatt?.close()
+   gatt = null
    status.text = "Connecting to HB-411... Keep scale awake."
-   val device: BluetoothDevice = adapter.getRemoteDevice(scaleAddress)
+   val device: BluetoothDevice = scannedScale ?: run { status.text = "Scan first to locate HB-411, then connect using the scanned device."; return }
+   status.append("\nUsing scanned device: " + device.address + ", RSSI: " + lastRssi)
    gatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
   } catch (e: Exception) { status.text = "Connection error: " + e.message }
  }
@@ -74,6 +78,10 @@ class BluetoothScanActivity : Activity() {
    val address = result.device.address
    val services = result.scanRecord?.serviceUuids?.joinToString { it.uuid.toString() } ?: "none advertised"
    found[address] = "$name | $address | RSSI ${result.rssi} dBm | Services: $services"
+   if (address.equals(scaleAddress, ignoreCase = true)) {
+    scannedScale = result.device
+    lastRssi = result.rssi
+   }
    status.text = "Devices found: ${found.size}\n\n" + found.values.joinToString("\n\n")
   }
   override fun onScanFailed(errorCode: Int) {
@@ -106,6 +114,8 @@ class BluetoothScanActivity : Activity() {
   if (scanning) return
   val scanner = adapter.bluetoothLeScanner ?: run { status.text = "BLE scanner unavailable."; return }
   found.clear()
+  scannedScale = null
+  lastRssi = null
   status.text = "Scanning... step on scale to wake it."
   try {
    scanning = true
