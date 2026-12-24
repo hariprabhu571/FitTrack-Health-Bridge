@@ -16,6 +16,7 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -282,7 +283,10 @@ class BluetoothScanActivity : Activity() {
   if (diagnosticMode) stageMarkers.add("[AUTO ESTIMATED_IDLE] +0ms")
   try {
    scanning = true
-   scanner.startScan(callback)
+   val settings = ScanSettings.Builder()
+    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+    .build()
+   scanner.startScan(null, settings, callback)
    handler.postDelayed({
     if (scanning) {
      try { scanner.stopScan(callback) } catch (_: Exception) {}
