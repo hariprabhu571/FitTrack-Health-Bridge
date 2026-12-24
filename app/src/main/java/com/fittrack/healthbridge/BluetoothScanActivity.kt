@@ -41,6 +41,7 @@ class BluetoothScanActivity : Activity() {
  private var lastCaptureReport = ""
  private var latestDecoded = "No verified weight decoded yet"
  private var decodedCount = 0
+ private val uniquePayloads = mutableSetOf<String>()
  private var candidateWeightKg: Double? = null
  private var candidateSinceMs = 0L
  private var candidateLastMs = 0L
@@ -85,6 +86,8 @@ class BluetoothScanActivity : Activity() {
    "\nDecoded: " + latestDecoded + "\nVerified decoded packets: " + decodedCount +
    "\nCandidate: " + (candidateWeightKg?.let { "%.2f kg | repeated=%d | settled=%s | hardware stable NOT confirmed".format(Locale.US, it, candidateSamples, candidateSettled) } ?: "none") +
    "\nDistinct decoded weights: " + distinctDecodedWeights.size +
+   "\nUnique advertising payloads: " + uniquePayloads.size +
+   "\nHealth Connect write: DISABLED (hardware stability unverified)" +
    "\nSamples: " + diagnosticSamples.size + " (including repeated payloads, capped at 250)" +
    "\n\nStage markers (recorded independently):\n" + stageMarkers.joinToString("\n") +
    "\n\nRaw BLE advertising packets:\n" + diagnosticSamples.joinToString("\n\n")
@@ -216,6 +219,7 @@ class BluetoothScanActivity : Activity() {
    if (address.equals(scaleAddress, ignoreCase = true)) {
     if (diagnosticMode) {
      val raw = result.scanRecord?.bytes?.joinToString("") { "%02X".format(it.toInt() and 255) } ?: "none"
+     uniquePayloads.add(raw)
      autoClassify(raw)
      val decoded = Hb411BroadcastDecoder.decode(result.scanRecord)
      if (decoded.reading != null) {
@@ -292,6 +296,7 @@ class BluetoothScanActivity : Activity() {
   lastCaptureReport = ""
   latestDecoded = "No verified weight decoded yet"
   decodedCount = 0
+  uniquePayloads.clear()
   candidateWeightKg = null
   candidateSinceMs = 0L
   candidateLastMs = 0L
