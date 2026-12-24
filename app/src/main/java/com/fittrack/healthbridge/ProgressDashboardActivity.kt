@@ -76,6 +76,7 @@ class ProgressDashboardActivity : Activity() {
   root.addView(Button(this).apply { text = "Body measurements"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BodyMeasurementsActivity::class.java)) } })
   root.addView(Button(this).apply { text = "Measure with HB-411"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BluetoothScanActivity::class.java)) } })
   root.addView(Button(this).apply { text = "Explore body model"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BodyModelActivity::class.java)) } })
+  root.addView(FitTrackBottomNav.create(this))
   setContentView(ScrollView(this).apply { addView(root) })
   root.alpha = 0f; root.animate().alpha(1f).setDuration(280).start()
  }
