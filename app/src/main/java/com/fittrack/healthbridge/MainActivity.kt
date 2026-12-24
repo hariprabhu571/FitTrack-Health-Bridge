@@ -61,7 +61,21 @@ class MainActivity : ComponentActivity() {
     count(WeightRecord::class,"Weight")
     count(StepsRecord::class,"Steps")
     count(SleepSessionRecord::class,"Sleep")
-    count(NutritionRecord::class,"Nutrition")
+    count(NutritionRecord::class,"Nutrition (last 7 days)")
+    if (HealthPermission.getReadPermission(NutritionRecord::class) in granted) {
+     val allTime = TimeRangeFilter.after(Instant.EPOCH)
+     var pageToken: String? = null
+     var nutritionTotal = 0
+     var latestNutrition: Instant? = null
+     do {
+      val page = client.readRecords(ReadRecordsRequest(recordType=NutritionRecord::class, timeRangeFilter=allTime, pageSize=1000, pageToken=pageToken))
+      nutritionTotal += page.records.size
+      page.records.forEach { record -> if (latestNutrition == null || record.startTime.isAfter(latestNutrition)) latestNutrition = record.startTime }
+      pageToken = page.pageToken
+     } while (pageToken != null)
+     lines.add("Nutrition (all available): $nutritionTotal records")
+     lines.add("Latest nutrition: ${latestNutrition ?: "none"}")
+    }
     count(BodyFatRecord::class,"Body fat")
     count(HydrationRecord::class,"Hydration")
     output.text = lines.joinToString("\n")
