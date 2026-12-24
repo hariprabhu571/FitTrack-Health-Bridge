@@ -247,7 +247,6 @@ class BluetoothScanActivity : Activity() {
      if (decoded.reading != null) {
       val reading = decoded.reading
       lastReading = reading
-      if (candidateSettled && reading.status == 255 && reading.adc in 1..1000) handler.post { calculateComposition(autoSave = true) }
       decodedCount++
       decodedStatusCounts[reading.status] = (decodedStatusCounts[reading.status] ?: 0) + 1
       val decision = measurementTracker.observe(reading.weightKg, reading.stable, reading.status)
@@ -338,7 +337,7 @@ class BluetoothScanActivity : Activity() {
   val sex = if (sexInput.selectedItemPosition == 0) Sex.Male else Sex.Female
   val result = JinghuaweiAlgorithm.calculate(reading.weightKg, reading.adc, sex, age, height)
   compositionOutput.text = if (result == null) "Invalid body composition inputs." else
-   "Weight: %.2f kg | ADC: %d | Algorithm ID: %d\nBMI: %.1f\nBody fat: %.1f%%\nSubcutaneous fat: %.1f%%\nVisceral fat index: %d\nMuscle: %.1f%%\nWater: %.1f%%\nProtein: %.1f%%\nBone mass: %.1f kg\nBMR: %d kcal/day\nBody age: %d\n\nThese values are estimated from weight, impedance and profile, not individually transmitted by the scale. Manual test only; nothing saved to Health Connect.".format(Locale.US, reading.weightKg, reading.adc, reading.algorithmId, result.bmi, result.bodyFatPercent, result.subcutaneousFatPercent, result.visceralFat, result.musclePercent, result.waterPercent, result.proteinPercent, result.boneMassKg, result.bmrKcal, result.bodyAge)
+   "Weight: %.2f kg | ADC: %d | Algorithm ID: %d\nBMI: %.1f\nBody fat: %.1f%%\nSubcutaneous fat: %.1f%%\nVisceral fat index: %d\nMuscle: %.1f%%\nWater: %.1f%%\nProtein: %.1f%%\nBone mass: %.1f kg\nBMR: %d kcal/day\nBody age: %d\n\nThese values are estimated from weight, impedance and profile, not individually transmitted by the scale. Estimates calculated from scale impedance and profile.".format(Locale.US, reading.weightKg, reading.adc, reading.algorithmId, result.bmi, result.bodyFatPercent, result.subcutaneousFatPercent, result.visceralFat, result.musclePercent, result.waterPercent, result.proteinPercent, result.boneMassKg, result.bmrKcal, result.bodyAge)
   if (result != null && autoSave) {
    val key = "%.2f-%d-%d-%d-%s".format(Locale.US, reading.weightKg, reading.adc, age, height, sex.name)
    if (lastSavedSession != key) {
@@ -347,7 +346,7 @@ class BluetoothScanActivity : Activity() {
     val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
     val line = "$timestamp | %.2f kg | BMI %.1f | Fat %.1f%% | Muscle %.1f%% | Water %.1f%% | Protein %.1f%% | Bone %.1f kg | BMR %d | Visceral %d | Subcutaneous %.1f%% | Body age %d".format(Locale.US, reading.weightKg, result.bmi, result.bodyFatPercent, result.musclePercent, result.waterPercent, result.proteinPercent, result.boneMassKg, result.bmrKcal, result.visceralFat, result.subcutaneousFatPercent, result.bodyAge)
     val old = prefs.getString("records", "").orEmpty()
-    prefs.edit().putString("records", (line + "\\n" + old).take(25000)).apply()
+    prefs.edit().putString("records", (line + "\n" + old).take(25000)).apply()
     refreshHistory()
    }
   }
