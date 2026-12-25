@@ -33,7 +33,7 @@ def pref(name, values):
 
 def focused():
     return any("mCurrentFocus=" in line and PACKAGE+"/" in line
-               for line in shell("dumpsys window windows").splitlines())
+               for line in shell("dumpsys window").splitlines())
 
 def wait_ui():
     for attempt in range(12):
@@ -60,10 +60,12 @@ def wait_ui():
             close=next((n for n in root.iter("node") if n.get("text")=="Close app"),None)
             if close is not None:
                 tap_node(close)
+        elif window.get("package")==PACKAGE:
+            continue
         elif window.get("package") not in ("com.android.systemui","com.google.android.apps.nexuslauncher","com.android.launcher3"):
             break
         shell("am start -W -n "+PACKAGE+"/.MainActivity")
-    print(shell("dumpsys window windows | grep mCurrentFocus"), flush=True)
+    print(shell("dumpsys window | grep mCurrentFocus || true"), flush=True)
     print(shell("logcat -d -t 300 AndroidRuntime:E '*:S'"), flush=True)
     raise AssertionError("FitTrack did not reach foreground")
 
@@ -125,7 +127,7 @@ if __name__ == "__main__":
     root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"Today's habits")
     tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress")
     tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
-    tap(root,"Quick add");root=wait_ui();require(root,"Quick add")
+    tap(root,"Quick add");root=wait_ui();require(root,"Quick add");require(root,"Manual weight")
     tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
     shell("am force-stop "+PACKAGE);pref("fittrack_appearance",{"theme_mode":"light"})
     root=start();shot("home-light",root);require(root,"Daily habit consistency")
