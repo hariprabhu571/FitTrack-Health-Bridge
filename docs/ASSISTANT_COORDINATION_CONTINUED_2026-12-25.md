@@ -26,3 +26,6 @@ Build57 one-line Home accessibility prefix correction published main `afe435ab1a
 
 ### 17:00 IST
 Build57 actual compile and signing PASS, 58/58 unit tests zero failures/skips; version57 baseline49, APK SHA256 `c4fc92a0da078565937672861886cd44066001ab0ae7b54d7774ba0c2c5a271f`, original signer unchanged, Gradle86s. Run 51777509784 at check: 2/27 jobs pass, 0 failures, remainder pending. Reference actual captures and strict result still pending. No duplicate user message (latest status 16:56), no final APK. Next checkpoint 17:05 or completion.
+
+### 17:05 IST
+Build57 all 58/58 units, 17/17 functional emulator groups, signed baseline49 upgrade/history and real/demo isolation, plus 24/24 independent reference PNG/XML capture routes PASS. Source unchanged after latest one-line correction. Official visual job 160072600474 pending; capture pass does not imply match. User notified functionality pass and visual pending. No APK delivered as exact final. Next comparison result.
