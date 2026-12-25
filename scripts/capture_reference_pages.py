@@ -86,7 +86,7 @@ def capture_page(page, manifest):
         quick("Meal");go("Lunch");expected=["Meal detail","Lunch","410 kcal"]
     elif page=="13":
         profile("3D body view");root,_=ui.wait_body_model(root);time.sleep(.5);root,_=ui.wait_body_model(ui.wait_ui())
-        expected=["Key Measurements","Waist","Interactive body model. Rotate by dragging"]
+        expected=["Interactive body model. Rotate by dragging","Key Measurements","Waist"]
     elif page=="14":
         profile("Body measurements");expected=["Waist","Save measurements"]
     elif page=="15":
@@ -94,7 +94,7 @@ def capture_page(page, manifest):
     elif page=="16":
         quick("Goals & Plan");expected=["Weight target","Steps target","Water target","Protein target","Sleep target","Calories target","Workout target"]
     elif page=="17":
-        profile("Reports");go("Weekly");expected=["Weekly highlights","Last 7 days"]
+        profile("Reports");go("Weekly");expected=["Last 7 days","Weekly highlights"]
     elif page=="19":
         go("Profile");expected=["FitTrack User","Edit profile","Age, 32 years","Height, 178 cm","Sex, Male"]
     elif page=="20":
@@ -102,7 +102,7 @@ def capture_page(page, manifest):
     elif page=="21":
         profile("Devices & data sync");expected=["Sample data","Demo session · no live sync","Refresh records","Activity & Steps","Nutrition sources","Advanced Diagnostics"]
     elif page=="22":
-        profile("Reminders");expected=["Weigh-in","Water","Workout"]
+        profile("Reminders");expected=["Water","Workout","Weigh-in"]
     elif page=="23":
         profile("Edit profile");expected=["Edit profile","Change profile photo","Display name","Age (years)","Height (cm)","Sex","Save profile"]
     elif page=="24":

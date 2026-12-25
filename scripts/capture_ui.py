@@ -147,17 +147,43 @@ def start():
     return wait_ui()
 
 def choose(root,label):
+    observed=[]
     for attempt in range(5):
+        candidates=[]
         for n in root.iter("node"):
             if label in [n.get("text"),n.get("content-desc")] or (n.get("content-desc") or "").startswith(label+", "):
-                coords=list(map(int,re.findall(r"\d+",n.get("bounds"))))
-                if len(coords)==4 and coords[3]-coords[1]>30:
-                    tap_node(n)
-                    return wait_ui()
+                coords=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+                observed.append((n.get("text"),n.get("content-desc"),n.get("bounds"),n.get("clickable"),n.get("enabled")))
+                if len(coords)==4 and coords[2]-coords[0]>30 and coords[3]-coords[1]>30 and n.get("enabled")!="false":
+                    candidates.append(n)
+        # Prefer the actual accessible action over a title or child text with
+        # the same label, retaining the visible-text fallback for native UI.
+        if candidates:
+            target=next((n for n in candidates if n.get("clickable")=="true"),candidates[0])
+            tap_node(target)
+            return wait_ui()
         shell("input swipe 510 1770 510 530 390")
         root=wait_ui()
+    print("Exact control candidates:",observed,flush=True)
     require(root,label)
-    raise AssertionError("Missing exact control "+label)
+    raise AssertionError("Missing exact usable control "+label)
+
+def assert_card_target(root,label):
+    """Require a real, tappable card at least 48dp high and wide, including a partial row."""
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    minimum=round(48*density)-1
+    observed=[]
+    for _ in range(6):
+        for n in root.iter("node"):
+            desc=n.get("content-desc") or ""
+            if desc==label or desc.startswith(label+", "):
+                bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+                observed.append((desc,n.get("bounds"),n.get("clickable")))
+                if n.get("clickable")=="true" and len(bounds)==4 and bounds[2]-bounds[0]>=minimum and bounds[3]-bounds[1]>=minimum:
+                    return root
+        shell("input swipe 510 1770 510 530 390")
+        root=wait_ui()
+    raise AssertionError("Collapsed or inaccessible card: "+label+" observed "+str(observed))
 
 def scroll_until(root,text,up=False,attempts=6):
     """Find an assertion in successive visible hierarchies without tapping it."""
@@ -430,6 +456,7 @@ def tour(root,theme,section="full"):
             require(root,expected)
             assert not any((n.get("text") or "")=="Measurement status" for n in root.iter("node")), "Old status card remains"
         capture("measure-body-composition","Lean Body Mass, 65.3 kg")
+        root=assert_card_target(root,"Lean Body Mass")
         root=scroll_until(root,"Visceral Fat Index, 11",up=True)
         go("Visceral Fat Index")
         capture("measure-visceral-trend","Visceral Fat Index · 7 days")
@@ -462,6 +489,7 @@ def tour(root,theme,section="full"):
             shell("input swipe 510 1700 510 650 390");root=wait_ui()
         assert set(expected_cards)==seen,"Missing body metric cards: "+str(set(expected_cards)-seen)
         capture("measure-body-metrics","Lean Body Mass")
+        root=assert_card_target(root,"Lean Body Mass")
         go("Measure")
         go("Start measurement")
         # Demo preview is inline, not persisted and uses the existing app page.
@@ -1152,6 +1180,8 @@ def assert_demo_home_profile(root,theme):
     root=choose(root,"Home");require(root,"Daily habit consistency")
     root=choose(root,"Habits");require(root,"Daily Completion")
     root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"FitTrack User")
+    root=assert_card_target(root,"Settings, Privacy & more")
+    root=assert_card_target(root,"Reminders, Local daily alerts")
     assert not any(n.get("text") in ("Latest saved metrics","My progress") for n in root.iter("node")), "Duplicate metrics card remains in Profile"
     root=choose(root,"Measure");require(root,"Saved measurement · 89.60 kg")
     root=choose(root,"Home");require(root,"Daily habit consistency")

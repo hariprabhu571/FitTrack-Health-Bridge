@@ -1569,7 +1569,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val labelSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)12f else 13.5f
         val numberSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)20f else 22f
         items.chunked(columns).forEach{group->
-            val r=row().apply{gravity=Gravity.TOP}
+            val r=row().apply{gravity=Gravity.TOP;minimumHeight=dp(if(cfg.fontScale>1.15f)142 else 126)}
             group.forEachIndexed{i,item->
                 val current=item.value ?: if(connecting&&item.unit.isNotEmpty())if(item.unit in listOf("yr","kcal/day"))"0" else "0.0"
                     else if(connecting&&item.title in listOf("BMI","Visceral Fat Index"))"0" else "—"
@@ -1621,7 +1621,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 }
                 r.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(7)})
             }
-            repeat(columns-group.size){r.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{marginStart=dp(7)})}
+            repeat(columns-group.size){r.addView(View(this),LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(7)})}
             s24Place(content,r,topPx=18,insetPx=16)
         }
     }
@@ -1776,7 +1776,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val cfg=resources.configuration
         val columns=3
         BodyTrendMetric.cards.chunked(columns).forEach{keys->
-            val r=row().apply{gravity=Gravity.TOP}
+            val r=row().apply{gravity=Gravity.TOP;minimumHeight=dp(if(cfg.fontScale>1.15f)133 else 114)}
             keys.forEachIndexed{i,item->
                 val cardEnd=if(demoSession)MeasureReferenceFixture.scaleDate else rangeEnd
                 val all=bodyTrendRange(bodyTrendPoints(item,records,manual,adult,demoSession),cardEnd,measurementDays,custom)
@@ -1803,7 +1803,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 }
                 r.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(7)})
             }
-            repeat(columns-keys.size){r.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{marginStart=dp(7)})}
+            repeat(columns-keys.size){r.addView(View(this),LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(7)})}
             s24Place(content,r,topPx=18)
         }
     }
@@ -4770,9 +4770,9 @@ class MainActivity : ComponentActivity(), DemoSession {
         fun grid(items:List<Triple<String,String,Pair<String,()->Unit>>>){
             val columns=if(resources.configuration.screenWidthDp<390||resources.configuration.fontScale>1.15f)2 else 3
             items.chunked(columns).forEach{entries->
-                val tiles=row().apply{gravity=Gravity.TOP}
+                val tiles=row().apply{gravity=Gravity.TOP;minimumHeight=dp(74)}
                 entries.forEach{(icon,title,pair)->profileTile(tiles,title,pair.first,icon,pair.second)}
-                repeat(columns-entries.size){tiles.addView(View(this),LinearLayout.LayoutParams(0,1,1f))}
+                repeat(columns-entries.size){tiles.addView(View(this),LinearLayout.LayoutParams(0,-1,1f))}
                 content.addView(tiles,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5);if(resources.configuration.fontScale<=1.15f&&resources.configuration.screenWidthDp>=360){marginStart=-dp(4)-1;marginEnd=-dp(4)-2}})
             }
         }
