@@ -34,6 +34,11 @@ object FitTrackUi {
     fun editorial(activity:Activity):Typeface=font(activity,"editorial-bold.ttf","serif",Typeface.BOLD)
     fun editorialRegular(activity:Activity):Typeface=font(activity,"editorial-regular.ttf","serif",Typeface.NORMAL)
     fun sans(activity:Activity,bold:Boolean=false):Typeface=font(activity,if(bold)"inter-bold.ttf" else "inter-regular.ttf","sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
+    // DejaVu is restricted to the reference's programmatically typeset supplemental
+    // UI (bottom dock, quick actions and support panels). Core health screens
+    // retain their Inter and Playfair hierarchy.
+    fun overlaySans(activity:Activity,bold:Boolean=false):Typeface=font(activity,if(bold)"DejaVuSans-Bold.ttf" else "DejaVuSans.ttf","sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
+    fun overlaySerif(activity:Activity):Typeface=font(activity,"DejaVuSerif.ttf","serif",Typeface.NORMAL)
     private fun font(activity:Activity,asset:String,fallback:String,style:Int):Typeface =
         faces.getOrPut(asset){runCatching{Typeface.createFromAsset(activity.assets,"fonts/"+asset)}.getOrElse{Typeface.create(fallback,style)}}
     fun gradientCard(activity:Activity,radius:Int=12,violet:Boolean=false)=FitTrackTheme.accentCard(FitTrackTheme.palette(activity),radius.toFloat(),activity.resources.displayMetrics.density,violet)

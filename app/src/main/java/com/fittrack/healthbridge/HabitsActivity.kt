@@ -47,6 +47,9 @@ class HabitsActivity : Activity(), DemoSession {
             typeface=FitTrackUi.sans(this@HabitsActivity,bold)
             includeFontPadding=false; fontFeatureSettings="tnum"; setPadding(dp(1), dp(2), dp(1), dp(2))
         }
+    /** Programmatically rendered history panels in the approved boards use DejaVu. */
+    private fun historyText(text:String,size:Float=10.9f,secondary:Boolean=false,bold:Boolean=false)=
+        label(text,size,secondary,bold).apply{typeface=FitTrackUi.overlaySans(this@HabitsActivity,bold)}
     private fun col() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
     private fun action(title: String, accent: Boolean = false, hit: () -> Unit): TextView =
@@ -274,22 +277,22 @@ class HabitsActivity : Activity(), DemoSession {
                 contentDescription="Habit Details ›";isClickable=true;isFocusable=true;setOnClickListener{habitChooser(all,selected)}
             }
             buttons.addView(detailsButton,LinearLayout.LayoutParams(0,dp(34),1f))
-            content.addView(buttons,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3);bottomMargin=dp(19)})
+            content.addView(buttons,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3);bottomMargin=dp(22)})
             card().apply{
                 background=HabitNutritionCharts.slate(this@HabitsActivity,10);setPadding(dp(9),dp(7),dp(9),dp(8))
                 (layoutParams as LinearLayout.LayoutParams).apply{marginStart=-dp(9);marginEnd=-dp(6)}
-                addView(label("Habit history",14.5f,bold=true).apply{textScaleX=1.02f})
-                addView(label("$completed / ${states.size} completed · Open a habit for its calendar",10.5f,secondary=true))
+                addView(historyText("Habit history",13.45f,bold=true))
+                addView(historyText("$completed / ${states.size} completed · Open a habit for its calendar",10.5f,secondary=true))
                 fun historyRow(name:String,value:String,hit:(()->Unit)?=null){
                     addView(View(this@HabitsActivity).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(2);bottomMargin=dp(2)})
                     val line=row()
-                    line.addView(label(name,11f,true).apply{setPadding(0,dp(1),0,dp(1))},LinearLayout.LayoutParams(0,-2,1f))
-                    line.addView(label(value,11f,bold=true).apply{gravity=Gravity.END;setPadding(0,dp(1),0,dp(1))})
+                    line.addView(historyText(name,secondary=true).apply{setPadding(0,dp(1),0,dp(1))},LinearLayout.LayoutParams(0,-2,1f))
+                    line.addView(historyText(value,bold=true).apply{gravity=Gravity.END;setPadding(0,dp(1),0,dp(1))})
                     if(hit!=null){line.isClickable=true;line.isFocusable=true;line.setOnClickListener{hit()}}
                     addView(line)
                 }
                 historyRow(if(selected==today)"Today" else selected.format(dateFmt),"$completed / ${states.size}")
-                historyRow("Habit types",visible.map{if(manualCheck(it))"Manual" else "Auto"}.distinct().joinToString(" + "))
+                historyRow("Habit types",visible.map{if(manualCheck(it))"Manual" else "Auto"}.distinct().joinToString(" + ").replace("Auto + Manual","Auto + manual"))
                 historyRow("Review","Weekly overview →"){overviewPeriod=1;render()}
             }
         }
@@ -465,14 +468,14 @@ class HabitsActivity : Activity(), DemoSession {
             background=HabitNutritionCharts.slate(this@HabitsActivity,10);setPadding(dp(9),dp(6),dp(9),dp(6))
             (layoutParams as LinearLayout.LayoutParams).apply{topMargin=dp(14);marginStart=-dp(4);marginEnd=-dp(9)}
         }
-        history.addView(label("Recorded days",15f,bold=true).apply{textScaleX=.97f})
-        history.addView(label("Completed, missed and unknown shown separately.",10f,true))
+        history.addView(historyText("Recorded days",13.45f,bold=true))
+        history.addView(historyText("Completed, missed and unknown shown separately.",10f,true))
         dates.filter{it<=today}.takeLast(3).asReversed().forEach{date->
-            history.addView(View(this).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(2);bottomMargin=dp(2)})
+            history.addView(View(this).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(3);bottomMargin=dp(3)})
             val line=row()
-            line.addView(label(date.format(if(demoSession)DateTimeFormatter.ofPattern("d MMM",Locale.US) else dateFmt),11f,true).apply{setPadding(0,dp(1),0,dp(1));contentDescription=date.format(dateFmt)},LinearLayout.LayoutParams(0,-2,1f))
+            line.addView(historyText(date.format(if(demoSession)DateTimeFormatter.ofPattern("d MMM",Locale.US) else dateFmt),secondary=true).apply{setPadding(0,dp(1),0,dp(1));contentDescription=date.format(dateFmt)},LinearLayout.LayoutParams(0,-2,1f))
             val st=snap.status(h,date)
-            line.addView(label(snap.value(h,date)?.let{format(it)+" "+h.mode.unit}?:if(sampleManualGoal(h))"No entry" else stateLabel(st),11f,bold=true).apply{setPadding(0,dp(1),0,dp(1))})
+            line.addView(historyText(snap.value(h,date)?.let{format(it)+" "+h.mode.unit}?:if(sampleManualGoal(h))"No entry" else stateLabel(st),bold=true).apply{setPadding(0,dp(1),0,dp(1))})
             line.setOnClickListener{selectedHabitDate=date;showSelectedDay=true;revealSelectedDay=true;render()};history.addView(line)
         }
         if(showSelectedDay){

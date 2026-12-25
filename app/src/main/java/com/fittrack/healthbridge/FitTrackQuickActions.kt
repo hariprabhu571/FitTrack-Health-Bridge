@@ -57,9 +57,8 @@ object FitTrackQuickActions {
         }
         root.setOnClickListener{close()}
         val rowHeight=if(compact)dp(48) else dp(39)-1
-        val title=FitTrackUi.label(activity,"Quick add",22f,false,false).apply{
-            typeface=FitTrackUi.editorialRegular(activity);gravity=Gravity.CENTER
-            if(!compact)textScaleX=1.025f
+        val title=FitTrackUi.label(activity,"Quick add",if(compact)22f else 19.3f,false,false).apply{
+            typeface=if(compact)FitTrackUi.editorialRegular(activity) else FitTrackUi.overlaySerif(activity);gravity=Gravity.CENTER
         }
         actionBlock.addView(title,LinearLayout.LayoutParams(-1,dp(30)).apply{bottomMargin=dp(3)})
         val menu=LinearLayout(activity).apply{
@@ -81,13 +80,14 @@ object FitTrackQuickActions {
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL
                 setPadding(dp(if(compact)10 else 11),dp(3),dp(10),dp(3))
                 background=FitTrackUi.round(activity,p.elevated,30,p.divider)
-                addView(FitTrackUi.label(activity,item.name,11.5f,false,true).apply{
+                addView(FitTrackUi.label(activity,item.name,if(compact)11.5f else 11.65f,false,true).apply{
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    if(!compact)textScaleX=1.20f
+                    if(!compact)typeface=FitTrackUi.overlaySans(activity,true)
                     maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
                 })
-                addView(FitTrackUi.label(activity,item.hint,9.5f,true).apply{
+                addView(FitTrackUi.label(activity,item.hint,if(compact)9.5f else 8.85f,true).apply{
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    if(!compact)typeface=FitTrackUi.overlaySans(activity)
                     maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
                 })
             }

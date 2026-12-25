@@ -895,16 +895,20 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(chevron)addView(if(filled)S24MeasureGlyph(this@MainActivity,"arrow",tint) else smallIcon("chevron",tint,18),LinearLayout.LayoutParams(dp(24),dp(24)))
         contentDescription=desc;isFocusable=true;isClickable=true;setOnClickListener{run()}
     }
+    private fun s24FooterText(t:String,size:Float,muted:Boolean=false,bold:Boolean=false)=s24Text(t,size,muted,bold).apply{
+        typeface=FitTrackUi.overlaySans(this@MainActivity,bold)
+        if(FitTrackTheme.isDark(this@MainActivity))setTextColor(if(muted)0xffabb6c7.toInt() else 0xfff5f7ff.toInt())
+    }
     private fun s24Line(parent:LinearLayout){parent.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,dp(1)))}
-    private fun s24RecordRow(parent:LinearLayout,icon:String,left:String,right:String,desc:String="$left, $right",tile:Boolean=false,plain:Boolean=false,highlight:Boolean=false,rowPx:Int=if(tile)66 else 74,rightBold:Boolean=true,onClick:(()->Unit)?=null){
+    private fun s24RecordRow(parent:LinearLayout,icon:String,left:String,right:String,desc:String="$left, $right",tile:Boolean=false,plain:Boolean=false,highlight:Boolean=false,rowPx:Int=if(tile)66 else 74,rightBold:Boolean=true,rightScale:Float=1f,onClick:(()->Unit)?=null){
         val line=row().apply{
             minimumHeight=s24Span(rowPx);setPadding(dp(if(plain)0 else if(tile&&icon in listOf("water","workout"))7 else 5),dp(2),dp(if(plain)0 else 5),dp(2))
             if(tile)background=if(highlight)s24Surface(9,0xff242b34.toInt(),0xff1b2128.toInt(),0xff2c333d.toInt())
                 else s24Surface(9,0xff15191f.toInt(),0xff0b0e13.toInt(),0xff232a33.toInt())
         }
         if(!plain)line.addView(if(icon=="workout")S24MeasureGlyph(this@MainActivity,"dumbbell",s24Violet) else smallIcon(icon,if(icon=="water")palette.accent else palette.secondaryText,16),LinearLayout.LayoutParams(dp(19),dp(19)).apply{marginEnd=dp(if(tile&&icon in listOf("water","workout"))14 else 7)})
-        line.addView(s24Text(left,11.5f,muted=plain),LinearLayout.LayoutParams(0,-2,1f))
-        line.addView(s24Text(right,if(rightBold)12f else 11.5f,bold=rightBold).apply{gravity=Gravity.END},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
+        line.addView(if(plain)s24FooterText(left,10.9f,true) else s24Text(left,11.5f),LinearLayout.LayoutParams(0,-2,1f))
+        line.addView((if(plain)s24FooterText(right,10.9f,bold=rightBold) else s24Text(right,if(rightBold)12f else 11.5f,bold=rightBold)).apply{gravity=Gravity.END;textScaleX=rightScale},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
         if(onClick!=null){
             if(!plain)line.addView(smallIcon("chevron",palette.secondaryText,14),LinearLayout.LayoutParams(dp(18),dp(18)).apply{marginStart=dp(4)})
             line.isFocusable=true;line.isClickable=true;line.contentDescription=desc;line.setOnClickListener{onClick()}
@@ -1352,14 +1356,14 @@ class MainActivity : ComponentActivity(), DemoSession {
             setPadding(dp(9),dp(5),dp(10),dp(1))
             background=FitTrackUi.round(this@MainActivity,if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(22,28,37) else palette.elevated,10,palette.divider)
         }
-        details.addView(uiText("Day summary",14.1f,bold=true).apply{letterSpacing=.032f})
-        details.addView(uiText("Recorded events only · Filter by date and source",10.5f,true).apply{textScaleX=1.065f},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
+        details.addView(uiText("Day summary",13.4f,bold=true).apply{typeface=FitTrackUi.overlaySans(this@MainActivity,true)})
+        details.addView(uiText("Recorded events only · Filter by date and source",10.0f,true).apply{typeface=FitTrackUi.overlaySans(this@MainActivity)},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
         fun detailRow(label:String,value:String,click:(()->Unit)?=null){
             details.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,dp(1)))
             val rowView=row().apply{
                 minimumHeight=dp(if(timelineCompact())25 else 48);setPadding(0,dp(2),0,dp(2))
-                addView(uiText(label,11f,true).apply{textScaleX=1.045f},LinearLayout.LayoutParams(0,-2,1f))
-                addView(uiText(value,11.5f,bold=true).apply{gravity=Gravity.END;letterSpacing=.025f;textScaleX=1.025f})
+                addView(uiText(label,10.9f,true).apply{typeface=FitTrackUi.overlaySans(this@MainActivity)},LinearLayout.LayoutParams(0,-2,1f))
+                addView(uiText(value,10.9f,bold=true).apply{gravity=Gravity.END;typeface=FitTrackUi.overlaySans(this@MainActivity,true)})
                 if(click!=null){isClickable=true;isFocusable=true;contentDescription=label;setOnClickListener{click()}}
             }
             details.addView(rowView)
@@ -2065,7 +2069,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         metrics.addView(summary("$sleepWindow-Night Average",recorded.takeIf{it.isNotEmpty()}?.average()?.let(::s24SleepAmount)?:"—","From ${recorded.size} of $sleepWindow nights"),LinearLayout.LayoutParams(0,-1,1f))
         s24Place(content,metrics,topPx=20,insetPx=4)
         s24Place(content,s24Card(6,13).apply{
-            setPadding(dp(8),dp(4),dp(8),dp(2))
+            setPadding(dp(8),dp(4),dp(8),dp(2));clipToPadding=false
             val title=s24Text("Last $sleepWindow Nights – Sleep Duration",13f,bold=false).apply{
                 minimumHeight=s24Span(57);gravity=Gravity.CENTER_VERTICAL;isClickable=true;isFocusable=true;contentDescription="Sleep range, $sleepWindow nights"
                 setOnClickListener{AlertDialog.Builder(this@MainActivity).setTitle("Sleep range").setSingleChoiceItems(arrayOf("7 nights","30 nights"),if(sleepWindow==7)0 else 1){dialog,idx->sleepWindow=if(idx==0)7 else 30;dialog.dismiss();render()}.setNegativeButton("Cancel",null).show().also{FitScreen.tint(this@MainActivity,it)}}
@@ -2107,9 +2111,11 @@ class MainActivity : ComponentActivity(), DemoSession {
                 contentDescription="Log sleep duration";isClickable=true;isFocusable=true;setOnClickListener{logDialog("sleep")}
             })
             addView(header)
+            val compact=resources.configuration.screenWidthDp>=360 && resources.configuration.fontScale<=1.15f
+            if(compact)addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,s24Span(2)).apply{topMargin=s24Span(15);bottomMargin=s24Span(4)})
             val records=s24DailyHistory("sleepHours",demoSession).filter{!demoSession||it.date!=day||it.writer=="Manual"}
             if(records.isEmpty())addView(s24Text("No saved sleep records",12f,true))
-            records.take(5).forEachIndexed{i,r->if(i>0)s24Line(this);s24RecordRow(this,"calendar",if(demoSession)s24ReferenceDay(r.date,true) else s24ShortDate(r.date),s24SleepAmount(r.amount)+" · "+r.writer,rowPx=74,rightBold=false){s24DailyDetails(r.date,"sleepHours",::s24SleepAmount)}}
+            records.take(5).forEachIndexed{i,r->if(i>0)s24Line(this);s24RecordRow(this,"calendar",if(demoSession)s24ReferenceDay(r.date,true) else s24ShortDate(r.date),s24SleepAmount(r.amount)+" · "+r.writer,rowPx=if(compact)70 else 74,rightBold=false,rightScale=if(compact&&r.writer.length<=18)1.12f else 1f){s24DailyDetails(r.date,"sleepHours",::s24SleepAmount)}}
         },topPx=16,insetPx=4,minPx=478)
     }
     private val analyticKeys=linkedMapOf("Manual weight" to "manualWeight","Health Connect weight" to "weight","Health Connect body fat" to "bodyFat","Exercise (minutes)" to "exerciseMinutes","Steps" to "steps","Calories" to "calories","Protein intake" to "protein","Sleep" to "sleepHours","Water intake (L)" to "water")
@@ -3077,17 +3083,46 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
         }.apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
     }
+    // The approved review-board support panels are separate native overlay typography:
+    // verified DejaVu Sans/Bold at 37/28/30px on the 1080px (2.75 density) reference.
+    private fun referenceFooterText(text:String,referencePx:Float,bold:Boolean):TextView{
+        return uiText(text,referencePx/2.75f,!bold,bold).apply{
+            typeface=FitTrackUi.overlaySans(this@MainActivity,bold)
+            includeFontPadding=false;letterSpacing=0f;textScaleX=1f
+            setLineSpacing(0f,1f)
+            if(FitTrackTheme.isDark(this@MainActivity))setTextColor(if(bold)android.graphics.Color.rgb(245,247,255) else android.graphics.Color.rgb(171,182,199))
+        }
+    }
     private fun referenceProfileFooter(title:String,description:String,top:Int=8,body:LinearLayout.()->Unit){
-        referenceProfilePanel(top=top,padding=9,start=-4,end=-4,footer=true){
-            // Reference footer uses a tighter vertical inset than its larger primary cards.
-            setPadding(dp(9),dp(7),dp(9),dp(2))
-            addView(uiText(title,14f,bold=true));add(this,uiText(description,10.5f,true),2);addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,dp(3)));profileDivider(this);body()
+        val panel=referenceProfilePanel(top=top,padding=9,start=-4,end=-4,footer=true){
+            // Tight original programmatic footer geometry. Text may still wrap for large font scale.
+            setPadding(dp(9),dp(7),dp(9),0)
+            if(FitTrackTheme.isDark(this@MainActivity))background=android.graphics.drawable.GradientDrawable().apply{
+                setColor(android.graphics.Color.rgb(22,28,37));cornerRadius=dp(11).toFloat()
+                setStroke((dp(1)*.75f).toInt().coerceAtLeast(1),android.graphics.Color.rgb(52,64,79))
+            }
+            addView(referenceFooterText(title,37f,true).apply{minimumHeight=dp(16);gravity=Gravity.START or Gravity.CENTER_VERTICAL})
+            add(this,referenceFooterText(description,28f,false).apply{minimumHeight=dp(12);gravity=Gravity.START or Gravity.CENTER_VERTICAL},2)
+            addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,dp(4)))
+            profileDivider(this)
+            body()
+            // Only these isolated footer separators use the measured overlay color/2px rule.
+            for(i in 0 until childCount){
+                val child=getChildAt(i)
+                if(child.javaClass==View::class.java&&child.layoutParams.height==dp(1)){
+                    if(FitTrackTheme.isDark(this@MainActivity))child.setBackgroundColor(android.graphics.Color.rgb(48,60,75))
+                    child.layoutParams=child.layoutParams.apply{height=(dp(1)*.75f).toInt().coerceAtLeast(1)}
+                }
+            }
+        }
+        if(resources.configuration.fontScale<=1.15f&&resources.configuration.screenWidthDp>=360)panel.layoutParams=(panel.layoutParams as LinearLayout.LayoutParams).apply{
+            marginStart=-dp(4)-1;marginEnd=-dp(4)-2
         }
     }
     private fun referenceProfileFootRow(parent:LinearLayout,title:String,value:String,click:(()->Unit)?=null){
-        val r=row().apply{minimumHeight=dp(24);setPadding(0,0,0,0)}
-        r.addView(uiText(title,11f,true),LinearLayout.LayoutParams(0,-2,1f))
-        r.addView(uiText(value,12f,bold=true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1.1f))
+        val r=row().apply{minimumHeight=(dp(25)-1).coerceAtLeast(1);gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,0,0)}
+        r.addView(referenceFooterText(title,30f,false),LinearLayout.LayoutParams(0,-2,1f))
+        r.addView(referenceFooterText(value.replace("  ›"," →"),30f,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1.1f))
         if(click!=null){r.isClickable=true;r.isFocusable=true;r.contentDescription="$title, $value";r.setOnClickListener{click()}}
         parent.addView(r)
     }
@@ -3230,14 +3265,14 @@ class MainActivity : ComponentActivity(), DemoSession {
         pair.addView(nutrition,LinearLayout.LayoutParams(0,-1,.96f))
         pair.addView(scaleCard,LinearLayout.LayoutParams(0,-1,1.04f).apply{marginStart=dp(5)})
         content.addView(pair,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6);marginStart=dp(-5);marginEnd=dp(21)})
-        content.addView(profileCompactAction("Sync Now","sync",true){if(demoSession)Demo.blocked(this) else refresh()}.apply{contentDescription="Refresh records";background=referenceProfileAction(true)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7);marginStart=dp(-5);marginEnd=dp(22)})
+        content.addView(profileCompactAction("Sync Now","sync",true){if(demoSession)Demo.blocked(this) else refresh()}.apply{contentDescription="Refresh records";background=referenceProfileAction(true)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(11);marginStart=dp(-5);marginEnd=dp(22)})
         referenceProfilePanel(top=8,padding=0,start=-6,end=21){
             referenceProfileMenu(this,"pulse","Advanced Diagnostics","Check sync permissions and scale details"){
                 startActivity(Intent(this@MainActivity,BluetoothScanActivity::class.java).putExtra("section","advanced"))
             }
         }
         content.addView(uiText(if(demoSession)"Demo: simulated sources, timestamps and priorities only. No live sync." else "Read-only sync · Last verified results, not live connection status.",10f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(9);marginStart=dp(4);marginEnd=dp(20)})
-        referenceProfileFooter("Source detail","Status and last read only when evidence exists.",top=25){
+        referenceProfileFooter("Source detail","Status and last read only when evidence exists.",top=23){
             referenceProfileFootRow(this,"Health Connect","Permission + origin")
             profileDivider(this);referenceProfileFootRow(this,"Nutrition","Writer selection")
             profileDivider(this);referenceProfileFootRow(this,"Scale","Last saved reading")
@@ -3828,8 +3863,8 @@ class MainActivity : ComponentActivity(), DemoSession {
         },topPx=20,insetPx=7,minPx=430)
         s24Place(content,s24Card(8,12,solid=true).apply{
             setPadding(dp(9),dp(8),dp(9),dp(2))
-            addView(s24Text("Today’s entries",15f,bold=true).apply{contentDescription="Today's Entries"})
-            if(today.isNotEmpty())addView(s24Text("${today.size} manual logs · "+s24WaterAmount(today.sumOf{it.values["water"]?:0.0})+" total",10f,true))
+            addView(s24FooterText("Today’s entries",13.45f,bold=true).apply{contentDescription="Today's Entries"})
+            if(today.isNotEmpty())addView(s24FooterText("${today.size} manual logs · "+s24WaterAmount(today.sumOf{it.values["water"]?:0.0})+" total",10.18f,true))
             if(today.isEmpty())addView(s24Text("No manual water entries",12f,true))
             if(today.isNotEmpty())addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,s24Span(2)).apply{topMargin=s24Span(13)})
             (if(demoSession)today.asReversed() else today).forEachIndexed{i,log->
@@ -3879,11 +3914,11 @@ class MainActivity : ComponentActivity(), DemoSession {
         },topPx=24,insetPx=7,minPx=410)
         s24Place(content,s24Card(8,12,solid=true).apply{
             setPadding(dp(9),dp(8),dp(9),dp(2))
-            s24Section(this,"Session details")
+            addView(s24FooterText("Session details",13.45f,bold=true))
             val log=data.logs().firstOrNull{it.kind=="exercise"}
             if(log==null)addView(s24Text("No manual workout saved",12f,true))
             else {
-                addView(s24Text(log.title+" · "+(log.values["exerciseMinutes"]?.let(::s24Minutes)?:"—")+" · Manual entry",10f,true))
+                addView(s24FooterText(log.title+" · "+(log.values["exerciseMinutes"]?.let(::s24Minutes)?:"—")+" · Manual entry",10.18f,true))
                 addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,s24Span(2)).apply{topMargin=s24Span(10)})
                 s24RecordRow(this,"workout","Latest session",log.title,plain=true,rowPx=68){s24DailyDetails(LocalDate.parse(log.date),"exerciseMinutes",::s24Minutes)}
                 s24Line(this);s24RecordRow(this,"clock","Duration",log.values["exerciseMinutes"]?.let(::s24Minutes)?:"—",plain=true,rowPx=68)

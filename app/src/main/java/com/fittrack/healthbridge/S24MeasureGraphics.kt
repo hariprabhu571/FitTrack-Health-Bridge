@@ -26,21 +26,31 @@ internal class S24SavedWeightArc(
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
     init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
     override fun onDraw(canvas:Canvas){
-        val radius=minOf(width*.385f,height*.626f)
+        // Circumscribed reference arc: at 1080px radius ≈354 and center ≈(532,700).
+        // It scales with the view; the small offset follows font/layout-aware density.
+        val radius=minOf(width*.369f,height*.603f)
         if(radius<=0)return
-        val cx=width/2f;val cy=radius+8*d
+        val cx=width/2f-3*d;val cy=radius+6*d
         val r=RectF(cx-radius,cy-radius,cx+radius,cy+radius)
         val dark=Color.red(palette.background)<100
         paint.strokeWidth=10*d;paint.color=if(dark)0xff343943.toInt() else palette.divider;paint.shader=null
-        canvas.drawArc(r,150f,240f,false,paint)
+        if(dark&&present){
+            // Only the unfilled right-hand tail is graphite; the opposite tail fades into the page.
+            paint.shader=LinearGradient(cx,cy,cx,cy+radius*.5f,Color.rgb(68,73,85),Color.rgb(35,40,50),Shader.TileMode.CLAMP)
+            canvas.drawArc(r,0f,30f,false,paint);paint.shader=null
+        }else canvas.drawArc(r,150f,240f,false,paint)
         if(present){
             if(dark){
                 // Native angular gradient; low-opacity first arc segment blends into graphite.
-                val colors=intArrayOf(0xffc6b5f5.toInt(),0x0090d6ed,0x3390d6ed,0xff88d7ee.toInt(),0xff9bcdf4.toInt(),0xffb6baf5.toInt(),0xffc6b5f5.toInt())
-                val stops=floatArrayOf(0f,.40f,.417f,.50f,.67f,.83f,1f)
+                val colors=intArrayOf(Color.rgb(194,174,247),Color.argb(39,116,166,210),Color.argb(220,118,193,237),
+                    Color.rgb(126,206,250),Color.rgb(140,218,253),Color.rgb(142,220,253),Color.rgb(136,217,253),
+                    Color.rgb(149,213,253),Color.rgb(165,191,252),Color.rgb(176,181,249),Color.rgb(184,170,244),
+                    Color.rgb(191,170,244),Color.rgb(194,174,247))
+                val stops=floatArrayOf(0f,.4167f,.4583f,.5f,.5417f,.625f,.6667f,.75f,.7917f,.8333f,.875f,.9167f,1f)
                 paint.shader=android.graphics.SweepGradient(cx,cy,colors,stops)
-                paint.strokeWidth=25*d;paint.alpha=13;canvas.drawArc(r,150f,210f,false,paint)
-                paint.strokeWidth=17*d;paint.alpha=23;canvas.drawArc(r,150f,210f,false,paint)
+                paint.strokeWidth=27*d;paint.alpha=5;canvas.drawArc(r,150f,210f,false,paint)
+                paint.strokeWidth=21*d;paint.alpha=8;canvas.drawArc(r,150f,210f,false,paint)
+                paint.strokeWidth=15*d;paint.alpha=13;canvas.drawArc(r,150f,210f,false,paint)
                 paint.alpha=255;paint.strokeWidth=10*d
             }else paint.shader=LinearGradient(r.left,r.top,r.right,r.bottom,palette.accent,Color.rgb(126,109,178),Shader.TileMode.CLAMP)
             canvas.drawArc(r,150f,210f,false,paint);paint.shader=null
@@ -100,15 +110,24 @@ internal class S24ActivityBars(
         p.pathEffect=null
         val step=(right-left)/values.size
         val bar=step*(if(sleep).72f else .68f)
-        val violet=if(Color.red(palette.background)<100)Color.rgb(148,137,187) else Color.rgb(130,111,184)
+        val dark=Color.red(palette.background)<100
+        val violet=if(dark){if(sleep)Color.rgb(127,118,179) else Color.rgb(113,110,154)} else Color.rgb(130,111,184)
         values.forEachIndexed{i,(date,value)->
-            val x=left+step*(i+.5f);val color=if(date==selectedDate)palette.accent else violet
+            val x=left+step*(i+.5f)
+            val active=date==selectedDate
+            val color=if(active){if(dark){if(sleep)Color.rgb(144,215,254) else Color.rgb(144,224,255)}else palette.accent}else violet
             if(value!=null){
                 val y=bottom-((value-low)/(high-low)).toFloat().coerceIn(0f,1f)*(bottom-top)
-                p.shader=LinearGradient(x,y,x,bottom,color,blend(color,palette.surface,.38f),Shader.TileMode.CLAMP)
-                c.drawRoundRect(x-bar/2,y.coerceAtMost(bottom-d),x+bar/2,bottom,3*d,3*d,p);p.shader=null
+                // Independently sampled top/bottom colors preserve the navy/violet contrast and cyan saturation.
+                val end=if(!dark)blend(color,palette.surface,.38f) else if(active){
+                    if(sleep)Color.rgb(87,170,238) else Color.rgb(92,175,226)
+                }else if(sleep)Color.rgb(74,70,109) else Color.rgb(81,81,110)
+                p.shader=LinearGradient(x,y,x,bottom,color,end,Shader.TileMode.CLAMP)
+                val rect=RectF(x-bar/2,y.coerceAtMost(bottom-d),x+bar/2,bottom)
+                val shape=Path().apply{addRoundRect(rect,floatArrayOf(3*d,3*d,3*d,3*d,0f,0f,0f,0f),Path.Direction.CW)}
+                c.drawPath(shape,p);p.shader=null
                 p.color=blend(color,palette.text,.18f);p.strokeWidth=.45f*d;p.style=Paint.Style.STROKE
-                c.drawRoundRect(x-bar/2,y.coerceAtMost(bottom-d),x+bar/2,bottom,3*d,3*d,p);p.style=Paint.Style.FILL
+                c.drawPath(shape,p);p.style=Paint.Style.FILL
                 if(sleep&&values.size<=7){p.color=palette.text;p.textAlign=Paint.Align.CENTER;p.textSize=8*d;c.drawText(duration(value),x,(y-4*d).coerceAtLeast(9*d),p)}
             }else{p.color=palette.secondaryText;p.strokeWidth=d;c.drawLine(x-2*d,bottom-1*d,x+2*d,bottom-1*d,p)}
             if(values.size<=7||i%5==0||i==values.lastIndex){

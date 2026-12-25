@@ -69,7 +69,8 @@ object FitTrackBottomNav {
                             FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER))
                     }
                     addView(disc,LinearLayout.LayoutParams(dp(60),dp(60)).apply{topMargin=dp(-12);bottomMargin=dp(1)})
-                    addView(FitTrackUi.label(activity,"Quick add",12f,false,true).apply{
+                    addView(FitTrackUi.label(activity,"Quick add",if(refCompact)10.2f else 12f,false,true).apply{
+                        if(refCompact){typeface=FitTrackUi.overlaySans(activity,true);translationX=dp(1).toFloat();translationY=dp(1).toFloat()}
                         setTextColor(p.accent);gravity=Gravity.CENTER;isSingleLine=true
                         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     })
@@ -78,7 +79,8 @@ object FitTrackBottomNav {
                         orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                         background=FitTrackUi.ripple(activity,if(selected)selectedFill else Color.TRANSPARENT,13)
                         addView(FitTrackUi.icon(activity,"nav-"+item.icon,tint),LinearLayout.LayoutParams(dp(28),dp(28)).apply{bottomMargin=dp(2)})
-                        addView(FitTrackUi.label(activity,item.title,12f,!selected,selected).apply{
+                        addView(FitTrackUi.label(activity,item.title,if(refCompact)10.9f else 12f,!selected,selected).apply{
+                            if(refCompact){typeface=FitTrackUi.overlaySans(activity,selected);translationY=dp(2).toFloat()}
                             setTextColor(tint);gravity=Gravity.CENTER;isSingleLine=true
                             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                         })

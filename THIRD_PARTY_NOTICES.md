@@ -37,3 +37,9 @@ The bundled Inter (Copyright 2020 The Inter Project Authors) and Playfair Displa
 distributed under the SIL Open Font License 1.1. Their complete license notices
 are included with the font files in the app assets. Typeface assets ensure
 the approved reference's editorial typography is consistent across devices.
+
+The supplemental reference UI uses bundled subsets of DejaVu Sans (regular and
+bold) and DejaVu Serif (regular), preserving their original Latin and selected
+punctuation and symbol glyphs. DejaVu fonts are based on the Bitstream Vera fonts
+and include public-domain DejaVu changes. Full copyright and redistribution
+terms are included in `app/src/main/assets/fonts/LICENSE-DejaVu.txt`.
