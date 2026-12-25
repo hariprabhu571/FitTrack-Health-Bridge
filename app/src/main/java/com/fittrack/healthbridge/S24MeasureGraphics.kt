@@ -26,7 +26,7 @@ internal class S24SavedWeightArc(
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
     init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
     override fun onDraw(canvas:Canvas){
-        val radius=minOf(width*.37f,height*.55f)
+        val radius=minOf(width*.388f,height*.55f)
         if(radius<=0)return
         val cx=width/2f;val cy=radius+9*d
         val r=RectF(cx-radius,cy-radius,cx+radius,cy+radius)
@@ -37,6 +37,10 @@ internal class S24SavedWeightArc(
             val lavender=if(Color.red(palette.background)<100)Color.rgb(187,165,240) else Color.rgb(126,109,178)
             paint.shader=LinearGradient(r.left,r.top,r.right,r.bottom,
                 intArrayOf(palette.accent,palette.accent,lavender),floatArrayOf(0f,.35f,1f),Shader.TileMode.CLAMP)
+            if(Color.red(palette.background)<100){
+                // Subtle native halo behind the illuminated portion.
+                paint.strokeWidth=15*d;paint.alpha=36;canvas.drawArc(r,140f,230f,false,paint);paint.alpha=255;paint.strokeWidth=10*d
+            }
             canvas.drawArc(r,140f,230f,false,paint);paint.shader=null
         }
     }
@@ -122,4 +126,23 @@ internal class S24ActivityBars(
     override fun onInitializeAccessibilityNodeInfo(info:AccessibilityNodeInfo){super.onInitializeAccessibilityNodeInfo(info);info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)}
     override fun performAccessibilityAction(action:Int,args:android.os.Bundle?):Boolean=when(action){AccessibilityNodeInfo.ACTION_SCROLL_FORWARD->step(1);AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD->step(-1);else->super.performAccessibilityAction(action,args)}
     override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean=when(keyCode){KeyEvent.KEYCODE_DPAD_LEFT->step(-1);KeyEvent.KEYCODE_DPAD_RIGHT->step(1);else->super.onKeyDown(keyCode,event)}
+}
+
+/** Screen-specific simple line glyphs for reference forms. */
+internal class S24MeasureGlyph(context:Context,private val name:String,tint:Int):View(context){
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=tint;style=Paint.Style.STROKE;strokeWidth=1.8f;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND}
+    init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
+    override fun onDraw(c:Canvas){
+        super.onDraw(c);c.save()
+        val s=minOf(width,height)/24f;c.translate((width-s*24)/2,(height-s*24)/2);c.scale(s,s)
+        fun line(x:Float,y:Float,x2:Float,y2:Float)=c.drawLine(x,y,x2,y2,p)
+        when(name){
+            "bottle"->{c.drawRoundRect(7f,7f,17f,22f,2f,2f,p);c.drawRoundRect(9f,2f,15f,7f,1f,1f,p);line(8f,10f,16f,10f)}
+            "arrow"->{line(3f,12f,21f,12f);line(14f,5f,21f,12f);line(14f,19f,21f,12f)}
+            "down"->{line(5f,9f,12f,16f);line(12f,16f,19f,9f)}
+            "clock"->{c.drawCircle(12f,12f,9f,p);line(12f,6f,12f,12f);line(12f,12f,16f,14f)}
+            "layers"->{val a=Path().apply{moveTo(3f,8f);lineTo(12f,3f);lineTo(21f,8f);lineTo(12f,13f);close()};c.drawPath(a,p);val b=Path().apply{moveTo(3f,13f);lineTo(12f,18f);lineTo(21f,13f)};c.drawPath(b,p)}
+        }
+        c.restore()
+    }
 }

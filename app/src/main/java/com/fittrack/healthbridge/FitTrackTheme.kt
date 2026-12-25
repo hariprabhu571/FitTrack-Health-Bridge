@@ -95,8 +95,8 @@ object FitTrackTheme {
             val rect=RectF(stroke/2,stroke/2,w-stroke/2,h-stroke/2)
             shape.reset();shape.addRoundRect(rect,radius,radius,Path.Direction.CW);canvas.clipPath(shape)
             ink.style=Paint.Style.FILL
-            val top=if(page) p.background else if(dark) Color.rgb(22,26,32) else p.surface
-            val bottom=if(page) p.background else if(dark) Color.rgb(8,10,13) else Color.rgb(240,245,250)
+            val top=if(page) {if(dark)Color.rgb(4,5,8) else p.background} else if(dark) Color.rgb(17,20,25) else p.surface
+            val bottom=if(page) p.background else if(dark) Color.rgb(7,9,12) else Color.rgb(240,245,250)
             ink.shader=LinearGradient(0f,0f,w*.92f,h,top,bottom,Shader.TileMode.CLAMP)
             canvas.drawRect(0f,0f,w,h,ink);ink.shader=null
             // A restrained blue/violet curved surface catches light like the approved panels.
@@ -124,7 +124,7 @@ object FitTrackTheme {
                 ribbon.lineTo(w,h);ribbon.close()
             }
             val tint=if(violet)Color.rgb(154,138,218) else Color.rgb(111,193,237)
-            val topRibbon=if(dark)Color.argb(if(page&&pageStyle=="Measure")24 else if(page)18 else if(accentCard)12 else 3,Color.red(tint),Color.green(tint),Color.blue(tint))
+            val topRibbon=if(dark)Color.argb(if(page&&pageStyle=="Measure")24 else if(page)21 else if(accentCard)12 else 3,Color.red(tint),Color.green(tint),Color.blue(tint))
                 else Color.argb(if(page)10 else 6,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
             val endRibbon=if(dark)Color.argb(if(page)4 else if(accentCard)20 else 7,Color.red(tint),Color.green(tint),Color.blue(tint))
                 else Color.argb(4,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))

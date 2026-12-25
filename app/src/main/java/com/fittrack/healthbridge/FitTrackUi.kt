@@ -123,6 +123,12 @@ object FitTrackUi {
                 "close" -> {line(6f,6f,18f,18f);line(18f,6f,6f,18f)}
                 "bell" -> {path(4f,18f,6f,15f,6f,10f);canvas.drawArc(6f,4f,18f,16f,180f,180f,false,pen);path(18f,10f,18f,15f,20f,18f,4f,18f);canvas.drawArc(9f,18f,15f,23f,0f,180f,false,pen)}
                 "pulse" -> {path(2f,12f,6f,12f,9f,5f,13f,20f,16f,10f,19f,12f,22f,12f)}
+                "shoe" -> {val p=Path();p.moveTo(2.5f,15f);p.cubicTo(5f,14f,6.5f,12f,8f,8f);p.lineTo(10.3f,6.8f);p.lineTo(13.2f,11f);p.lineTo(17f,13.1f);p.cubicTo(19f,13.4f,22f,14.3f,22f,17f);p.lineTo(22f,19f);p.lineTo(3f,19f);p.cubicTo(1.5f,18f,1.5f,16f,2.5f,15f);canvas.drawPath(p,pen);line(3f,16.5f,21.5f,16.5f);line(10f,11f,12f,9f);line(12.6f,12.6f,14.4f,10.5f)}
+                "flame" -> {val p=Path();p.moveTo(12f,2f);p.cubicTo(15f,8f,21f,11f,20f,16f);p.cubicTo(19f,23f,5f,24f,4f,16f);p.cubicTo(3f,11f,7f,8f,9f,6f);p.cubicTo(7f,11f,14f,12f,12f,2f);canvas.drawPath(p,pen)}
+                "grain" -> {line(12f,4f,12f,21f);for(y in listOf(6f,11f,16f)){canvas.drawOval(4f,y,11f,y+4,pen);canvas.drawOval(13f,y-2,20f,y+2,pen)}}
+                "bowl","dinner" -> {line(3f,11f,21f,11f);canvas.drawArc(3f,4f,21f,21f,0f,180f,false,pen);line(9f,21f,15f,21f);for(x in listOf(8f,12f,16f))canvas.drawArc(x-2,3f,x+2,9f,90f,180f,false,pen)}
+                "coffee" -> {rect(4f,8f,17f,19f,3f);canvas.drawArc(16f,8f,22f,16f,-90f,180f,false,pen);line(3f,21f,20f,21f);for(x in listOf(8f,13f))line(x,3f,x,5f)}
+                "apple" -> {val p=Path();p.moveTo(12f,7f);p.cubicTo(2f,1f,1f,17f,8f,21f);p.quadTo(12f,22f,12f,20f);p.quadTo(14f,23f,17f,21f);p.cubicTo(23f,15f,22f,3f,12f,7f);canvas.drawPath(p,pen);line(12f,7f,14f,3f);canvas.drawOval(14f,2f,20f,5f,pen)}
                 "steps" -> {canvas.drawOval(4f,3f,10f,12f,pen);canvas.drawOval(4.5f,14f,9.5f,18f,pen);canvas.drawOval(14f,7f,20f,16f,pen);canvas.drawOval(14.5f,18f,19.5f,22f,pen)}
                 "nutrition" -> {path(3f,3f,3f,10f,9f,10f,9f,3f);line(6f,3f,6f,22f);path(17f,3f,14f,9f,14f,12f,18f,12f,18f,22f);line(18f,3f,18f,12f)}
                 "protein" -> {path(7f,8f,17f,8f,17f,16f,7f,16f,7f,8f);rect(3f,6f,7f,18f,1f);rect(17f,6f,21f,18f,1f)}

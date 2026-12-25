@@ -123,11 +123,18 @@ class BodyModelActivity : Activity(), DemoSession {
             gravity=Gravity.CENTER;setPadding(dp(5),dp(8),dp(5),dp(8))
         }
         container.addView(status,FrameLayout.LayoutParams(-1,-1))
+        // Single-line TextView.setSingleLine resets its minimum-height mode to one line.
+        // Keep the reference caption typography, but explicitly reserve its clickable height.
+        val largeCaption=resources.configuration.fontScale>1.15f ||
+            (getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
+        val captionHeight=if(largeCaption)48 else 24
         val caption=label("Illustrative model, not body scan.",8.8f,true).apply{
-            gravity=Gravity.CENTER;minHeight=dp(22);setSingleLine(true)
+            gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if(largeCaption)maxLines=2 else setSingleLine(true)
+            minHeight=dp(captionHeight)
             contentDescription="Select region";isClickable=true;isFocusable=true;setOnClickListener{showRegions()}
         }
-        modelColumn.addView(caption,LinearLayout.LayoutParams(-1,-2))
+        modelColumn.addView(caption,LinearLayout.LayoutParams(-1,dp(captionHeight)))
         composition.addView(modelColumn,LinearLayout.LayoutParams(0,-2,.40f).apply{marginEnd=dp(7)})
         val right=ui.col()
         keyMeasurements=ui.card(12,9)
@@ -197,7 +204,7 @@ class BodyModelActivity : Activity(), DemoSession {
             v.setPadding(0,0,0,0);renderControls.add(v)
             orientation.addView(v,weighted().apply{height=dp(48);weight=if(index==1).91f else .72f})
         }
-        ui.add(root,orientation,8)
+        ui.add(root,orientation,if(largeCaption)8 else 0)
         datesCard=ui.card(14,9).apply{
             contentDescription="Measurements";isClickable=true;isFocusable=true
             setOnClickListener{closeEditor();startActivity(Intent(this@BodyModelActivity,BodyMeasurementsActivity::class.java))}

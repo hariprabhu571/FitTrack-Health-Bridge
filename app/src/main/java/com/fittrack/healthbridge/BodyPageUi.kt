@@ -57,10 +57,10 @@ internal class BodyPageUi(private val a:Activity) {
         },3)
     }
     fun shell(content:LinearLayout):ScrollView{
-        val root=col().apply{background=FitTrackTheme.pageBackground(p);clipChildren=false;clipToPadding=false;setPadding(dp(9),dp(2),dp(9),0)}
+        val root=col().apply{background=FitTrackTheme.pageBackground(p);clipChildren=false;clipToPadding=true;setPadding(dp(9),dp(2),dp(9),0)}
         FitScreen.insets(a,root)
         content.setPadding(dp(6),0,dp(6),0)
-        val scroll=ScrollView(a).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(content)}
+        val scroll=ScrollView(a).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(content);FitScreen.clipScrollViewport(this)}
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         root.addView(FitTrackBottomNav.create(a),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         a.setContentView(root)

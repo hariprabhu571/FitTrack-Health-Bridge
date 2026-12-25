@@ -477,8 +477,8 @@ def tour(root,theme,section="full"):
             if title=="Meal":
                 capture("meal-import","Energy")
                 root=scroll_until(root,"Greek yogurt & berries");require(root,"Greek yogurt & berries")
-                go("Nutrition sources");capture("writers","Sample records only");back()
-                go("Add meal · Enter manually")
+                go("Add meal · Enter manually");go("Nutrition sources");capture("writers","Sample records only");back()
+                go("Add meal · Enter manually");go("Enter manually")
                 root=scroll_until(root,"Save entry");capture(slug,"Save entry");back();back()
             elif title=="Water":
                 capture("water","Log custom water amount")
@@ -509,8 +509,9 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Weekly",up=True)
         go("Weekly");capture("habits-week","Weekly");go("Monthly");capture("habits-month","Monthly");go("Daily")
         go("Details 10,000 steps");capture("habit-detail","Habit Detail")
-        go("Custom");capture("habit-range","Custom date range");go("Cancel")
-        go("30 days")
+        month_label=datetime.date.today().strftime("%B %Y")
+        go("Change habit date range · "+month_label);go("Custom");capture("habit-range","Custom date range");go("Cancel")
+        go("Change habit date range · "+month_label);go("30 days")
         chosen=datetime.date.today()-datetime.timedelta(days=1)
         day_label=f"{chosen.day} {chosen.strftime('%b %Y')}"
         go(day_label+" · Completed")
@@ -584,7 +585,7 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Selected day");capture("nutrition-monthly-day","Selected day")
         require(root,historical_label)
         root=scroll_until(root,"Daily",up=True);go("Daily")
-        go("More nutrients");capture("nutrition-daily-nutrients","More nutrients");go("Close")
+        go("Add meal · Enter manually");go("More nutrients");capture("nutrition-daily-nutrients","More nutrients");go("Close")
         root=scroll_until(root,"Greek yogurt & berries",up=True)
         go("Greek yogurt & berries");capture("nutrition-meal-detail","Meal detail");go("Close")
         root=scroll_until(root,"Chicken & rice bowl")
@@ -643,7 +644,7 @@ def assert_candidate_empty(root):
     root=choose(choose(root,"Quick add"),"Meal")
     time.sleep(2);root=wait_ui()
     shot("nutrition-real",root);require(root,"No meals for this day")
-    root=choose(root,"Nutrition sources");shot("sources-real",root);require(root,"Allow nutrition access")
+    root=choose(choose(root,"Add meal · Enter manually"),"Nutrition sources");shot("sources-real",root);require(root,"Allow nutrition access")
     shell("input keyevent BACK")
     return wait_ui()
 
