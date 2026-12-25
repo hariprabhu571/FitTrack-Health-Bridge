@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
         val header=row().apply { setPadding(dp(14),dp(4),dp(14),dp(4));minimumHeight=dp(54) }
         if(screen=="Home") {
             val logo=FrameLayout(this).apply{
-                background=FitTrackUi.round(this@MainActivity,palette.elevated,14,palette.divider)
+                background=FitTrackUi.round(this@MainActivity,palette.elevated,20,palette.divider)
                 addView(FitTrackUi.icon(this@MainActivity,"pulse",palette.accent),FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER))
             }
             header.addView(logo,LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(10)})
@@ -220,8 +220,8 @@ class MainActivity : ComponentActivity() {
         background=FitTrackUi.ripple(this@MainActivity,palette.surface,12,palette.divider)
         addView(smallIcon(icon,palette.secondaryText,18),LinearLayout.LayoutParams(dp(24),dp(28)).apply{marginEnd=dp(7)})
         val texts=col().apply {
-            addView(uiText(value,15f,bold=true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
-            addView(uiText(if(sub.isBlank())name else "$name · $sub",10f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            addView(uiText(value,16f,bold=true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            addView(uiText(if(sub.isBlank())name else "$name · $sub",11f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
         }
         addView(texts,LinearLayout.LayoutParams(0,-2,1f))
         contentDescription="$name, $value, $sub";isClickable=true;isFocusable=true;setOnClickListener{click()}
@@ -244,15 +244,16 @@ class MainActivity : ComponentActivity() {
         val done=habits.count{it.status==FitTrackHabits.Status.COMPLETE}
         val eligible=habits.count{it.status!=FitTrackHabits.Status.NO_DATA}
         val score=if(eligible>0) (100.0*done/eligible).toInt().coerceIn(0,100) else null
-        val hero=row().apply{gravity=Gravity.TOP}
+        val stacked=resources.configuration.run { screenWidthDp<360 || fontScale>1.15f }
+        val hero=if(stacked) col() else row().apply{gravity=Gravity.TOP}
         val ring=uiCard(16).apply{
             gravity=Gravity.CENTER;setPadding(dp(6),dp(9),dp(6),dp(9))
-            addView(uiText("Daily consistency",12f,true,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
+            addView(uiText("Daily consistency",13f,false,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
             val ringFrame=FrameLayout(this@MainActivity)
             ringFrame.addView(FitTrackUi.Ring(this@MainActivity,score),FrameLayout.LayoutParams(-1,-1))
             val center=col().apply{
                 gravity=Gravity.CENTER
-                addView(uiText(score?.toString()?:"—",38f,bold=true).apply{gravity=Gravity.CENTER})
+                addView(uiText(score?.toString()?:"—",44f,bold=true).apply{gravity=Gravity.CENTER})
                 addView(uiText(if(score==null)"No score" else "/ 100",13f,true).apply{gravity=Gravity.CENTER})
             }
             ringFrame.addView(center,FrameLayout.LayoutParams(-1,-1))
@@ -261,34 +262,37 @@ class MainActivity : ComponentActivity() {
             contentDescription=if(score==null)"Daily habit consistency, no score" else "Daily habit consistency $score out of 100, not a medical score"
             isClickable=true;isFocusable=true;setOnClickListener{launch(HabitsActivity::class.java)}
         }
-        hero.addView(ring,LinearLayout.LayoutParams(0,dp(224),1.05f).apply{marginEnd=dp(8)})
+        val tileHeight=dp((50*resources.configuration.fontScale.coerceAtLeast(1f)).toInt())
+        val summaryHeight=4*tileHeight+dp(24)
+        hero.addView(ring,if(stacked) LinearLayout.LayoutParams(-1,summaryHeight).apply{bottomMargin=dp(8)}
+            else LinearLayout.LayoutParams(0,summaryHeight,1.15f).apply{marginEnd=dp(8)})
         val stack=col()
         val steps=daily(today,"steps");val calories=daily(today,"calories");val protein=daily(today,"protein");val sleep=daily(today,"sleepHours")
-        val sleepText=sleep?.let{v->val mins=(v*60).toInt();"${mins/60}h ${mins%60}m"}?:"—"
+        val sleepText=sleep?.let{v->val mins=Math.round(v*60).toInt();"${mins/60}h ${mins%60}m"}?:"—"
         val tiles=listOf(
             measureTile("Steps",simpleValue(steps,""),if(steps==null)"No data" else data.target("steps")?.let{"/ "+simpleValue(it,"")}?: "", "steps"){metric="Steps";open("Analytics")},
             measureTile("Calories",simpleValue(calories,"kcal"),if(calories==null)"No data" else "", "nutrition"){day=today;open("Nutrition")},
             measureTile("Protein",simpleValue(protein,"g"),if(protein==null)"No data" else data.target("protein")?.let{"/ "+simpleValue(it,"g")}?: "", "protein"){day=today;open("Nutrition")},
             measureTile("Sleep",sleepText,if(sleep==null)"No data" else "", "sleep"){day=today;open("Sleep")}
         )
-        tiles.forEachIndexed{i,tile->stack.addView(tile,LinearLayout.LayoutParams(-1,dp(50)).apply{if(i>0)topMargin=dp(8)})}
-        hero.addView(stack,LinearLayout.LayoutParams(0,-2,1f));add(content,hero,15)
+        tiles.forEachIndexed{i,tile->stack.addView(tile,LinearLayout.LayoutParams(-1,tileHeight).apply{if(i>0)topMargin=dp(8)})}
+        hero.addView(stack,if(stacked) LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f));add(content,hero,15)
         val habitsCard=uiCard()
         val header=sectionTitle("Today's habits"+if(habits.isNotEmpty())" ($done/${habits.size})" else "","See all"){launch(HabitsActivity::class.java)}
         header.setPadding(dp(12),0,dp(5),0);habitsCard.addView(header)
         if(habits.isEmpty()) menuRow(habitsCard,"plus","Add your first habit","Create a daily routine"){launch(HabitsActivity::class.java)}
         else habits.take(5).forEach{item->
             uiLine(habitsCard)
-            val r=row().apply{setPadding(dp(10),dp(5),dp(10),dp(5));minimumHeight=dp(48)}
+            val r=row().apply{setPadding(dp(10),0,dp(6),0);minimumHeight=dp(48)}
             val complete=item.status==FitTrackHabits.Status.COMPLETE
             val isManual=item.mode==FitTrackHabits.Mode.MANUAL
             val statusColour=if(complete)palette.success else if(item.status==FitTrackHabits.Status.MISSED)palette.missed else palette.secondaryText
             val badge=smallIcon(habitIcon(item.mode),if(complete)palette.success else palette.secondaryText,17).apply{background=FitTrackUi.round(this@MainActivity,palette.elevated,8)}
             r.addView(badge,LinearLayout.LayoutParams(dp(31),dp(31)).apply{marginEnd=dp(8)})
             val labels=col().apply{
-                addView(uiText(item.name,13f,bold=true).apply{maxLines=2})
+                addView(uiText(item.name,14f,bold=true).apply{maxLines=2})
                 val detail=when(item.status){FitTrackHabits.Status.NO_DATA->"Awaiting data";FitTrackHabits.Status.MISSED->"Missed";else->if(isManual)"Manual" else "Automatic"}
-                addView(uiText(detail,10f,true).apply{setPadding(0,dp(3),0,0)})
+                addView(uiText(detail,11f,true).apply{setPadding(0,dp(3),0,0)})
             }
             r.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             val check=FrameLayout(this).apply{
@@ -302,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 setOnClickListener{if(isManual){FitTrackHabits.toggleToday(this@MainActivity,item.id);render()}else habitDetail(item.id)}
             }
             r.addView(check,LinearLayout.LayoutParams(dp(48),dp(48)))
-            labels.setOnClickListener{habitDetail(item.id)};labels.isFocusable=true;habitsCard.addView(r)
+            labels.minimumHeight=dp(48);labels.gravity=Gravity.CENTER_VERTICAL;labels.setOnClickListener{habitDetail(item.id)};labels.isFocusable=true;habitsCard.addView(r)
         }
         add(content,habitsCard,11)
         val last=ScaleHistory.read(this).firstOrNull()
@@ -310,7 +314,7 @@ class MainActivity : ComponentActivity() {
         menuRow(tracking,"measure","Weight & body composition",last?.let{simpleValue(it.metrics["Weight"],"kg",2)+" · "+it.timestamp.take(10)}?:"No saved measurement"){open("Measure")}
         uiLine(tracking);menuRow(tracking,"timeline","Daily timeline","View your activity and logs"){day=today;open("Timeline")}
         uiLine(tracking);menuRow(tracking,"sync","Data sync",if(busy)"Reading Health Connect…" else if(syncPrefs.getLong("last_sync",0)>0)"Last read "+Instant.ofEpochMilli(syncPrefs.getLong("last_sync",0)).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm")) else "Check data sources"){open("Data sync")}
-        add(content,sectionTitle("More tracking"),11);add(content,tracking,3)
+        add(content,tracking,11)
         add(content,uiText("Consistency reflects recorded habits, not a medical health score. Missing automatic data is excluded.",11f,true),10)
     }
     private fun measure() {
@@ -454,7 +458,7 @@ class MainActivity : ComponentActivity() {
     private fun profileMetric(parent:LinearLayout,title:String,value:String) {
         val box=uiCard(12).apply {
             gravity=Gravity.CENTER;setPadding(dp(7),dp(11),dp(7),dp(11))
-            addView(uiText(value,19f,bold=true).apply{gravity=Gravity.CENTER;maxLines=1})
+            addView(uiText(value,19f,bold=true).apply{gravity=Gravity.CENTER})
             addView(uiText(title,12f,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(5),0,0)})
         }
         parent.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
@@ -485,10 +489,11 @@ class MainActivity : ComponentActivity() {
                 addView(FitTrackUi.icon(this@MainActivity,"edit",palette.text),FrameLayout.LayoutParams(dp(16),dp(16),Gravity.CENTER))
                 setOnClickListener{avatarPicker.launch("image/*")}
             }
-            portrait.addView(edit,FrameLayout.LayoutParams(dp(38),dp(38),Gravity.BOTTOM or Gravity.END))
+            edit.background=android.graphics.drawable.InsetDrawable(edit.background,dp(5))
+            portrait.addView(edit,FrameLayout.LayoutParams(dp(48),dp(48),Gravity.BOTTOM or Gravity.END))
             addView(portrait,LinearLayout.LayoutParams(dp(108),dp(99)))
-            addView(uiText(name,23f,bold=true).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0);setOnClickListener{editDisplayName()}})
-            addView(uiText(details.ifBlank{"Add your profile details"},13f,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
+            addView(uiText(name,23f,bold=true).apply{gravity=Gravity.CENTER;minimumHeight=dp(48);setOnClickListener{editDisplayName()}})
+            addView(uiText(details.ifBlank{"Add your profile details"},13f,true).apply{gravity=Gravity.CENTER})
         }
         add(content,identity)
         val history=ScaleHistory.read(this)
@@ -517,13 +522,13 @@ class MainActivity : ComponentActivity() {
             Triple("profile","My profile",{editDisplayName()}),
             Triple("goal","Goals & plan",{open("Goals")}),
             Triple("report","Reports",{open("Reports")}),
+            Triple("sync","Devices & data sync",{open("Data sync")}),
+            Triple("export","Data export & backup",{exportLauncher.launch("FitTrack-backup.json")}),
             Triple("insight","Insights",{open("Insights")}),
             Triple("body","3D body view",{launch(BodyModelActivity::class.java)}),
             Triple("tape","Body measurements",{launch(BodyMeasurementsActivity::class.java)}),
             Triple("measure","Edit scale profile",{launch(BluetoothScanActivity::class.java)}),
             Triple("bell","Reminders",{open("Reminders")}),
-            Triple("sync","Devices & data sync",{open("Data sync")}),
-            Triple("export","Data export & backup",{exportLauncher.launch("FitTrack-backup.json")}),
             Triple("settings","Settings",{open("Settings")})
         )
         menu.forEachIndexed{i,item->if(i>0)uiLine(account);menuRow(account,item.first,item.second,click=item.third)}

@@ -44,7 +44,7 @@ object FitTrackTheme {
 
     fun palette(activity: Activity): Palette = if (isDark(activity)) Palette(
         background = Color.rgb(0, 0, 0),
-        surface = Color.rgb(17, 17, 17),
+        surface = Color.rgb(15, 15, 17),
         elevated = Color.rgb(28, 28, 28),
         text = Color.rgb(245, 245, 245),
         secondaryText = Color.rgb(174, 174, 174),
@@ -54,7 +54,7 @@ object FitTrackTheme {
         missed = Color.rgb(217, 157, 161)
     ) else Palette(
         background = Color.rgb(255, 255, 255),
-        surface = Color.rgb(247, 247, 247),
+        surface = Color.rgb(247, 247, 249),
         elevated = Color.rgb(237, 237, 237),
         text = Color.rgb(22, 22, 22),
         secondaryText = Color.rgb(95, 95, 95),

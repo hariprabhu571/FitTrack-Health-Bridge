@@ -1,6 +1,8 @@
 package com.fittrack.healthbridge
 
 import android.app.Activity
+import android.animation.ValueAnimator
+import android.view.MotionEvent
 import android.content.Intent
 import android.graphics.Color
 import android.view.Gravity
@@ -38,7 +40,7 @@ object FitTrackBottomNav {
         items.forEach { item ->
             val centre=item.title=="Quick add"
             val selected=item.title==current && !centre
-            val tint=if(selected)p.accent else p.secondaryText
+            val tint=if(selected)p.accent else p.text
             val tab=LinearLayout(activity).apply {
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                 minimumHeight=dp(58);isClickable=true;isFocusable=true;isSelected=selected
@@ -47,12 +49,26 @@ object FitTrackBottomNav {
                 if(centre) {
                     val disc=FrameLayout(activity).apply {
                         background=FitTrackUi.round(activity,p.accent,32)
-                        addView(FitTrackUi.icon(activity,"plus",Color.BLACK),FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER))
+                        addView(FitTrackUi.icon(activity,"plus",p.background),FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER))
                     }
                     addView(disc,LinearLayout.LayoutParams(dp(46),dp(46)))
                 } else {
                     addView(FitTrackUi.icon(activity,item.icon,tint),LinearLayout.LayoutParams(dp(22),dp(22)).apply{bottomMargin=dp(5)})
                     addView(FitTrackUi.label(activity,item.title,11f,!selected,selected).apply{setTextColor(tint);gravity=Gravity.CENTER})
+                }
+                if(ValueAnimator.areAnimatorsEnabled()) {
+                    val symbol=getChildAt(0)
+                    if(selected) {
+                        symbol.scaleX=.88f
+                        symbol.scaleY=.88f
+                        symbol.animate().scaleX(1f).scaleY(1f).setDuration(190).start()
+                    }
+                    setOnTouchListener { _, event ->
+                        val scale=if(event.actionMasked==MotionEvent.ACTION_DOWN) .92f else 1f
+                        if(event.actionMasked!=MotionEvent.ACTION_MOVE)
+                            symbol.animate().scaleX(scale).scaleY(scale).setDuration(110).start()
+                        false
+                    }
                 }
                 setOnClickListener{navigate(item.title)}
             }

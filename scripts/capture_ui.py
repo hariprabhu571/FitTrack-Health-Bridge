@@ -86,6 +86,10 @@ def tap_node(n):
     x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds")))
     shell("input tap %d %d"%((x1+x2)//2,(y1+y2)//2))
 def shot(name, root):
+    page=name.split("-")[0].title()
+    if not any(n.get("content-desc")==page and n.get("selected")=="true"
+               for n in root.iter("node")):
+        raise AssertionError("Incorrect navigation selection for "+name)
     if not focused(): raise AssertionError("Overlay before "+name)
     with open(OUT/(name+".png"),"wb") as f:
         adb("exec-out","screencap","-p",stdout=f)
@@ -124,8 +128,8 @@ if __name__ == "__main__":
     shell("settings put global animator_duration_scale 0")
     shell("cmd statusbar collapse");shell("wm dismiss-keyguard")
     shell("am force-stop "+PACKAGE);seed()
-    root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"Today's habits")
-    tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress")
+    root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"7h 20m");require(root,"Today's habits")
+    tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress");require(root,"90.0 kg");require(root,"-3.4 kg")
     tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
     tap(root,"Quick add");root=wait_ui();require(root,"Quick add");require(root,"Manual weight")
     tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
