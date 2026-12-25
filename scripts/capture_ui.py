@@ -31,19 +31,42 @@ def pref(name, values):
         shell("run-as "+PACKAGE+" sh -c 'mkdir -p shared_prefs && cat "+remote+" > shared_prefs/"+name+".xml'")
         shell("rm "+remote)
 
+def focused():
+    return any("mCurrentFocus=" in line and PACKAGE+"/" in line
+               for line in shell("dumpsys window windows").splitlines())
+
 def wait_ui():
-    root=None
-    for attempt in range(5):
+    for attempt in range(12):
         time.sleep(2)
-        shell("uiautomator dump /sdcard/fittrack-ui.xml")
-        root=ET.fromstring(adb("exec-out","cat","/sdcard/fittrack-ui.xml",stdout=subprocess.PIPE).stdout)
-        if any(n.get("package")==PACKAGE for n in root.iter("node")): return root
-        # A system shade or lockscreen can overlay a correctly started app.
         shell("cmd statusbar collapse")
-        shell("input keyevent 4")
-        shell("input keyevent 82")
+        shell("wm dismiss-keyguard")
+        path="/sdcard/fittrack-ui.xml"
+        shell("rm -f "+path)
+        try:
+            shell("uiautomator dump "+path)
+            root=ET.fromstring(adb("exec-out","cat",path,stdout=subprocess.PIPE).stdout)
+        except (ET.ParseError, subprocess.CalledProcessError):
+            continue
+        window=root.find("node")
+        if window is None:
+            continue
+        if window.get("package")==PACKAGE and focused():
+            return root
+        # Only handle the emulator launcher's ANR. Never mask a FitTrack ANR.
+        labels=[n.get("text","") for n in root.iter("node")]
+        print("Foreground:", window.get("package"), labels[:15], flush=True)
+        if window.get("package")=="android" and any(
+                t.startswith("Pixel Launcher") and "responding" in t for t in labels):
+            close=next((n for n in root.iter("node") if n.get("text")=="Close app"),None)
+            if close is not None:
+                tap_node(close)
+        elif window.get("package") not in ("com.android.systemui","com.google.android.apps.nexuslauncher","com.android.launcher3"):
+            break
         shell("am start -W -n "+PACKAGE+"/.MainActivity")
-    return root
+    print(shell("dumpsys window windows | grep mCurrentFocus"), flush=True)
+    print(shell("logcat -d -t 300 AndroidRuntime:E '*:S'"), flush=True)
+    raise AssertionError("FitTrack did not reach foreground")
+
 def require(root,text):
     aliases=[text.lower()]
     if text=="Daily habit consistency": aliases.append("daily consistency")
@@ -56,11 +79,15 @@ def require(root,text):
 def tap(root, description):
     n=next((n for n in root.iter("node") if n.get("content-desc")==description),None)
     if n is None: raise AssertionError("Missing control "+description)
+    tap_node(n)
+def tap_node(n):
     x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds")))
     shell("input tap %d %d"%((x1+x2)//2,(y1+y2)//2))
 def shot(name, root):
+    if not focused(): raise AssertionError("Overlay before "+name)
     with open(OUT/(name+".png"),"wb") as f:
         adb("exec-out","screencap","-p",stdout=f)
+    if not focused(): raise AssertionError("Overlay during "+name)
     ET.ElementTree(root).write(OUT/(name+".xml"),encoding="utf-8")
 def start():
     shell("cmd statusbar collapse")
@@ -93,7 +120,7 @@ if __name__ == "__main__":
     shell("settings put global window_animation_scale 0")
     shell("settings put global transition_animation_scale 0")
     shell("settings put global animator_duration_scale 0")
-    shell("cmd statusbar collapse");shell("input keyevent 82")
+    shell("cmd statusbar collapse");shell("wm dismiss-keyguard")
     shell("am force-stop "+PACKAGE);seed()
     root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"Today's habits")
     tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress")
