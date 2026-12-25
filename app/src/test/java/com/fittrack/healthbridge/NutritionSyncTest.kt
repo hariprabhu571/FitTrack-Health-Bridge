@@ -32,10 +32,26 @@ class NutritionSyncTest {
   assertEquals("Nutrition permission needed",NutritionImport.statusLabel("permission missing"))
   assertFalse(NutritionImport.statusLabel("").contains("granted"))
  }
+ @Test fun incompleteManualMealsNeverProduceACompleteDailyTotal(){
+  assertNull(NutritionImport.displayedValue(null,listOf(15.0,null),false))
+  assertNull(NutritionImport.displayedValue(null,listOf(null,null),false))
+  assertNull(NutritionImport.displayedValue(null,emptyList(),false))
+  assertEquals(15.0,NutritionImport.displayedValue(null,listOf(15.0,0.0),false)!!,0.0)
+  assertEquals(0.0,NutritionImport.displayedValue(null,listOf(0.0),false)!!,0.0)
+  assertNull(NutritionImport.completeTotal(listOf(Double.NaN)))
+  assertNull(NutritionImport.completeTotal(listOf(-1.0,2.0)))
+  assertNull(NutritionImport.completeTotal(listOf(Double.MAX_VALUE,Double.MAX_VALUE)))
+ }
+ @Test fun selectedWriterNeverShowsOtherCachedOrigins(){
+  assertTrue(NutritionImport.matchesOrigin(null,snap))
+  assertTrue(NutritionImport.matchesOrigin(snap,snap))
+  assertFalse(NutritionImport.matchesOrigin(snap,"other"))
+  assertFalse(NutritionImport.matchesOrigin(snap,null))
+ }
  @Test fun manualEntriesDoNotSupplementOrOverwriteImports(){
-  assertEquals(0.0,NutritionImport.displayedValue(0.0,7.0,true)!!,0.0)
-  assertNull(NutritionImport.displayedValue(null,7.0,true))
-  assertEquals(7.0,NutritionImport.displayedValue(null,7.0,false)!!,0.0)
+  assertEquals(0.0,NutritionImport.displayedValue(0.0,listOf(7.0),true)!!,0.0)
+  assertNull(NutritionImport.displayedValue(null,listOf(7.0),true))
+  assertEquals(7.0,NutritionImport.displayedValue(null,listOf(7.0),false)!!,0.0)
  }
 }
 

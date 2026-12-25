@@ -94,7 +94,9 @@ object FitTrackHabits {
     /** Reads a snapshot once; calendar rendering never repeatedly parses preferences per day. */
     class Snapshot(c: Context) {
         private val logs = obj(prefs(c).getString(LOGS, null))
-        private val synced = obj(c.getSharedPreferences("fittrack_sync", Context.MODE_PRIVATE).getString("days", null))
+        private val syncPrefs = c.getSharedPreferences("fittrack_sync", Context.MODE_PRIVATE)
+        private val synced = obj(syncPrefs.getString("days", null))
+        private val nutritionPreference = syncPrefs.getString("nutrition_source",null)
         private val manualLogs = FitTrackData(c).logs().groupBy { it.date }
         private val localWeights = c.getSharedPreferences("hb411_history", Context.MODE_PRIVATE)
             .getString("records", "").orEmpty().lineSequence()
@@ -113,6 +115,11 @@ object FitTrackHabits {
                 Mode.WEIGHT -> return if ((localWeights[date] ?: 0) > 0 || (day?.optDouble("weight", Double.NaN)?.takeIf { it.isFinite() && it > 0 } != null) || manualLogs[date.toString()].orEmpty().any { it.values["manualWeight"]?.let { v -> v.isFinite() && v > 0 } == true }) 1.0 else null
                 Mode.MANUAL -> return null
             }
+            if(key in NutritionImport.keys) {
+                val imported=NutritionImport.cachedValue(day,key,nutritionPreference)
+                val manualMealValues=manualLogs[date.toString()].orEmpty().filter{it.kind=="food"}.map{it.values[key]}
+                return NutritionImport.displayedValue(imported,manualMealValues,NutritionImport.hasCachedNutrition(day,nutritionPreference))
+            }
             return day?.optDouble(key, Double.NaN)?.takeIf { it.isFinite() && it >= 0 }
                 ?: manualLogs[date.toString()].orEmpty().mapNotNull { it.values[key]?.takeIf { v -> v.isFinite() && v >= 0 } }.takeIf { it.isNotEmpty() }?.sum()
         }
@@ -127,7 +134,8 @@ object FitTrackHabits {
                     else -> ""
                 }
                 val day = synced.optJSONObject(date.toString())
-                val updated = day?.optLong(key + "UpdatedAt", 0L) ?: 0L
+                val updated = if(key in NutritionImport.keys && NutritionImport.cachedValue(day,key,nutritionPreference)==null) 0L
+                else day?.optLong(key + "UpdatedAt", 0L) ?: 0L
                 val endOfDay = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 if (updated < endOfDay) observed = null
             }

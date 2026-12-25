@@ -2,7 +2,9 @@
 """Exercise the signed release through visible controls on a disposable emulator."""
 
 
+import datetime
 import pathlib
+import tempfile
 import re
 import subprocess
 
@@ -100,6 +102,134 @@ def choose(root,label):
     require(root,label)
     raise AssertionError("Missing exact control "+label)
 
+def open_history(root):
+    return choose(choose(choose(root,"Measure"),"Measure now"),"Measurement history")
+
+def assert_history_controls(root,demo):
+    for label in ("Export history to file","Import history from file"):
+        n=require(root,label)
+        assert n.get("enabled")==("false" if demo else "true"), label+" has incorrect enabled state"
+        if demo:
+            # A disabled control must not route to the Android file picker.
+            tap_node(n)
+            time.sleep(.3)
+            assert focused(), label+" opened an external activity in demo"
+    return wait_ui()
+
+def wait_document_ui():
+    """Only called when a real history operation should open Android's file picker."""
+    packages={"com.android.documentsui","com.google.android.documentsui"}
+    for _ in range(12):
+        time.sleep(.5)
+        path="/sdcard/fittrack-picker.xml"
+        shell("rm -f "+path)
+        try:
+            shell("uiautomator dump "+path)
+            root=ET.fromstring(adb("exec-out","cat",path,stdout=subprocess.PIPE).stdout)
+        except (ET.ParseError,subprocess.CalledProcessError):
+            continue
+        node=root.find("node")
+        if node is not None and node.get("package") in packages:
+            return root
+    raise AssertionError("Android document picker did not open: "+shell("dumpsys window | grep mCurrentFocus || true"))
+
+def doc_node(root,label):
+    return next((n for n in root.iter("node")
+                 if label.casefold() in [(n.get("text") or "").casefold(),
+                                         (n.get("content-desc") or "").casefold()]),None)
+
+def picker_downloads(root):
+    menu=doc_node(root,"Show roots")
+    assert menu is not None,"Missing picker navigation"
+    tap_node(menu)
+    root=wait_document_ui()
+    downloads=doc_node(root,"Downloads")
+    assert downloads is not None,"Downloads not available in picker"
+    tap_node(downloads)
+    return wait_document_ui()
+
+def test_real_history(root):
+    """Import synthetic fixture through Android UI, then prove demo cannot export it."""
+    name="fittrack-history-test-input.txt"
+    output="fittrack-hb411-history.txt"
+    today=datetime.date.today()
+    lines=[
+        f"{today-datetime.timedelta(days=1)} 06:30:00 | 83.25 kg",
+        f"{today-datetime.timedelta(days=2)} 06:30:00 | 83.75 kg"
+    ]
+    expected="\n".join(lines)
+    with tempfile.TemporaryDirectory() as d:
+        fixture=pathlib.Path(d)/name
+        fixture.write_text(expected+"\n"+lines[0]+"\n",encoding="utf-8")
+        shell("mkdir -p /sdcard/Download")
+        adb("push",str(fixture),"/sdcard/Download/"+name)
+    # Keep test output confined to the disposable emulator, never actual phone data.
+    shell("rm -f /sdcard/Download/"+output)
+    root=open_history(root)
+    require(root,"No saved measurements yet")
+    root=assert_history_controls(root,demo=False)
+    tap_node(require(root,"Import history from file"))
+    picker=wait_document_ui()
+    file_node=doc_node(picker,name)
+    if file_node is None:
+        picker=picker_downloads(picker)
+        file_node=doc_node(picker,name)
+    assert file_node is not None,"Synthetic history fixture not shown by Android picker"
+    tap_node(file_node)
+    root=wait_ui()
+    require(root,"83.25 kg")
+    shot("history-real-before-demo",root)
+
+    root=choose(choose(root,"Profile"),"Settings")
+    root=choose(root,"Start demo")
+    root=open_history(root)
+    require(root,"Sample weight measurements")
+    root=assert_history_controls(root,demo=True)
+    require(root,"90.00 kg")
+    assert not any(n.get("text") in ("83.25 kg","83.75 kg") for n in root.iter("node"))
+    root=choose(root,"Exit demo")
+    root=open_history(root)
+    require(root,"83.25 kg")
+    root=assert_history_controls(root,demo=False)
+    shot("history-real-after-demo",root)
+
+    tap_node(require(root,"Export history to file"))
+    picker=wait_document_ui()
+    # Navigate to the predictable shared Downloads directory explicitly.
+    picker=picker_downloads(picker)
+    require(picker,output)
+    save=doc_node(picker,"Save")
+    assert save is not None,"Missing picker Save control"
+    tap_node(save)
+    root=wait_ui()
+    actual=shell("cat /sdcard/Download/"+output)
+    assert actual==expected,"Export does not contain the exact deduplicated personal fixture"
+    shot("history-real-exported",root)
+    return root
+
+def wait_body_model(root):
+    """Require the interactive GLSurfaceView, not merely the surrounding controls."""
+    for _ in range(15):
+        labels=" ".join(n.get("text","") for n in root.iter("node")).lower()
+        assert not any(t in labels for t in (
+            "does not support interactive 3d graphics", "interactive 3d is unavailable",
+            "3d model could not be prepared", "unable to initialize the offline 3d renderer",
+            "you can still select regions"
+        )), "3D fallback displayed instead of interactive body model"
+        if "preparing offline body model" not in labels:
+            n=require(root,"Interactive body model. Rotate by dragging")
+            bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+            assert len(bounds)==4 and bounds[2]-bounds[0]>120 and bounds[3]-bounds[1]>120, "Invalid body model bounds"
+            return root,bounds
+        root=wait_ui()
+    raise AssertionError("Offline body model did not finish loading")
+
+def installed_version():
+    info=shell("dumpsys package "+PACKAGE)
+    match=re.search(r"\bversionCode=(\d+)",info)
+    assert match is not None,"FitTrack package version missing"
+    return int(match.group(1))
+
 def tour(root,theme):
     def capture(name,expected):
         print("Checking",name,theme,flush=True)
@@ -121,20 +251,31 @@ def tour(root,theme):
     capture("live","Ready to measure")
     require(root,"90.00 kg")
     go("Preview measurement");capture("live-preview","90.00 kg")
-    for label,expected,slug in [("Scale profile","Save profile","scale-profile"),("Measurement history","Export history","history")]:
-        go(label);capture(slug,expected);back()
+    go("Scale profile");capture("scale-profile","Save profile");back()
+    go("Measurement history")
+    capture("history","Export history")
+    require(root,"Sample weight measurements")
+    require(root,"Exit demo to import or export history")
+    root=assert_history_controls(root,demo=True)
+    require(root,"90.00 kg")
+    back()
     back()
     go("3D body visualization")
-    for _ in range(15):
-        if not any("Preparing offline" in n.get("text","") for n in root.iter("node")): break
-        root=wait_ui()
-    time.sleep(1)
+    root,bounds=wait_body_model(root)
+    time.sleep(1);root,bounds=wait_body_model(wait_ui())
     capture("body","Select region")
+    # Drag inside the measured model bounds rather than on the rail controls.
+    x1,y1,x2,y2=bounds
+    y=(y1+y2)//2
+    shell("input swipe %d %d %d %d 550"%(x1+(x2-x1)//4,y,x1+3*(x2-x1)//4,y))
+    time.sleep(.8);root,_=wait_body_model(wait_ui())
+    capture("body-dragged","Select region")
+    go("Reset")
     go("Metrics");capture("body-metrics","Waist");go("Body")
     go("Zoom in");capture("zoom","Zoom out");go("Reset")
     go("Side");capture("side","Zoom in")
     go("Back");capture("rear","Zoom in")
-    go("Front");go("Reference form");time.sleep(4);root=wait_ui();capture("reference","Your inputs")
+    go("Front");go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Your inputs")
     go("Select region");capture("regions","Anatomical region")
     go("Waist");capture("selected","Waist")
     back()
@@ -181,12 +322,20 @@ def tour(root,theme):
     return root
 
 if __name__ == "__main__":
-    apk=next(pathlib.Path("apk-for-ui").rglob("app-release.apk"))
+    apk=pathlib.Path("apk-for-ui/release/app-release.apk")
+    baseline=pathlib.Path("baseline-for-ui/release/app-release.apk")
     assert shell("getprop ro.kernel.qemu").strip()=="1"
-    adb("install","-r",str(apk))
-    shell("cmd uimode night yes")
+    assert apk.is_file() and baseline.is_file(),"Signed release or upgrade baseline missing"
     import hashlib
-    print("Signed APK SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),flush=True)
+    baseline_sha=hashlib.sha256(baseline.read_bytes()).hexdigest()
+    candidate_sha=hashlib.sha256(apk.read_bytes()).hexdigest()
+    assert baseline_sha=="2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48","Wrong upgrade baseline"
+    assert candidate_sha!=baseline_sha,"Candidate is not a distinct signed build"
+    print("Signed build 44 baseline SHA256",baseline_sha,flush=True)
+    print("Signed candidate APK SHA256",candidate_sha,flush=True)
+    adb("install","-r",str(baseline))
+    assert installed_version()==44,"Build 44 was not installed"
+    shell("cmd uimode night yes")
     # Screenshot dimensions roughly match a modern 393dp phone.
     shell("wm size 1080x2340");shell("wm density 440")
     shell("settings put system font_scale 1.0")
@@ -195,6 +344,21 @@ if __name__ == "__main__":
     shell("settings put global animator_duration_scale 0")
     shell("cmd statusbar collapse");shell("wm dismiss-keyguard")
 
+    # Seed the upgrade fixture through the *previous signed release* UI.
+    root=start();require(root,"No score");shot("baseline-44-home-empty-dark",root)
+    root=choose(choose(root,"Quick add"),"Water")
+    tap(root,"Water (L)");time.sleep(1);shell("input text 0.75");time.sleep(.5)
+    if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
+    root=choose(wait_ui(),"Save entry")
+    shell("input swipe 500 1650 500 850 350");root=wait_ui()
+    require(root,"0.75 L");shot("baseline-44-water-before-upgrade",root)
+
+    # Never uninstall or clear data. Verify the distinct candidate after in-place upgrade.
+    shell("am force-stop "+PACKAGE)
+    adb("install","-r",str(apk))
+    candidate_version=installed_version()
+    assert candidate_version>44,"Candidate did not upgrade the installed build 44"
+    print("Upgraded signed build 44 to",candidate_version,flush=True)
     root=start();shot("home-empty-dark",root);require(root,"No score")
     root=choose(root,"Measure");shot("measure-empty-dark",root);require(root,"No saved measurements")
     assert not any("↓" in n.get("text","") or "↑" in n.get("text","") for n in root.iter("node"))
@@ -203,13 +367,13 @@ if __name__ == "__main__":
     shot("nutrition-real",root);require(root,"No meals for this day")
     root=choose(root,"Nutrition sources");shot("sources-real",root);require(root,"Allow nutrition access")
     shell("input keyevent BACK");root=wait_ui()
-    # Create a single local entry on this disposable device to prove isolation.
-    root=choose(choose(root,"Quick add"),"Water")
-    tap(root,"Water (L)");time.sleep(1);shell("input text 0.75");time.sleep(.5)
-    if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
-    root=choose(wait_ui(),"Save entry")
+    # Candidate-only UI checks: the original baseline water record must still be present.
+    root=choose(root,"Quick add")
     shell("input swipe 500 1650 500 850 350");root=wait_ui()
-    require(root,"0.75 L");shot("personal-before",root)
+    require(root,"0.75 L")
+    assert sum(n.get("text")=="0.75 L" for n in root.iter("node"))==1,"Upgrade duplicated the baseline water record"
+    shot("personal-before",root)
+    print("Signed upgrade preserved the original water entry",flush=True)
     root=choose(choose(root,"Profile"),"Settings")
     root=choose(root,"Dark");root=choose(root,"Start demo")
     for theme in ["dark","light"]:
@@ -228,6 +392,7 @@ if __name__ == "__main__":
     root=choose(root,"Quick add");shell("input swipe 500 1650 500 850 350");root=wait_ui()
     require(root,"0.75 L");shot("personal-after",root)
     assert not any("0.50 L" in n.get("text","") for n in root.iter("node"))
+    root=test_real_history(root)
     shell("am force-stop "+PACKAGE);shell("wm size 900x1900");shell("settings put system font_scale 1.2")
     root=start();root=choose(root,"Quick add");shot("quick-small",root);require(root,"Meal")
     print("Signed smoke test passed: sample and personal records stayed separate.")

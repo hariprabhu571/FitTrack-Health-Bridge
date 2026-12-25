@@ -369,13 +369,24 @@ class BluetoothScanActivity : Activity(), DemoSession {
   advanced.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
   compositionOutput = TextView(this).apply { text = "Body composition: scan first, then calculate."; textSize = 17f }
   advanced.addView(compositionOutput)
-  history.addView(TextView(this).apply { text = "Saved on this phone"; textSize = 19f })
+  history.addView(TextView(this).apply { text = if (demoSession) "Sample weight measurements" else "Saved on this phone"; textSize = 19f })
   historyOutput = TextView(this).apply{visibility=android.view.View.GONE}
   history.addView(historyOutput)
-  historyList=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};history.addView(historyList)
+  if (demoSession) history.addView(FitTrackUi.label(this,"Exit demo to import or export history.",14f,true))
   history.addView(Button(this).apply { text = "Refresh history"; setOnClickListener { refreshHistory() } })
-  history.addView(Button(this).apply { text = "Export history to file"; setOnClickListener { exportHistory() } })
-  history.addView(Button(this).apply { text = "Import history from file"; setOnClickListener { importHistory() } })
+  history.addView(Button(this).apply {
+   text = "Export history to file"
+   setOnClickListener { exportHistory() }
+   isEnabled = !demoSession
+   if (demoSession) alpha = .55f
+  })
+  history.addView(Button(this).apply {
+   text = "Import history from file"
+   setOnClickListener { importHistory() }
+   isEnabled = !demoSession
+   if (demoSession) alpha = .55f
+  })
+  historyList=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};history.addView(historyList)
   refreshHistory()
   advanced.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
   advanced.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
@@ -473,7 +484,8 @@ class BluetoothScanActivity : Activity(), DemoSession {
     box.addView(FitTrackUi.label(this,entry.metrics.filterKeys{it!="Weight"}.entries.joinToString("   ·   "){(k,v)->"$k $v"+ScaleHistory.units[k].orEmpty()},14f,true))
     historyList.addView(box,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=FitTrackUi.dp(this@BluetoothScanActivity,8)})
    }
-   if(entries.size>60)historyList.addView(FitTrackUi.label(this,"Showing the latest 60. Export includes all saved records.",13f,true))
+   if(entries.size>60)historyList.addView(FitTrackUi.label(this,
+    if(demoSession) "Showing the latest 60 sample records." else "Showing the latest 60. Export includes all saved records.",13f,true))
   }
  }
  private fun exportHistory() {

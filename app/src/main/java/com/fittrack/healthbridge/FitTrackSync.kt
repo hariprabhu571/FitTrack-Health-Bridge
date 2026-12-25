@@ -319,17 +319,41 @@ object NutritionImport {
  data class Item(val id:String,val origin:String,val fields:Map<String,Double?>)
  fun select(rows:List<Item>, preferred:String?):List<Item>{
   val writers=rows.distinctBy{it.origin to it.id}.groupBy{it.origin}
-  val chosen=preferred ?: "com.snapcalorie.alpha002".takeIf{writers.containsKey(it)} ?: FitTrackSyncMath.chooseSource(writers.mapValues { (_,items)->
-   items.sumOf { item -> keys.count{item.fields[it]!=null} }
+  val chosen=preferred?.takeIf { it.isNotBlank() } ?: "com.snapcalorie.alpha002".takeIf{writers.containsKey(it)} ?: FitTrackSyncMath.chooseSource(writers.mapValues { (_,items)->
+   items.sumOf { item -> keys.count{item.fields[it]?.let { n -> n.isFinite() && n>=0 } == true} }
   },null)
   return if(chosen==null)emptyList() else writers[chosen].orEmpty()
  }
+ /** A daily nutrient total is unknown unless every recorded meal supplied it. */
+ fun completeTotal(values:List<Double?>):Double? {
+  if(values.isEmpty() || values.any { it==null || !it.isFinite() || it<0 }) return null
+  return values.filterNotNull().sum().takeIf { it.isFinite() }
+ }
  fun totals(rows:List<Item>):Map<String,Double> = keys.mapNotNull { key ->
-  val supplied=rows.mapNotNull { it.fields[key]?.takeIf { n->n.isFinite() && n>=0 } }
-  if(supplied.isNotEmpty() && supplied.size==rows.size)key to supplied.sum() else null
+  completeTotal(rows.map { it.fields[key] })?.let { key to it }
  }.toMap()
- fun displayedValue(imported:Double?,manual:Double?,hasRecords:Boolean):Double?=
-  if(hasRecords || imported!=null)imported else manual
+ /** Imported records never borrow missing nutrients from manual entries. */
+ fun displayedValue(imported:Double?,manualMealValues:List<Double?>,hasRecords:Boolean):Double?=
+  if(hasRecords || imported!=null)imported?.takeIf { it.isFinite() && it>=0 } else completeTotal(manualMealValues)
+
+ /** Keep older cached records, but do not present a different origin as a selected writer. */
+ fun matchesOrigin(preferred:String?,origin:String?):Boolean = preferred.isNullOrBlank() || preferred==origin
+ fun cachedValue(day:JSONObject?,key:String,preferred:String?):Double? {
+  if(day==null)return null
+  val origin=day.optString(key+"Source").ifBlank { day.optString("mealsSource") }
+  if(!matchesOrigin(preferred,origin))return null
+  return day.optDouble(key,Double.NaN).takeIf { it.isFinite() && it>=0 }
+ }
+ fun cachedMeals(day:JSONObject?,preferred:String?):List<JSONObject> {
+  val cachedDay=day?:return emptyList()
+  val meals=cachedDay.optJSONArray("meals")?:return emptyList()
+  return (0 until meals.length()).mapNotNull { meals.optJSONObject(it) }.filter {
+   matchesOrigin(preferred,it.optString("source").ifBlank { cachedDay.optString("mealsSource") })
+  }
+ }
+ // Older cache versions can have imported totals without individual meal details.
+ fun hasCachedNutrition(day:JSONObject?,preferred:String?):Boolean =
+  cachedMeals(day,preferred).isNotEmpty() || keys.any { cachedValue(day,it,preferred)!=null }
  fun statusLabel(status:String):String=when(status){
   "permission missing"->"Nutrition permission needed"
   "ok"->"Nutrition access granted"

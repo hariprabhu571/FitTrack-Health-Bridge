@@ -256,7 +256,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         return parsedDays
     }
-    private fun synced(d:LocalDate,key:String):Double? = daysJson().optJSONObject(d.toString())?.optDouble(key)?.takeIf { it.isFinite() && it>=0 }
+    private fun nutritionPreference()=syncPrefs.getString("nutrition_source",null)
+    private fun synced(d:LocalDate,key:String):Double? {
+        val cachedDay=daysJson().optJSONObject(d.toString())
+        return if(key in NutritionImport.keys) NutritionImport.cachedValue(cachedDay,key,nutritionPreference())
+        else cachedDay?.optDouble(key)?.takeIf { it.isFinite() && it>=0 }
+    }
     private fun local(d:LocalDate,key:String):Double? {
         val values=data.logs().filter{it.date==d.toString()}.mapNotNull{it.values[key]}
         return if(key=="manualWeight")values.firstOrNull() else values.takeIf{it.isNotEmpty()}?.sum()
@@ -265,13 +270,18 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun daily(d:LocalDate,key:String):Double? {
         val value=synced(d,key)
         if(key !in NutritionImport.keys)return value?:local(d,key)
-        return NutritionImport.displayedValue(value,if(value==null)local(d,key) else null,importedMeals(d).isNotEmpty())
+        val manualMealValues=data.logs().filter{it.date==d.toString() && it.kind=="food"}.map{it.values[key]}
+        val hasImported=NutritionImport.hasCachedNutrition(daysJson().optJSONObject(d.toString()),nutritionPreference())
+        return NutritionImport.displayedValue(value,manualMealValues,hasImported)
     }
     private fun source(d:LocalDate,key:String):String{
         if(synced(d,key)!=null){
             if(demoSession)return "Sample data"
-            val raw=daysJson().optJSONObject(d.toString())?.optString(key+"Source").orEmpty()
-            return writerName(raw)
+            val cachedDay=daysJson().optJSONObject(d.toString())
+            val raw=cachedDay?.optString(key+"Source").orEmpty().ifBlank {
+                if(key in NutritionImport.keys)cachedDay?.optString("mealsSource").orEmpty() else ""
+            }
+            return writerName(raw,key in NutritionImport.keys)
         }
         return if(daily(d,key)!=null)"Manual" else "No data"
     }
@@ -475,7 +485,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             events.add(Triple(it.timestamp.drop(11).take(5),"Weight · HB-411",number(it.metrics["Weight"],2)+" kg"))}
         if(filterIndex==0 || filterIndex==3)importedMeals(day).forEach{meal->
             val time=mealTime(meal)
-            if(time.isNotBlank())events.add(Triple(time,meal.optString("name").ifBlank{"Nutrition record"},writerName(meal.optString("source"))+" · "+(meal.optDouble("calories").takeIf{it.isFinite()}?.let{number(it,0)+" kcal"}?:mealMacros(meal))))
+            if(time.isNotBlank())events.add(Triple(time,meal.optString("name").ifBlank{"Nutrition record"},writerName(meal.optString("source"),true)+" · "+(meal.optDouble("calories").takeIf{it.isFinite()}?.let{number(it,0)+" kcal"}?:mealMacros(meal))))
         }
         events.sortedBy{it.first}.forEach{(time,title,detail)->
             val line=row()
@@ -517,17 +527,16 @@ class MainActivity : ComponentActivity(), DemoSession {
             caption(this,source(day,key))
         }
     }
-    private fun importedMeals(d:LocalDate):List<JSONObject>{
-        val rows=daysJson().optJSONObject(d.toString())?.optJSONArray("meals")?:return emptyList()
-        return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}
-    }
-    private fun writerName(origin:String):String{
+    private fun importedMeals(d:LocalDate):List<JSONObject> =
+        NutritionImport.cachedMeals(daysJson().optJSONObject(d.toString()),nutritionPreference())
+    private fun writerName(origin:String,identifyOrigin:Boolean=false):String{
         val known=NutritionImport.sourceLabel(origin)
         if(known!="Health Connect" || origin.isBlank() || Demo.enabled(this))return known
+        val fallback=if(identifyOrigin)origin else known
         return runCatching{
             val label=packageManager.getApplicationLabel(packageManager.getApplicationInfo(origin,0)).toString()
-            label.takeUnless{it==origin || it.isBlank()}?:known
-        }.getOrDefault(known)
+            label.takeUnless{it==origin || it.isBlank()}?:fallback
+        }.getOrDefault(fallback)
     }
     private fun mealTime(meal:JSONObject):String{
         fun clock(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -541,10 +550,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         return "Protein "+amount("protein")+" · Carbs "+amount("carbs")+" · Fat "+amount("fat")
     }
     private fun nutritionSources(){
-        val origins=syncPrefs.getStringSet("nutrition_origins",emptySet()).orEmpty().sorted()
+        val current=nutritionPreference()
+        val origins=(syncPrefs.getStringSet("nutrition_origins",emptySet()).orEmpty()+listOfNotNull(current)).filter{it.isNotBlank()}.distinct().sorted()
         val options=listOf<String?>(null)+origins
-        val labels=options.mapIndexed{i,pkg->if(pkg==null)"Automatic" else writerName(pkg).let{if(it=="Health Connect")"Source "+i else it}}
-        val active=options.indexOf(syncPrefs.getString("nutrition_source",null))
+        val names=options.map{pkg->if(pkg==null)"Automatic" else writerName(pkg,true)}
+        val labels=names.mapIndexed{i,name->if(options[i]!=null && names.count{it==name}>1) "$name (${options[i]})" else name}
+        val active=options.indexOf(current)
         val list=col().apply{setPadding(dp(18),0,dp(18),dp(8))}
         val enabled=!Demo.enabled(this)
         if(!enabled)caption(list,"Sample records only. Exit demo to connect apps.")
@@ -574,7 +585,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         val sample=Demo.enabled(this)
         val meals=importedMeals(day)
         val localMeals=data.logs().filter{it.date==day.toString() && it.kind=="food"}
-        val origin=meals.firstOrNull()?.optString("source").orEmpty()
+        val importedDay=daysJson().optJSONObject(day.toString())
+        val hasImported=NutritionImport.hasCachedNutrition(importedDay,nutritionPreference())
+        val origin=meals.firstOrNull()?.optString("source")?.takeIf{it.isNotBlank()}
+            ?:NutritionImport.keys.firstOrNull{synced(day,it)!=null}?.let{importedDay?.optString(it+"Source")}.orEmpty()
+        val hiddenCachedRecords=NutritionImport.cachedMeals(importedDay,null).size>meals.size ||
+            NutritionImport.keys.any{NutritionImport.cachedValue(importedDay,it,null)!=null && synced(day,it)==null}
         val status=runCatching{JSONObject(syncPrefs.getString("availability","{}").orEmpty()).optString("nutrition")}.getOrDefault("")
         val read=syncPrefs.getLong("nutrition_read",0L)
         val badge=when{
@@ -582,13 +598,17 @@ class MainActivity : ComponentActivity(), DemoSession {
             busy->"Refreshing meals…"
             HealthConnectClient.getSdkStatus(this)!=HealthConnectClient.SDK_AVAILABLE->"Health Connect unavailable"
             status!="ok"->NutritionImport.statusLabel(status)
-            else->writerName(origin)
+            hasImported->writerName(origin,true)
+            localMeals.isNotEmpty()->"Manual meals"
+            else->"No imported meals"
         }
         add(content,sectionTitle(badge,"Nutrition sources"){nutritionSources()},5)
         if(!sample && read>0L)caption(content,"Last read · "+Instant.ofEpochMilli(read).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM, HH:mm")))
+        if(!sample && status!="ok" && hasImported)caption(content,"Showing previously read records.")
+        if(!sample && hiddenCachedRecords)caption(content,"Cached records from another writer are hidden by your source selection.")
         val energy=daily(day,"calories")
         val goal=data.target("calories")
-        if(meals.isNotEmpty() || localMeals.isNotEmpty() || energy!=null){
+        if(hasImported || localMeals.isNotEmpty()){
             val layout=row()
             val circle=FrameLayout(this)
             if(goal!=null && energy!=null)circle.addView(FitTrackUi.Ring(this,(energy/goal*100).toInt().coerceIn(0,100)),FrameLayout.LayoutParams(-1,-1))
@@ -616,8 +636,9 @@ class MainActivity : ComponentActivity(), DemoSession {
                 layout.addView(circle,LinearLayout.LayoutParams(0,dp(180),1.1f));layout.addView(macros,LinearLayout.LayoutParams(0,-2,1f))
                 add(content,layout)
             }
-            if(meals.isNotEmpty() && localMeals.isNotEmpty())caption(content,"Imported totals only · Manual meals listed separately")
-            if(meals.isNotEmpty() && NutritionImport.keys.any{synced(day,it)==null})caption(content,"— means a value was not shared for every record.")
+            if(hasImported && localMeals.isNotEmpty())caption(content,"Imported totals only · Manual meals listed separately")
+            if(hasImported && NutritionImport.keys.any{synced(day,it)==null})caption(content,"— means a value was not shared for every record.")
+            else if(!hasImported && localMeals.isNotEmpty() && NutritionImport.keys.any{daily(day,it)==null})caption(content,"— means a value was not entered for every meal.")
         }else if(!busy)card{
             addView(uiText("No meals for this day",17f,bold=true))
             caption(this,"Check Nutrition sources to connect a food tracker or add a meal manually.")
@@ -631,7 +652,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 head.addView(uiText(meal.optDouble("calories").takeIf{it.isFinite()}?.let{number(it,0)+" kcal"}?:"— kcal",14f,bold=true))
                 addView(head)
                 val mealKind=when(meal.optInt("mealType")){1->"Breakfast";2->"Lunch";3->"Dinner";4->"Snack";else->""}
-                caption(this,listOf(mealKind,mealTime(meal),writerName(meal.optString("source"))).filter{it.isNotBlank()}.joinToString(" · "))
+                caption(this,listOf(mealKind,mealTime(meal),writerName(meal.optString("source"),true)).filter{it.isNotBlank()}.joinToString(" · "))
                 caption(this,mealMacros(meal))
                 meal.optJSONObject("extras")?.let{extra->
                     val keys=extra.keys().asSequence().sorted().toList()

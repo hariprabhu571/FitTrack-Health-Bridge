@@ -10,6 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -28,9 +29,14 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.FITTRACK_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fittrack-release.jks"
+          # A missing production key is an explicit release blocker, not a debug success.
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Release signing keystore is unavailable"
+            exit 1
           fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/fittrack-release.jks"
+          test -s "$RUNNER_TEMP/fittrack-release.jks"
       - name: Unit tests and APK builds
         env:
           FITTRACK_KEYSTORE_PATH: ${{ runner.temp }}/fittrack-release.jks
@@ -39,9 +45,56 @@ jobs:
           FITTRACK_KEY_PASSWORD: ${{ secrets.FITTRACK_KEY_PASSWORD }}
         run: |
           gradle --no-daemon testDebugUnitTest assembleDebug
-          if [ -f "$FITTRACK_KEYSTORE_PATH" ]; then
-            gradle --no-daemon assembleRelease
-          fi
+          test -n "$FITTRACK_KEYSTORE_PASSWORD"
+          test -n "$FITTRACK_KEY_ALIAS"
+          test -n "$FITTRACK_KEY_PASSWORD"
+          gradle --no-daemon assembleRelease
+          test -s app/build/outputs/apk/release/app-release.apk
+      # Pinned signed build 44 is the compatibility baseline until its artifact expires.
+      # Rotate this reference only to a verified release and update the checksum together.
+      - uses: actions/download-artifact@v4
+        with:
+          name: fittrack-hb411-debug
+          run-id: 51741069487
+          github-token: ${{ github.token }}
+          path: baseline-for-signing
+      - name: Verify release identity and upgrade compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          previous=baseline-for-signing/release/app-release.apk
+          release=app/build/outputs/apk/release/app-release.apk
+          test -s "$previous"
+          printf '%s  %s\n' '2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48' "$previous" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          # Both signatures must verify, and every signer must match exactly.
+          certs() {
+            "$tools/apksigner" verify --print-certs "$1" |
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print tolower($NF)}' | sort
+          }
+          previous_certs=$(certs "$previous")
+          release_certs=$(certs "$release")
+          test -n "$previous_certs"
+          test "$release_certs" = "$previous_certs"
+          # AAPT reads the packaged manifest rather than trusting Gradle variables.
+          details() {
+            "$tools/aapt2" dump badging "$1" |
+              sed -n "s/^package: name='\([^']*\)' versionCode='\([^']*\)'.*/\1 \2/p"
+          }
+          read -r previous_package previous_version <<< "$(details "$previous")"
+          read -r release_package release_version <<< "$(details "$release")"
+          test "$previous_package" = com.fittrack.healthbridge
+          test "$release_package" = "$previous_package"
+          test "$previous_version" = 44
+          [[ "$release_version" =~ ^[0-9]+$ ]]
+          (( release_version > previous_version ))
+          {
+            echo "Package: $release_package"
+            echo "Version code: $release_version (upgrade baseline: $previous_version)"
+            echo "SHA256: $(sha256sum "$release" | awk '{print $1}')"
+            printf 'Signer certificate SHA-256: %s\n' "$release_certs"
+            echo "Release signatures verified; compatibility confirmed against signed build 44."
+          } | tee app/build/outputs/apk/release/verification.txt
       - uses: actions/upload-artifact@v4
         if: success()
         with:
@@ -49,6 +102,8 @@ jobs:
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/verification.txt
+          if-no-files-found: error
 
 
   ui-screenshots:
@@ -57,12 +112,23 @@ jobs:
     timeout-minutes: 18
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: fittrack-hb411-debug
           path: apk-for-ui
+      - uses: actions/download-artifact@v4
+        with:
+          name: fittrack-hb411-debug
+          run-id: 51741069487
+          github-token: ${{ github.token }}
+          path: baseline-for-ui
+      - name: Verify exact upgrade input
+        run: |
+          test -s apk-for-ui/release/app-release.apk
+          printf '%s  %s\n' '2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48' baseline-for-ui/release/app-release.apk | sha256sum --check
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
