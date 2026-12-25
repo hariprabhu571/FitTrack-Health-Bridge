@@ -275,7 +275,7 @@ class BluetoothScanActivity : Activity() {
       }
       candidateLastMs = now
       if (reading.status in 0..3) sawActiveReading = true
-      if (candidateSettled && sawActiveReading && lastSavedSession.isEmpty() && reading.status == 255 && reading.adc in 1..1000) handler.post { calculateComposition(autoSave = true) }
+      if (candidateSettled && sawActiveReading && lastSavedSession.isEmpty() && reading.status == 255 && reading.adc in 1..1000) handler.post { if(scanning && lastSavedSession.isEmpty() && lastReading===reading) calculateComposition(autoSave = true) }
       latestDecoded = "%.2f kg | stable=%s | status=%d | ADC=%d | alg=%d".format(Locale.US, reading.weightKg, reading.stable, reading.status, reading.adc, reading.algorithmId)
      } else if (decodedCount == 0) latestDecoded = decoded.reason
      if (diagnosticSamples.size < 250) {
@@ -407,6 +407,7 @@ class BluetoothScanActivity : Activity() {
   val result = JinghuaweiAlgorithm.calculate(reading.weightKg, reading.adc, sex, age, height)
   compositionOutput.text = if (result == null) "Invalid body composition inputs." else
    "Weight: %.2f kg | ADC: %d | Algorithm ID: %d\nBMI: %.1f\nBody fat: %.1f%%\nSubcutaneous fat: %.1f%%\nVisceral fat index: %d\nMuscle: %.1f%%\nWater: %.1f%%\nProtein: %.1f%%\nBone mass: %.1f kg\nBMR: %d kcal/day\nBody age: %d\n\nThese values are estimated from weight, impedance and profile, not individually transmitted by the scale. Estimates calculated from scale impedance and profile.".format(Locale.US, reading.weightKg, reading.adc, reading.algorithmId, result.bmi, result.bodyFatPercent, result.subcutaneousFatPercent, result.visceralFat, result.musclePercent, result.waterPercent, result.proteinPercent, result.boneMassKg, result.bmrKcal, result.bodyAge)
+  if (result==null && normal) feedback("Could not estimate composition. Check profile and retry.")
   if (result != null && autoSave) {
    val key = "%.2f-%d-%d-%d-%s".format(Locale.US, reading.weightKg, reading.adc, age, height, sex.name)
    if (lastSavedSession != key) {
@@ -480,6 +481,7 @@ class BluetoothScanActivity : Activity() {
   val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
   if (adapter == null || !adapter.isEnabled) { feedback("Enable Bluetooth first."); return }
   if (scanning) return
+  if(normal && ((ageInput.text.toString().toIntOrNull()?:0) !in 1..120 || (heightInput.text.toString().toIntOrNull()?:0) !in 80..250)){feedback("Save age and height in Scale profile first.");return}
   val scanner = adapter.bluetoothLeScanner ?: run { feedback("BLE scanner unavailable."); return }
   found.clear()
   diagnosticSamples.clear()

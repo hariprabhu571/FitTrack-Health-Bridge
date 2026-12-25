@@ -19,7 +19,9 @@ def shell(command):
 def pref(name, values):
     root=ET.Element("map")
     for k,v in values.items():
-        if isinstance(v, int):
+        if isinstance(v,float):
+            ET.SubElement(root,"float",{"name":k,"value":str(v)})
+        elif isinstance(v, int):
             ET.SubElement(root,"long" if abs(v)>2147483647 else "int",{"name":k,"value":str(v)})
         else:
             ET.SubElement(root,"string",{"name":k}).text=str(v)
@@ -37,7 +39,7 @@ def focused():
 
 def wait_ui():
     for attempt in range(12):
-        time.sleep(2)
+        time.sleep(.45 if attempt==0 else 2)
         shell("cmd statusbar collapse")
         shell("wm dismiss-keyguard")
         path="/sdcard/fittrack-ui.xml"
@@ -87,7 +89,7 @@ def tap_node(n):
     shell("input tap %d %d"%((x1+x2)//2,(y1+y2)//2))
 def shot(name, root):
     page=name.split("-")[0].title()
-    if not any(n.get("content-desc")==page and n.get("selected")=="true"
+    if page in ('Home','Profile','Measure','Analytics') and not any(n.get("content-desc")==page and n.get("selected")=="true"
                for n in root.iter("node")):
         raise AssertionError("Incorrect navigation selection for "+name)
     if not focused(): raise AssertionError("Overlay before "+name)
@@ -104,7 +106,9 @@ def seed():
     today=dt.date.today();day=today.isoformat();earlier=(today-dt.timedelta(days=20)).isoformat()
     stamp=int(time.time()*1000)
     pref("fittrack_appearance",{"theme_mode":"dark"})
-    pref("fittrack_local_v3",{"name":"Alex Morgan","goal_steps":"10000","goal_protein":"130","sync_status":"Demo fixture"})
+    pref("fittrack_local_v3",{"name":"Alex Morgan","goal_steps":"10000","goal_calories":"1600","goal_sleepHours":"8","goal_protein":"130","sync_status":"Demo fixture"})
+    pref("fittrack_goals",{"target":80.0})
+    pref("fittrack_body_measurements",{"waist":103.0,"chest":110.0,"hip":102.0,"upper_arm":35.0,"thigh":58.0,"calf":39.0})
     pref("hb411_profile",{"age":22,"height":173,"sex":0})
     pref("hb411_history",{"records":f"{day} 06:30:00 | 90.0 kg | BMI 30.1 | Fat 35.0% | Muscle 31.8% | Water 54.2% | Protein 16.9%\n{earlier} 06:30:00 | 93.4 kg | BMI 31.2 | Fat 36.2%"})
     vals={"steps":10420,"calories":920,"protein":102,"sleepHours":7.333,"water":2.0}
@@ -116,6 +120,83 @@ def seed():
         items.append({"id":id,"name":name,"mode":mode,"target":target,"created":earlier,"weekdays":[1,2,3,4,5,6,7]})
     logs={"smoke":{day:"COMPLETE",(today-dt.timedelta(days=1)).isoformat():"COMPLETE"},"water":{day:"COMPLETE"},"gym":{(today-dt.timedelta(days=1)).isoformat():"MISSED"}}
     pref("fittrack_habits",{"items":json.dumps(items),"logs":json.dumps(logs)})
+
+def choose(root,label):
+    for attempt in range(5):
+        for n in root.iter("node"):
+            if label in [n.get("text"),n.get("content-desc")]:
+                coords=list(map(int,re.findall(r"\d+",n.get("bounds"))))
+                if len(coords)==4 and coords[3]-coords[1]>30:
+                    tap_node(n)
+                    return wait_ui()
+        shell("input swipe 510 1770 510 530 390")
+        root=wait_ui()
+    require(root,label)
+    raise AssertionError("Missing exact control "+label)
+
+def tour(root,theme):
+    def capture(name,expected):
+        print("Checking",name,theme,flush=True)
+        shot(name+"-"+theme,root)
+        require(root,expected)
+    def go(t):
+        nonlocal root
+        print("Open",t,flush=True)
+        root=choose(root,t)
+    def back():
+        nonlocal root
+        shell("input keyevent BACK")
+        root=wait_ui()
+    go("Measure")
+    capture("measure","Latest saved")
+    require(root,"↓ −3.40 kg")
+    require(root,"↓ −1.1")
+    go("Measure now")
+    capture("live","Ready to measure")
+    require(root,"90.00 kg")
+    for label,expected,slug in [("Scale profile","Save profile","scale-profile"),("Measurement history","Export history","history")]:
+        go(label);capture(slug,expected);back()
+    back()
+    go("3D body visualization")
+    for _ in range(15):
+        if not any("Preparing offline" in n.get("text","") for n in root.iter("node")): break
+        root=wait_ui()
+    time.sleep(1)
+    capture("body","Select region")
+    go("Side");capture("side","Zoom in")
+    go("Front");go("Reference form");time.sleep(4);root=wait_ui();capture("reference","Your inputs")
+    go("Select region");capture("regions","Anatomical region")
+    go("Waist");capture("selected","Waist")
+    back()
+    go("Quick add");capture("quick","Manual weight")
+    for title,slug in [("Meal","meal"),("Water","water"),("Workout","workout"),("Sleep","sleep-entry"),("Manual weight","manual-weight")]:
+        go(title);capture(slug,"Save entry")
+        if theme=="dark" and title=="Water":
+            tap_node(require(root,"Water (L)"));time.sleep(1)
+            shell("input text 0.5");shell("input keyevent BACK");root=wait_ui()
+            go("Save entry");require(root,"Manual entries")
+        else:back()
+    go("Tape measurement");capture("tape","Waist")
+    back();go("Habit");capture("habits","Add habit")
+    go("+ Add habit");capture("habit-new","Create habit");back()
+    go("Details 10,000 steps");capture("habit-detail","30 days")
+    go("Custom");capture("habit-range","Custom date range");back()
+    go("Edit habit");capture("habit-edit","Edit habit");back()
+    back();back()
+    go("Analytics");capture("analytics","Weight trend")
+    go("Weekly / monthly reports");capture("reports","Weekly");go("Weekly");capture("weekly","Last 7 days");back()
+    go("Insights");capture("insights","Weight trend");back()
+    go("Goals & plan");capture("goals","Weight target");go("Set target");capture("target","Save");back();back()
+    go("Profile");go("Settings");capture("settings","Appearance")
+    go("Advanced scale diagnostics");capture("advanced","Scan 12 seconds");back()
+    go("Reminders");capture("reminders","Weigh-in");back()
+    go("Sync permissions");capture("sync","Health Connect")
+    go("Nutrition");capture("nutrition","Energy")
+    go("Home")
+    tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Sleep,"))
+    tap_node(tile);root=wait_ui();capture("sleep","Last 7 nights")
+    go("Home");go("Daily timeline");capture("timeline","Daily totals")
+    return root
 
 if __name__ == "__main__":
     apk=next(pathlib.Path("apk-for-ui").rglob("app-debug.apk"))
@@ -133,9 +214,15 @@ if __name__ == "__main__":
     tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
     tap(root,"Quick add");root=wait_ui();require(root,"Quick add");require(root,"Manual weight")
     tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
+    tour(root,"dark")
     shell("am force-stop "+PACKAGE);pref("fittrack_appearance",{"theme_mode":"light"})
     root=start();shot("home-light",root);require(root,"Daily habit consistency")
     tap(root,"Profile");root=wait_ui();shot("profile-light",root);require(root,"Alex Morgan")
+    tour(root,"light")
     shell("am force-stop "+PACKAGE);shell("pm clear "+PACKAGE);pref("fittrack_appearance",{"theme_mode":"dark"})
     root=start();shot("home-empty-dark",root);require(root,"No score")
+    root=choose(root,"Measure");shot("measure-empty-dark",root);require(root,"No saved measurements")
+    assert not any("↓" in n.get("text","") or "↑" in n.get("text","") for n in root.iter("node"))
+    shell("am force-stop "+PACKAGE);shell("wm size 900x1900");shell("settings put system font_scale 1.2")
+    root=start();root=choose(root,"Quick add");shot("quick-small",root);require(root,"Meal")
     print("Visual smoke test passed: home and profile in both themes, navigation and empty-data state.")

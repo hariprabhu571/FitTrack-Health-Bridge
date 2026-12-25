@@ -42,6 +42,14 @@ class MainActivity : ComponentActivity() {
     private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching { contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(backup().toString(2)) } ?: error("Cannot open file") }.onSuccess { toast("Backup exported") }.onFailure { toast("Export failed") }
     }
+    private val reportExport=registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")){uri->
+        if(uri!=null)runCatching{
+            contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{writer->
+                writer.write("Date,Metric,Value,Unit\n")
+                (ScaleHistory.units.keys+analyticKeys.keys).forEach{name->series(name,if(range==7)7 else 30).forEach{(d,v)->writer.write("$d,$name,$v,${unitFor(name)}\n")}}
+            }?:error("File unavailable")
+        }.onSuccess{toast("Report exported")}.onFailure{toast("Export failed")}
+    }
     private val avatarPicker=registerForActivityResult(ActivityResultContracts.GetContent()){ uri->
         if(uri!=null) {
             runCatching {
@@ -62,6 +70,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         if(FitTrackTheme.isDark(this)) setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
+        day=savedInstanceState?.getString("day")?.let{LocalDate.parse(it)}?:LocalDate.now()
         screen = savedInstanceState?.getString("page") ?: intent.getStringExtra(FitTrackBottomNav.DESTINATION)?.takeIf { it in listOf("Home","Measure","Quick add","Analytics","Profile") } ?: "Home"
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -80,7 +89,7 @@ class MainActivity : ComponentActivity() {
             open(page,true)
         }
     }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("page",screen); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) { outState.putString("page",screen);outState.putString("day",day.toString()); super.onSaveInstanceState(outState) }
     override fun onResume() { super.onResume(); if (::content.isInitialized && !screen.startsWith("Log ")) render(); if (!busy && HealthConnectClient.getSdkStatus(this)==HealthConnectClient.SDK_AVAILABLE && System.currentTimeMillis()-syncPrefs.getLong("last_attempt",0L)>15*60*1000) refresh() }
     private fun dp(n:Int) = (n*resources.displayMetrics.density+.5f).toInt()
     private fun col() = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
@@ -118,7 +127,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.systemUiVisibility=if(dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val root=col().apply { setBackgroundColor(palette.background) }
         root.setOnApplyWindowInsetsListener { v,i ->
-            if(android.os.Build.VERSION.SDK_INT>=30) { val bars=i.getInsets(WindowInsets.Type.systemBars()); v.setPadding(bars.left,bars.top,bars.right,bars.bottom) }
+            if(android.os.Build.VERSION.SDK_INT>=30) { val bars=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()); v.setPadding(bars.left,bars.top,bars.right,bars.bottom) }
             else { v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom) }
             i
         }
@@ -169,7 +178,10 @@ class MainActivity : ComponentActivity() {
     private fun number(v:Double?,digits:Int=1) = v?.let { "%.${digits}f".format(Locale.US,it) } ?: "—"
     private fun daysJson()=runCatching { JSONObject(syncPrefs.getString("days","{}")) }.getOrDefault(JSONObject())
     private fun synced(d:LocalDate,key:String):Double? = daysJson().optJSONObject(d.toString())?.optDouble(key)?.takeIf { it.isFinite() && it>=0 }
-    private fun local(d:LocalDate,key:String):Double? = data.logs().filter { it.date==d.toString() }.mapNotNull { it.values[key] }.takeIf { it.isNotEmpty() }?.sum()
+    private fun local(d:LocalDate,key:String):Double? {
+        val values=data.logs().filter{it.date==d.toString()}.mapNotNull{it.values[key]}
+        return if(key=="manualWeight")values.firstOrNull() else values.takeIf{it.isNotEmpty()}?.sum()
+    }
     // Imported nutrition is preferred, not summed with manual records, avoiding cross-source double-counting.
     private fun daily(d:LocalDate,key:String):Double? = synced(d,key) ?: local(d,key)
     private fun source(d:LocalDate,key:String) = when { synced(d,key)!=null -> daysJson().optJSONObject(d.toString())?.optString(key+"Source")?.takeIf{it.isNotBlank()}?.let{"Health Connect · "+it} ?: "Health Connect";local(d,key)!=null -> "Manual";else -> "No data" }
@@ -488,6 +500,7 @@ class MainActivity : ComponentActivity() {
         tabs(listOf("Weekly","Monthly"),if(range==7)0 else 1){range=if(it==0)7 else 30;render()}
         val n=if(range==7)7 else 30
         caption(content,"Last $n days · recorded days only")
+        primary("Export report"){reportExport.launch("FitTrack-$n-days.csv")}
         (listOf("Weight","Body fat","Muscle")+analyticKeys.keys).forEach { name->val p=series(name,n);card {addView(label(name,16f,bold=true));addView(label(if(p.isEmpty())"No data" else number(p.map{it.second}.average())+" "+unitFor(name)+" average",22f));caption(this,"${p.size} recorded days")}}
         button("Export data backup") { exportLauncher.launch("FitTrack-backup.json") }
     }
@@ -645,8 +658,8 @@ class MainActivity : ComponentActivity() {
         val saved=data.logs().filter{it.kind==kind && it.date==day.toString()}
         add(content,uiText(dateLabel(day)+" · Manual entry",14f,true),10)
         if(saved.isNotEmpty())caption(content,"Latest entry · "+describe(saved.first()))
-        val name=field("Name",forms.getValue(kind),false)
-        val inputs=fields.mapValues{field(it.value,"")}
+        val name=field("Name",forms.getValue(kind),false).apply{id=901}
+        val inputs=fields.mapValues{field(it.value,"").apply{id=902+fields.keys.indexOf(it.key)}}
         card{
             caption(this,"Name");add(this,name,4)
             inputs.forEach{(k,f)->add(this,label(fields.getValue(k),13f,true),8);add(this,f,3)}
