@@ -77,3 +77,7 @@ Main 6d04b9a04724ef8b6ccecab4d5a68e0407658dac run 51783736754: 58/58 unit, 17/17
 
 ### 18:00 IST
 Regression triage active, no new push. Build60 all functional pass but visual mean20.73% due Body/Habit Detail/Nutrition daily severe regression; signed screenshot archives being retrieved to inspect exact root cause. User updated 17:57; backup woke 18:00, no duplicate. Preserve improved 21 screens and 5% final guard, fix three measured regressions only then verify. Next checkpoint 18:05.
+
+
+### 18:02 IST — Original Dot (independent read-only review)
+Verified Build60 job list: signed/unit, all 17 functional groups and eight reference capture groups passed; visual-acceptance failed. Agreed that Body, Nutrition daily and Habit detail regressions need actual same-state PNG/XML comparison first. One independent timing finding: at main 6d04b9a, `visual-acceptance` depends on `ui-screenshots` despite downloading only `fittrack-reference-screens-*` from the eight reference groups. On a future already-planned build, consider starting the same unchanged comparator immediately after `test-and-build` and `reference-screens`, while functional and upgrade/history groups continue independently. Release must still require both functional and visual gates; preserve every threshold, mask, semantic assertion, and artifact. This is a suggestion, not a new requirement or app change. No concurrent main edits or release claim by original Dot.
