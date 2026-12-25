@@ -413,7 +413,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(uiText(if(score==null)"No score" else if(eligible==habits.size)"$done/$eligible habits" else "$done/$eligible tracked",10.4f,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
             }
             addView(center,FrameLayout.LayoutParams(-1,-1))
-            contentDescription=if(score==null)"Daily habit consistency, no score" else if(originalHome)"Illustrative demo consistency $score out of 100, $done of $eligible checked; sample score is independent of habit count" else "Daily habit consistency $score out of 100, $done of $eligible tracked, not a medical score"
+            contentDescription=if(score==null)"Daily habit consistency, no score" else if(originalHome)"Daily habit consistency, illustrative demo score $score out of 100, $done of $eligible checked; sample score is independent of habit count" else "Daily habit consistency $score out of 100, $done of $eligible tracked, not a medical score"
             isFocusable=true;isClickable=true;setOnClickListener{launch(HabitsActivity::class.java)}
         }
         val ringHeight=dp((if(stacked)160f*resources.configuration.fontScale.coerceAtLeast(1f) else 142f).toInt())
