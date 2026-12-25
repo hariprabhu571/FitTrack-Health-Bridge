@@ -87,9 +87,13 @@ object FitTrackTheme {
         private val shape=Path()
         private val ribbon=Path()
         private val dark=Color.red(p.background)<100
+        private var drawableAlpha=255
         override fun draw(canvas:Canvas){
             val w=bounds.width().toFloat();val h=bounds.height().toFloat()
             if(w<=0f||h<=0f)return
+            // Paint is reused between frames; reset opacity after translucent decorative strokes.
+            ink.color=Color.WHITE;ink.alpha=255;ink.shader=null;ink.style=Paint.Style.FILL
+            val alphaLayer=if(drawableAlpha<255)canvas.saveLayerAlpha(bounds.left.toFloat(),bounds.top.toFloat(),bounds.right.toFloat(),bounds.bottom.toFloat(),drawableAlpha) else -1
             canvas.save()
             canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
             val rect=RectF(stroke/2,stroke/2,w-stroke/2,h-stroke/2)
@@ -130,6 +134,7 @@ object FitTrackTheme {
                 else Color.argb(if(page)10 else if(accentCard)6 else 0,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
             val endRibbon=if(dark)Color.argb(if(page)4 else if(accentCard)20 else 0,Color.red(tint),Color.green(tint),Color.blue(tint))
                 else Color.argb(if(page||accentCard)4 else 0,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
+            ink.color=Color.WHITE;ink.alpha=255
             ink.shader=if(page&&pageStyle=="Measure"&&dark) android.graphics.RadialGradient(w*.48f,h*.16f,w*.66f,
                 intArrayOf(Color.argb(128,43,58,75),Color.argb(90,29,39,50),Color.argb(0,22,30,41)),floatArrayOf(0f,.46f,1f),Shader.TileMode.CLAMP)
                 else if(page&&dark)LinearGradient(0f,h*.112f,0f,h*.166f,
@@ -146,8 +151,10 @@ object FitTrackTheme {
                 ink.style=Paint.Style.STROKE;ink.strokeWidth=stroke;ink.color=if(dark&&!accentCard)Color.rgb(35,39,47) else p.divider
                 canvas.drawRoundRect(rect,radius,radius,ink);ink.style=Paint.Style.FILL;canvas.restore()
             }
+            ink.color=Color.WHITE;ink.alpha=255;ink.shader=null;ink.style=Paint.Style.FILL
+            if(alphaLayer>=0)canvas.restoreToCount(alphaLayer)
         }
-        override fun setAlpha(alpha:Int){ink.alpha=alpha;invalidateSelf()}
+        override fun setAlpha(alpha:Int){drawableAlpha=alpha.coerceIn(0,255);invalidateSelf()}
         override fun setColorFilter(colorFilter:ColorFilter?){ink.colorFilter=colorFilter;invalidateSelf()}
         @Deprecated("Deprecated in Java")
         override fun getOpacity():Int=PixelFormat.TRANSLUCENT
