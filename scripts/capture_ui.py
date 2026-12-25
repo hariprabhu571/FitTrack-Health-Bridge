@@ -834,8 +834,13 @@ def tour(root,theme,section="full"):
                 # Add a new isolated entry and delete only it, with confirmation.
                 root=scroll_until(root,"+250 mL",up=True);go("+250 mL")
                 root=scroll_until(root,"4 individual entries")
-                new_record=next(n.get("content-desc") for n in root.iter("node")
-                    if (n.get("content-desc") or "").startswith("Water entry · ") and (n.get("content-desc") or "").endswith("250 mL"))
+                for _ in range(10):
+                    new_records=[n.get("content-desc") for n in root.iter("node")
+                        if n.get("clickable")=="true" and (n.get("content-desc") or "").startswith("Water entry · ") and (n.get("content-desc") or "").endswith("250 mL")]
+                    if new_records:break
+                    page_swipe(root);root=wait_ui()
+                assert len(new_records)==1,"Expected one new isolated 250 mL record"
+                new_record=new_records[0]
                 go(new_record);save_enabled(False);go("Delete record");require(root,"Delete this record?")
                 go("Cancel");require(root,"Edit water");go("Delete record");go("Delete")
                 root=scroll_until(root,"3 individual entries")
@@ -1134,9 +1139,17 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Steps trend");require(root,"Daily recorded steps · Last 7 days")
         root=scroll_until(root,"Daily step history");require(root,"January 2025")
         root=scroll_until(root,"Thu, 23 Jan 2025 · 8,420 steps")
-        current=require(root,"Thu, 23 Jan 2025 · 8,420 steps").get("content-desc") or ""
+        def step_cell(prefix):
+            nonlocal root
+            for _ in range(8):
+                for n in root.iter("node"):
+                    if (n.get("content-desc") or "").startswith(prefix) and n.get("clickable")=="true":
+                        return n
+                page_swipe(root);root=wait_ui()
+            raise AssertionError("Missing clickable step-history cell "+prefix)
+        current=step_cell("Thu, 23 Jan 2025 · 8,420 steps").get("content-desc") or ""
         assert "105 percent of goal" in current and "Goal met" in current,current
-        previous=require(root,"Wed, 22 Jan 2025 · 7,518 steps")
+        previous=step_cell("Wed, 22 Jan 2025 · 7,518 steps")
         desc=previous.get("content-desc") or ""
         assert "94 percent of goal" in desc and "Below goal" in desc,desc
         assert require(root,"Fri, 24 Jan 2025 · Future date").get("clickable")!="true"
@@ -1385,7 +1398,9 @@ def tour(root,theme,section="full"):
         previous=DEMO_DATE-datetime.timedelta(days=1)
         date_label=f"{previous.strftime('%a')}, {previous.day} {previous.strftime('%b %Y')}"
         go(date_label+" · 7h 30m · Goal met")
-        root=scroll_until(root,"Selected day: ");capture("sleep-history","Selected day: ");require(root,"7h 30m");require(root,"Wearable (Demo)")
+        root=scroll_until(root,"Selected day: Wed");require(root,"7h 30m")
+        root=scroll_until(root,"Wearable (Demo)");require(root,"Wearable (Demo)")
+        capture("sleep-history","Wearable (Demo)")
         assert not any("Open selected sleep day" in (n.get("content-desc") or "") for n in root.iter("node")), "Removed View daily log button remains"
         root=scroll_to_control(root,"Daily",up=True);go("Daily");require(root,"Goal met · 100% of goal")
         go("Next sleep day");require(root,"Sleep Duration · 7h 20m")
