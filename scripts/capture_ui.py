@@ -151,7 +151,11 @@ def tap_node(n):
 def shot(name, root):
     page=name.split("-")[0].title()
     selected_page="Home" if page=="Timeline" else page
-    if page in ('Home','Profile','Measure','Timeline','Habits') and not any(n.get("content-desc")==selected_page and n.get("selected")=="true"
+    # The native day-summary metric picker owns the accessibility hierarchy;
+    # its underlying dock cannot be observed until a choice closes it. The
+    # caller verifies the Home selection immediately before/after the picker.
+    native_day_summary_picker=name in ("timeline-metric-dropdown-dark","timeline-metric-dropdown-light")
+    if page in ('Home','Profile','Measure','Timeline','Habits') and not native_day_summary_picker and not any(n.get("content-desc")==selected_page and n.get("selected")=="true"
                for n in root.iter("node")):
         raise AssertionError("Incorrect navigation selection for "+name)
     if not focused(): raise AssertionError("Overlay before "+name)
@@ -971,9 +975,17 @@ def tour(root,theme,section="full"):
         tap(root,"Reminder activity");root=wait_ui()
         visible={n.get("text") for n in root.iter("node")}
         assert "Steps" in visible and not {"Water","Workout","Weight","Sleep"} & visible,"Configured activities must not appear in Add reminder"
-        go("Steps");go("Choose reminder time");require(root,"Reminder time");go("OK")
-        require(root,"Choose reminder time, 8:00 AM");go("Save")
-        root=scroll_until(root,"Disable Steps");capture("reminders-preview-saved","Disable Steps");require(root,"8:00 AM")
+        go("Steps");go("Choose reminder time")
+        # Android's native Material clock does not expose the supplied dialog
+        # title in its hierarchy. Verify the actual clock controls and change
+        # the hour via the observed radial accessibility target.
+        capture("reminders-time-picker","Switch to text input mode for the time input.")
+        require(root,"AM");require(root,"PM")
+        tap(root,"9");root=wait_ui()
+        assert any(n.get("text")=="9" for n in root.iter("node")) and any(n.get("text")=="00" for n in root.iter("node")), "Native clock did not select 9:00"
+        go("OK")
+        require(root,"Choose reminder time, 9:00 AM");go("Save")
+        root=scroll_until(root,"Disable Steps");capture("reminders-preview-saved","Disable Steps");require(root,"9:00 AM")
         root=scroll_until(root,"+  Add reminder");go("+  Add reminder");tap(root,"Reminder activity");root=wait_ui()
         visible={n.get("text") for n in root.iter("node")}
         assert "Protein" in visible and "Steps" not in visible,"Configured Steps must be excluded"
@@ -1103,8 +1115,10 @@ def tour(root,theme,section="full"):
         go("Day Summary, view trends");capture("timeline-day-summary","Steps trend");require(root,"8,420 steps")
         go("7D");root=scroll_until(root,"7 of 7 days recorded")
         root=scroll_until(root,"Select day summary metric, Steps",up=True)
+        assert any(n.get("content-desc")=="Home" and n.get("selected")=="true" for n in root.iter("node")), "Home must remain selected before the day-summary picker"
         go("Select day summary metric, Steps");capture("timeline-metric-dropdown","Select metric");go("Calories")
         require(root,"Calories trend");require(root,"920 kcal")
+        assert any(n.get("content-desc")=="Home" and n.get("selected")=="true" for n in root.iter("node")), "Home must remain selected after the day-summary metric choice"
         root=scroll_until(root,"7 of 7 days recorded")
         root=scroll_until(root,"Open reports",up=True);go("Open reports");require(root,"Last 7 days")
         back();require(root,"Calories trend")
@@ -1306,7 +1320,7 @@ SCREENSHOT_GROUPS={
     "analytics": ("analytics","manual-chart","steps-history","metric-picker","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
                   "goals","goals-targets","target","goals-workout-target","goals-workout-shared"),
     "profile": ("display-name","scale-profile","profile-saved","settings","privacy","advanced"),
-    "sync": ("reminders","reminders-water","reminders-workout","reminders-add","reminders-preview-saved","reminders-custom","sync","sync-diagnostics","nutrition",
+    "sync": ("reminders","reminders-water","reminders-workout","reminders-add","reminders-time-picker","reminders-preview-saved","reminders-custom","sync","sync-diagnostics","nutrition",
              "nutrition-protein-goal","nutrition-monthly","nutrition-monthly-day",
              "nutrition-daily-nutrients","nutrition-meal-detail","nutrition-meal-detail-reference"),
     "home": ("home","profile","sleep","sleep-goal-editor","sleep-monthly","sleep-history","sleep-log-entry","timeline","timeline-all-records","timeline-day-summary","timeline-metric-dropdown","timeline-previous-day-summary"),
