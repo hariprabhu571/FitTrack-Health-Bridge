@@ -87,3 +87,6 @@ Actual three affected captures have RGB~31,31,33 charcoal at blank corners vs ap
 
 ### 18:05 IST
 Build61 actual signed compile and 58/58 unit tests PASS zero fail/skip; version61 baseline49, APK SHA256 `10b9348bd110a586e3fb1687b60a77171eb5bc8c178ecdf70ea5a1f0dce0ac2b`, original signer unchanged. 25 UI/reference shards queued/running; no actual background recovery proof yet. Backup watch extended from 18:30 every30m while required. Latest user status 18:02 exact cause + run; no duplicate. Next 18:10 checkpoint or result.
+
+### 18:10 IST
+Build61 all 8/8 reference groups (24/24 captures) succeeded; 12/17 functional groups succeeded including signed Build49 upgrade/history, 5 running, no failures. Independent inspection of actual Habit detail, Nutrition daily and Body captures confirmed formerly gray corners now near-black RGB(5,6,9) top and (7,8,11) bottom. Official comparator still pending. User called and asked overall percentage; no Build61 score yet; promised verified result by chat, not an unverified APK. Latest user milestone: mean raw visual mismatch <10%, final 5% changed pixels per screen; keep other gates and no masks. Next 18:15 or final result.
