@@ -34,36 +34,37 @@ class BodyMeasurementsActivity : Activity() {
     setPadding(0, 0, 0, 22)
    })
   }
-  heading("Body measurements", 27f)
-  heading("Track your measurements over time. All values stay on this phone.", 14f, FitTrackTheme.palette(this).secondaryText)
+  
+  heading("Circumferences · centimeters", 18f)
   val items = listOf(
-   "waist" to "Waist circumference (cm)",
-   "hip" to "Hip circumference (cm)",
-   "wrist" to "Wrist circumference (cm)",
-   "neck" to "Neck circumference (cm)",
-   "chest" to "Chest circumference (cm)",
-   "upper_arm" to "Upper arm circumference (cm)",
-   "thigh" to "Thigh circumference (cm)"
+   "waist" to "Waist",
+   "hip" to "Hip",
+   "wrist" to "Wrist",
+   "neck" to "Neck",
+   "chest" to "Chest",
+   "upper_arm" to "Upper arm",
+   "thigh" to "Thigh", "calf" to "Calf"
   )
   items.forEach { (key, label) ->
-   root.addView(TextView(this).apply { text = label; textSize = 15f; setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).text) })
+   val line=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+   line.addView(TextView(this).apply { text = label; textSize = 15f; setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).text) },LinearLayout.LayoutParams(0,-2,1f))
    val input = EditText(this).apply {
     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
     setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).text); setHintTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).secondaryText)
-    hint = "Optional"
+    hint = "—";contentDescription=label+" in centimeters";gravity=Gravity.CENTER;minHeight=FitTrackUi.dp(this@BodyMeasurementsActivity,48);background=FitTrackUi.round(this@BodyMeasurementsActivity,FitTrackTheme.palette(this@BodyMeasurementsActivity).elevated,12)
     val saved = prefs.getFloat(key, 0f)
     if (saved > 0f) setText(saved.toString())
    }
    fields[key] = input
-   root.addView(input)
+   line.addView(input,LinearLayout.LayoutParams(FitTrackUi.dp(this,106),-2));line.addView(FitTrackUi.label(this,"  cm",13f,true));root.addView(line)
   }
   summary = TextView(this).apply { textSize = 16f; setTextColor(FitTrackTheme.palette(this@BodyMeasurementsActivity).accent); setPadding(0, 24, 0, 24) }
   root.addView(Button(this).apply { text = "Save measurements"; setOnClickListener { save() } })
   root.addView(summary)
   heading("Body map information is illustrative. A tape measure cannot identify fat in individual body regions.", 13f, FitTrackTheme.palette(this).secondaryText)
   showSummary()
-  root.addView(FitTrackBottomNav.create(this))
-  setContentView(ScrollView(this).apply { addView(root) })
+  FitScreen.style(this,root)
+  FitScreen.show(this,"Tape measurements",root)
  }
 
  private fun save() {
@@ -79,6 +80,7 @@ class BodyMeasurementsActivity : Activity() {
    values[key] = value ?: 0f
   }
   prefs.edit().apply {
+   if(values.any{(k,v)->prefs.getFloat(k,0f)!=v} && values.keys.any{prefs.contains(it)}){values.keys.forEach{k->putFloat("previous_"+k,prefs.getFloat(k,0f))};putLong("previous_time",prefs.getLong("updated_at",0L))}
    values.forEach { (key, value) -> if (value == 0f) remove(key) else putFloat(key, value) }
    putLong("updated_at", System.currentTimeMillis())
   }.apply()

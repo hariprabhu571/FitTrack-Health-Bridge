@@ -41,6 +41,7 @@ class BodyModelActivity : Activity() {
     private var renderer: ModelRenderer? = null
     private var selected: HumanBodyMesh.Region? = null
     private var reference = false
+    private var previous=false
     private var currentInputs = HumanBodyMesh.Inputs()
     private var requestedInputs: HumanBodyMesh.Inputs? = null
     private var revision = 0
@@ -60,8 +61,8 @@ class BodyModelActivity : Activity() {
             setPadding(dp(16),dp(10),dp(16),dp(8))
         }
         val heading = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        heading.addView(action("‹", "Go back") { finish() })
-        heading.addView(label("Body view",23f).apply { setTypeface(null,Typeface.BOLD) },
+        heading.addView(FitTrackUi.iconButton(this,"back","Go back"){finish()},LinearLayout.LayoutParams(dp(48),dp(48)))
+        heading.addView(label("Body view",19f).apply { gravity=Gravity.CENTER;setPadding(0,0,dp(48),0); setTypeface(null,Typeface.BOLD) },
             LinearLayout.LayoutParams(0,-2,1f))
         root.addView(heading)
         root.addView(label("Measurement-based shape · not a scan",13f,true))
@@ -78,9 +79,11 @@ class BodyModelActivity : Activity() {
         val buttonRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
         buttonRow.addView(action("−", "Zoom out") { modelView?.adjustZoom(.85f) }, weighted())
         buttonRow.addView(action("+", "Zoom in") { modelView?.adjustZoom(1.18f) }, weighted())
-        compare = action("Reference form") {
-            reference = !reference
-            compare.text = if (reference) "Your inputs" else "Reference form"
+        compare = action(if(getSharedPreferences("fittrack_body_measurements",0).contains("previous_time"))"Previous inputs" else "Reference form") {
+            val hasPrevious=getSharedPreferences("fittrack_body_measurements",0).contains("previous_time")
+            previous=hasPrevious && !reference && !previous
+            reference=if(previous)false else !reference
+            compare.text=if(reference)"Your inputs" else if(previous)"Reference form" else if(hasPrevious)"Previous inputs" else "Reference form"
             refreshModel()
         }
         buttonRow.addView(compare,LinearLayout.LayoutParams(0,-2,2f))
@@ -101,6 +104,7 @@ class BodyModelActivity : Activity() {
         root.addView(detail)
         root.addView(label("Shape is illustrative, based on entered circumferences. No regional fat or muscle distribution is measured.",12f,true))
         root.addView(FitTrackBottomNav.create(this))
+        FitScreen.insets(this,root)
         setContentView(root)
 
         val manager=getSystemService(ACTIVITY_SERVICE) as ActivityManager
@@ -124,7 +128,7 @@ class BodyModelActivity : Activity() {
         text=value; textSize=size; setTextColor(if(muted) palette.secondaryText else palette.text)
     }
     private fun action(value: String,description: String=value,click: () -> Unit)=Button(this).apply {
-        text=value; contentDescription=description; textSize=12f; isAllCaps=false
+        backgroundTintList=null;background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,14,palette.divider);text=value; contentDescription=description; textSize=12f; isAllCaps=false
         setTextColor(palette.text); minHeight=dp(48)
         minimumWidth=0; minWidth=0; setPadding(dp(6),0,dp(6),0)
         setOnClickListener { click() }
@@ -134,7 +138,7 @@ class BodyModelActivity : Activity() {
         val tape=getSharedPreferences("fittrack_body_measurements",MODE_PRIVATE)
         val profile=getSharedPreferences("hb411_profile",MODE_PRIVATE)
         val metrics=HumanBodyMesh.Region.values().mapNotNull { region ->
-            region.key?.let { key -> tape.getFloat(key,0f).takeIf { it.isFinite() && it>0f }?.let { key to it } }
+            region.key?.let { key -> tape.getFloat(if(previous)"previous_"+key else key,0f).takeIf { it.isFinite() && it>0f }?.let { key to it } }
         }.toMap()
         return HumanBodyMesh.Inputs(profile.getInt("height",173).toFloat(),metrics)
     }
@@ -181,7 +185,7 @@ class BodyModelActivity : Activity() {
     }
     private fun updateInfo() {
         val region=selected
-        val heading=if(reference) "Generic reference form" else "Your measurement-based form"
+        val heading=if(reference) "Generic reference form" else if(previous)"Previous measurements" else if(currentInputs.circumferences.isEmpty())"Reference · no measurements" else "Current measurements"
         if(region==null) {
             info.text="$heading\nDrag to rotate · Pinch to zoom · Tap a region"
             return
@@ -405,8 +409,9 @@ class BodyModelActivity : Activity() {
                     float key = max(dot(n,normalize(vec3(-0.5,0.75,1.0))),0.0);
                     float fill = max(dot(n,normalize(vec3(0.8,-0.1,0.4))),0.0);
                     float rim = pow(1.0-abs(n.z),2.0)*0.10;
-                    float shade = 0.26 + key*0.53 + fill*0.16 + rim;
-                    vec3 material = vec3(0.79,0.80,0.82);
+                    float spec=pow(max(dot(n,normalize(vec3(-0.32,0.45,1.0))),0.0),18.0);
+                    float shade = 0.28 + key*0.61 + fill*0.15 + rim + spec*0.13;
+                    vec3 material = vec3(0.85,0.86,0.90);
                     if(abs(vRegion-uSelected)<0.25) material = mix(material,uAccent,0.8);
                     gl_FragColor = vec4(material*shade,1.0);
                 }

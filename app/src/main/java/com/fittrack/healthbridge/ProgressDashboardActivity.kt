@@ -38,7 +38,7 @@ class ProgressDashboardActivity : Activity() {
   fun label(t: String, size: Float, color: Int = ink) {
    root.addView(TextView(this).apply { text = t; textSize = size; setTextColor(color); setPadding(0, 0, 0, 22) })
   }
-  label("Your progress", 29f)
+  
   label("Private, on-device measurements", 14f, muted)
   val goals = getSharedPreferences("fittrack_goals", MODE_PRIVATE)
   val target = goals.getFloat("target", 0f)
@@ -76,8 +76,7 @@ class ProgressDashboardActivity : Activity() {
   root.addView(Button(this).apply { text = "Body measurements"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BodyMeasurementsActivity::class.java)) } })
   root.addView(Button(this).apply { text = "Measure with HB-411"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BluetoothScanActivity::class.java)) } })
   root.addView(Button(this).apply { text = "Explore body model"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BodyModelActivity::class.java)) } })
-  root.addView(FitTrackBottomNav.create(this))
-  setContentView(ScrollView(this).apply { addView(root) })
+  FitScreen.style(this,root);FitScreen.show(this,"Your progress",root)
   root.alpha = 0f; root.animate().alpha(1f).setDuration(280).start()
  }
  private inner class TrendView(private val points: List<Float>) : View(this) {

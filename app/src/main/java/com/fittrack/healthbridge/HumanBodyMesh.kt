@@ -23,7 +23,7 @@ object HumanBodyMesh {
         WRIST("Wrist", "wrist", 17f),
         HAND("Hand", null, 0f),
         THIGH("Thigh", "thigh", 55f),
-        LOWER_LEG("Lower leg", null, 0f),
+        LOWER_LEG("Calf", "calf", 37f),
         FOOT("Foot", null, 0f)
     }
 
@@ -58,7 +58,7 @@ object HumanBodyMesh {
             val i = rings.indexOfFirst { it.y >= y }.coerceAtLeast(1)
             val a = rings[i - 1]; val b = rings[i]
             val t = ((y - a.y) / (b.y - a.y)).coerceIn(0f, 1f)
-            val s = t * t * (3f - 2f * t)
+            val s = t
             fun mix(v: Float, w: Float) = v + (w - v) * s
             return Section(mix(a.x,b.x),mix(a.z,b.z),mix(a.rx,b.rx),mix(a.rz,b.rz),limit)
         }
@@ -141,8 +141,8 @@ object HumanBodyMesh {
                 ring(-.887f,.130f,.047f,.048f,.100f),
                 ring(-.853f,.132f,.021f,.040f,.064f),
                 ring(-.813f,.134f,-.006f,.032f,.036f),
-                ring(-.720f,.135f,-.018f,.039f,.044f),
-                ring(-.618f,.137f,-.024f,.054f,.064f),
+                ring(-.720f,.135f,-.018f,.039f,.044f,(factor(Region.LOWER_LEG)+1f)/2f),
+                ring(-.618f,.137f,-.024f,.054f,.064f,factor(Region.LOWER_LEG)),
                 ring(-.540f,.135f,-.023f,.064f,.075f),
                 ring(-.465f,.130f,-.004f,.052f,.060f),
                 ring(-.392f,.126f,.013f,.049f,.059f),
@@ -161,7 +161,7 @@ object HumanBodyMesh {
         return min(a, b) - h*h*k*.25f
     }
 
-    private fun field(x: Float, z: Float, sections: List<Pair<Boolean,Section>>): Float {
+    private fun field(x: Float, y:Float, z: Float, sections: List<Pair<Boolean,Section>>): Float {
         var distance = 10f
         for ((symmetric, section) in sections) {
             if (section.limit > .065f) continue
@@ -173,7 +173,40 @@ object HumanBodyMesh {
             val d = max(radial, section.limit)
             distance = smoothMin(distance,d)
         }
-        return distance.coerceAtMost(.07f)
+        if(abs(distance)>.045f) return distance.coerceAtMost(.07f)
+        // Smooth compact surface landmarks in the same space as the implicit body.
+        val u=abs(x)
+        fun relief(cx:Float,cy:Float,w:Float,h:Float,depth:Float){
+            val a=(u-cx)/w;val b=(y-cy)/h
+            val t=1f-a*a-b*b
+            if(t>0f)distance-=depth*t*t
+        }
+        if(z>.025f){
+            relief(.033f,.819f,.028f,.017f,-.010f)
+            relief(.035f,.841f,.039f,.014f,.006f)
+            relief(.030f,.794f,.032f,.022f,.006f)
+            relief(0f,.768f,.024f,.012f,.006f)
+            relief(0f,.748f,.035f,.022f,.009f)
+            relief(.096f,.585f,.102f,.026f,.009f)
+            relief(.090f,.503f,.106f,.083f,.026f)
+            relief(0f,.495f,.020f,.118f,-.008f)
+            relief(.054f,.381f,.064f,.059f,.010f)
+            relief(.052f,.303f,.063f,.058f,.008f)
+            relief(.045f,.225f,.068f,.062f,.007f)
+            relief(0f,.196f,.015f,.016f,-.008f)
+            relief(.235f,.545f,.076f,.104f,.016f)
+            relief(.266f,.387f,.059f,.114f,.011f)
+            relief(.118f,-.205f,.070f,.190f,.016f)
+            relief(.126f,-.398f,.047f,.049f,.009f)
+            relief(.122f,-.565f,.023f,.155f,.005f)
+        }else if(z<-.025f){
+            relief(0f,.365f,.024f,.296f,-.011f)
+            relief(.112f,.488f,.082f,.108f,.015f)
+            relief(.089f,.032f,.106f,.111f,.028f)
+            relief(0f,.042f,.018f,.096f,-.016f)
+            relief(.133f,-.574f,.054f,.124f,.012f)
+        }
+        return distance
     }
 
     private fun region(x: Float, y: Float): Region {
@@ -213,16 +246,23 @@ object HumanBodyMesh {
     /** Fixed-resolution mesh; sampling and polygonization operate off the UI thread. */
     fun build(input: Inputs): Mesh {
         val body = profiles(input)
-        val step = .018f
+        val step = .011f
         val xmin = -.544f; val ymin = -1.002f; val zmin = -.264f
-        val nx = 62; val ny = 112; val nz = 31
+        val nx = 100; val ny = 183; val nz = 49
         val stride = nx*nz
         fun idx(x: Int,y: Int,z: Int) = y*stride+z*nx+x
         val data = FloatArray(nx*ny*nz)
         for (y in 0 until ny) {
             val sections = body.map { it.symmetric to it.section(ymin+y*step) }
             for (z in 0 until nz) for (x in 0 until nx)
-                data[idx(x,y,z)] = field(xmin+x*step,zmin+z*step,sections)
+                data[idx(x,y,z)] = field(xmin+x*step,ymin+y*step,zmin+z*step,sections)
+        }
+        // Separable low-pass filter smooths the interpolated section boundaries.
+        val scratch=data.copyOf()
+        for(axis in intArrayOf(1,nx,stride)){
+            for(i in stride+nx+1 until data.size-stride-nx-1)
+                scratch[i]=(data[i-axis]+2f*data[i]+data[i+axis])*.25f
+            scratch.copyInto(data)
         }
         fun gradient(i: Int): FloatArray {
             val x = i % nx; val y = i / stride; val z = (i % stride) / nx

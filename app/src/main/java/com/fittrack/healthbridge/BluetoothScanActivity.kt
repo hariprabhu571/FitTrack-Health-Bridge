@@ -221,7 +221,7 @@ class BluetoothScanActivity : Activity() {
    return
   }
   val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
-  if (adapter == null || !adapter.isEnabled) { status.text = "Enable Bluetooth first."; return }
+  if (adapter == null || !adapter.isEnabled) { feedback("Enable Bluetooth first."); return }
   try {
    gatt?.close()
    gatt = null
@@ -291,61 +291,85 @@ class BluetoothScanActivity : Activity() {
   }
   override fun onScanFailed(errorCode: Int) {
    scanning = false
-   status.text = "Scan failed (code $errorCode)"
+   feedback("Scan failed (code $errorCode)");measureButton.isEnabled=true;measureButton.text="Try again"
   }
  }
+ private lateinit var savedPanel:LinearLayout
+ private var normal=false
+ private lateinit var measureButton:Button
+ private fun feedback(message:String){status.text=message;if(normal)liveOutput?.text=message}
  override fun onCreate(savedInstanceState: Bundle?) {
   if(FitTrackTheme.isDark(this)) setTheme(android.R.style.Theme_Material_NoActionBar)
   super.onCreate(savedInstanceState)
   val palette = FitTrackTheme.palette(this)
   val density = resources.displayMetrics.density
   val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,32,24,24); setBackgroundColor(palette.background) }
-  layout.addView(TextView(this).apply { text = "Live measurement"; textSize = 28f; setTypeface(null, android.graphics.Typeface.BOLD) })
-  layout.addView(Button(this).apply { text = "Start measurement (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
-  liveOutput = TextView(this).apply { text = "Ready · wake scale after starting capture"; textSize = 22f }
+  val section=intent.getStringExtra("section")?:"live"
+  normal=section=="live"
+  val profile=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+  val history=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+  val advanced=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+  val saved=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+  savedPanel=saved
+  layout.addView(FitTrackUi.label(this,"HB-411   ·   Bluetooth",15f,true,true))
+  liveOutput=FitTrackUi.label(this,"Ready to measure",24f,false,true).apply{
+    gravity=android.view.Gravity.CENTER
+    setPadding(24,68,24,68);background=FitTrackUi.round(this@BluetoothScanActivity,palette.surface,18,palette.divider)
+  }
   layout.addView(liveOutput)
-  layout.addView(TextView(this).apply { text = "Profile for composition estimates" })
-  ageInput = EditText(this).apply { hint = "Age (years)"; inputType = 2 }
+  layout.addView(FitTrackUi.label(this,"Start first, then wake the scale. Stand still until a completed reading is saved.",14f,true))
+  measureButton=Button(this).apply{text="Start measurement · 25 s";setOnClickListener{diagnosticMode=true;scan()}}
+  layout.addView(measureButton)
+  layout.addView(saved)
+  fun route(label:String,id:String){layout.addView(Button(this).apply{text=label;setOnClickListener{startActivity(Intent(this@BluetoothScanActivity,BluetoothScanActivity::class.java).putExtra("section",id))}})}
+  route("Scale profile","profile");route("Measurement history","history")
+  profile.addView(FitTrackUi.label(this,"Profile for composition estimates",18f,false,true))
+      ageInput = EditText(this).apply { hint = "Age (years)"; inputType = 2 }
   heightInput = EditText(this).apply { hint = "Height (cm)"; inputType = 2 }
   sexInput = Spinner(this).apply { adapter = ArrayAdapter(this@BluetoothScanActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Male", "Female")) }
-  layout.addView(ageInput)
-  layout.addView(heightInput)
-  layout.addView(sexInput)
+  profile.addView(FitTrackUi.label(this,"Age · years",14f,true));profile.addView(ageInput)
+  profile.addView(FitTrackUi.label(this,"Height · cm",14f,true));profile.addView(heightInput)
+  profile.addView(sexInput)
   restoreProfile()
-  layout.addView(Button(this).apply { text = "Save profile"; setOnClickListener { saveProfile() } })
-  layout.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
+  profile.addView(Button(this).apply { text = "Save profile"; setOnClickListener { saveProfile() } })
+  advanced.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
   compositionOutput = TextView(this).apply { text = "Body composition: scan first, then calculate."; textSize = 17f }
-  layout.addView(compositionOutput)
-  layout.addView(TextView(this).apply { text = "Measurement history (stored on this phone)"; textSize = 19f })
+  advanced.addView(compositionOutput)
+  history.addView(TextView(this).apply { text = "Measurement history (stored on this phone)"; textSize = 19f })
   historyOutput = TextView(this)
-  layout.addView(historyOutput)
-  layout.addView(Button(this).apply { text = "Refresh history"; setOnClickListener { refreshHistory() } })
-  layout.addView(Button(this).apply { text = "Export history to file"; setOnClickListener { exportHistory() } })
-  layout.addView(Button(this).apply { text = "Import history from file"; setOnClickListener { importHistory() } })
+  history.addView(historyOutput)
+  history.addView(Button(this).apply { text = "Refresh history"; setOnClickListener { refreshHistory() } })
+  history.addView(Button(this).apply { text = "Export history to file"; setOnClickListener { exportHistory() } })
+  history.addView(Button(this).apply { text = "Import history from file"; setOnClickListener { importHistory() } })
   refreshHistory()
-  layout.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
-  layout.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
-  layout.addView(Button(this).apply { text = "Optional mark: Scale OFF"; setOnClickListener { markStage("OFF") } })
-  layout.addView(Button(this).apply { text = "Optional mark: Scale ON"; setOnClickListener { markStage("ON") } })
-  layout.addView(Button(this).apply { text = "Optional mark: Weight stable"; setOnClickListener { markStage("STABLE") } })
-  layout.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
-  layout.addView(Button(this).apply { text = "Copy full diagnostic report"; setOnClickListener {
+  advanced.addView(Button(this).apply { text = "Scan 12 seconds"; setOnClickListener { diagnosticMode = false; scan() } })
+  advanced.addView(Button(this).apply { text = "Capture HB-411 advertising (25 seconds)"; setOnClickListener { diagnosticMode = true; scan() } })
+  advanced.addView(Button(this).apply { text = "Optional mark: Scale OFF"; setOnClickListener { markStage("OFF") } })
+  advanced.addView(Button(this).apply { text = "Optional mark: Scale ON"; setOnClickListener { markStage("ON") } })
+  advanced.addView(Button(this).apply { text = "Optional mark: Weight stable"; setOnClickListener { markStage("STABLE") } })
+  advanced.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
+  advanced.addView(Button(this).apply { text = "Copy full diagnostic report"; setOnClickListener {
    val report = if (lastCaptureReport.isNotBlank()) lastCaptureReport else status.text.toString()
    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
    clipboard.setPrimaryClip(ClipData.newPlainText("HB-411 diagnostics", report))
    Toast.makeText(this@BluetoothScanActivity, "Report copied", Toast.LENGTH_SHORT).show()
   } })
-  layout.addView(Button(this).apply { text = "Disconnect scale"; setOnClickListener { gatt?.disconnect(); gatt?.close(); gatt = null; status.text = "Disconnected." } })
+  advanced.addView(Button(this).apply { text = "Disconnect scale"; setOnClickListener { gatt?.disconnect(); gatt?.close(); gatt = null; status.text = "Disconnected." } })
   status = TextView(this).apply { text = "Turn on Bluetooth and wake the scale before scanning."; textSize = 15f }
-  layout.addView(status)
-  for (i in 0 until layout.childCount) {
-   val view = layout.getChildAt(i)
-   if (view is TextView) { view.setTextColor(palette.text); view.setHintTextColor(palette.secondaryText) }
-   if (view is Button) { view.background = FitTrackTheme.card(palette, 12f, density); view.isAllCaps = false; view.minHeight = (48*density).toInt() }
+  advanced.addView(status)
+  val (title,body)=when(section){
+   "profile"->"Scale profile" to profile
+   "advanced"->"Scale diagnostics" to advanced
+   "history"->"Measurement history" to history
+   else->"Measure now" to layout
   }
-  setContentView(ScrollView(this).apply { addView(layout) })
+  FitScreen.style(this,body)
+  measureButton.background=FitTrackUi.ripple(this,palette.accent,16);measureButton.setTextColor(palette.background)
+  FitScreen.show(this,title,body)
  }
- private fun restoreProfile() {
+ override fun onResume(){super.onResume();if(::savedPanel.isInitialized && !scanning){restoreProfile();refreshHistory()}}
+
+     private fun restoreProfile() {
   val prefs = getSharedPreferences("hb411_profile", Context.MODE_PRIVATE)
   if (prefs.contains("age")) ageInput.setText(prefs.getInt("age", 0).toString())
   if (prefs.contains("height")) heightInput.setText(prefs.getInt("height", 0).toString())
@@ -398,6 +422,7 @@ class BluetoothScanActivity : Activity() {
   }
  }
  private fun refreshHistory() {
+  savedPanel.removeAllViews();savedPanel.addView(SavedMetrics.panel(this,true))
   val history = getSharedPreferences("hb411_history", Context.MODE_PRIVATE).getString("records", "").orEmpty()
   historyOutput?.text = history.ifBlank { "No saved measurements yet." }
  }
@@ -453,9 +478,9 @@ class BluetoothScanActivity : Activity() {
    return
   }
   val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
-  if (adapter == null || !adapter.isEnabled) { status.text = "Enable Bluetooth first."; return }
+  if (adapter == null || !adapter.isEnabled) { feedback("Enable Bluetooth first."); return }
   if (scanning) return
-  val scanner = adapter.bluetoothLeScanner ?: run { status.text = "BLE scanner unavailable."; return }
+  val scanner = adapter.bluetoothLeScanner ?: run { feedback("BLE scanner unavailable."); return }
   found.clear()
   diagnosticSamples.clear()
   stageMarkers.clear()
@@ -497,22 +522,24 @@ class BluetoothScanActivity : Activity() {
     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
     .build()
    scanner.startScan(null, settings, callback)
+   measureButton.isEnabled=false;measureButton.text="Listening…"
    handler.postDelayed({
     if (scanning) {
      try { scanner.stopScan(callback) } catch (_: Exception) {}
      scanning = false
+     measureButton.isEnabled=true;measureButton.text=if(lastSavedSession.isEmpty())"Try again" else "Measure again"
      if (found.isEmpty()) status.text = "No BLE devices found. Wake scale and retry."
      else status.append("\n\nScan complete.")
      if(diagnosticMode && lastSavedSession.isEmpty()) liveOutput?.text = "Capture ended · no new completed reading saved"
     }
    }, if (diagnosticMode) 25000L else 12000L)
-  } catch (e: Exception) { scanning = false; status.text = "Scan error: ${e.message}" }
+  } catch (e: Exception) { scanning = false; feedback("Scan error: ${e.message}") }
  }
  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
   if (requestCode == 101 && grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) scan()
   else if (requestCode == 102 && grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) connectScale()
-  else status.text = "Bluetooth permission needed to scan."
+  else feedback("Bluetooth permission needed to scan.")
  }
  override fun onDestroy() {
   if (scanning) try {

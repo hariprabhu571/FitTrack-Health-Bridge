@@ -1,0 +1,50 @@
+package com.fittrack.healthbridge
+
+import android.app.Activity
+import android.view.*
+import android.widget.*
+
+object FitScreen {
+    fun insets(a:Activity,root:View){
+        val p=FitTrackTheme.palette(a)
+        a.window.statusBarColor=p.background;a.window.navigationBarColor=p.background
+        a.window.decorView.systemUiVisibility=if(FitTrackTheme.isDark(a))0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            a.window.setDecorFitsSystemWindows(false)
+            val x=root.paddingLeft;val y=root.paddingTop;val b=root.paddingBottom
+            root.setOnApplyWindowInsetsListener{v,i->
+                val bars=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+                v.setPadding(x+bars.left,y+bars.top,x+bars.right,b+bars.bottom);i
+            }
+        }
+    }
+    fun show(a:Activity,title:String,body:LinearLayout){
+        val p=FitTrackTheme.palette(a)
+        fun dp(x:Int)=FitTrackUi.dp(a,x)
+        val root=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(p.background);setPadding(dp(10),dp(4),dp(10),dp(6))}
+        insets(a,root)
+        val header=LinearLayout(a).apply{gravity=Gravity.CENTER_VERTICAL}
+        header.addView(FitTrackUi.iconButton(a,"back","Back"){a.finish()},LinearLayout.LayoutParams(dp(48),dp(48)))
+        header.addView(FitTrackUi.label(a,title,19f,false,true).apply{gravity=Gravity.CENTER;setPadding(0,0,dp(48),0)},LinearLayout.LayoutParams(0,-2,1f))
+        root.addView(header)
+        body.setPadding(dp(5),dp(6),dp(5),dp(14))
+        root.addView(ScrollView(a).apply{isVerticalScrollBarEnabled=false;addView(body)},LinearLayout.LayoutParams(-1,0,1f))
+        root.addView(FitTrackBottomNav.create(a))
+        a.setContentView(root)
+    }
+    fun style(a:Activity,layout:LinearLayout){
+        val p=FitTrackTheme.palette(a)
+        fun dp(x:Int)=FitTrackUi.dp(a,x)
+        for(i in 0 until layout.childCount){
+            val v=layout.getChildAt(i)
+            if(v is TextView){v.setTextColor(p.text);v.setHintTextColor(p.secondaryText)}
+            if(v is Button || v is EditText || v is Spinner){
+                v.backgroundTintList=null
+                v.background=FitTrackUi.ripple(a,p.surface,14,p.divider)
+                v.minimumHeight=dp(48);v.setPadding(dp(14),dp(8),dp(14),dp(8))
+                if(v is Button){v.isAllCaps=false;v.textSize=15f}
+            }
+            v.layoutParams=LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)}
+        }
+    }
+}

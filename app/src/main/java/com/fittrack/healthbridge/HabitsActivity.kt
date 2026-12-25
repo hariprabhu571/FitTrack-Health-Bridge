@@ -43,8 +43,8 @@ class HabitsActivity : Activity() {
     private fun action(title: String, accent: Boolean = false, hit: () -> Unit): TextView =
         label(title, 14f, bold = true).apply {
             gravity = Gravity.CENTER; minHeight = dp(48); setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = FitTrackTheme.card(p, 14f, resources.displayMetrics.density)
-            if (accent) setTextColor(p.accent)
+            background = FitTrackUi.ripple(this@HabitsActivity,if(accent)p.accent else p.surface,14,p.divider)
+            if (accent) setTextColor(p.background)
             isClickable = true; isFocusable = true
             setOnClickListener { hit() }
         }
@@ -76,20 +76,20 @@ class HabitsActivity : Activity() {
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val shell = col().apply { setBackgroundColor(p.background) }
         val header = row().apply { setPadding(dp(12), dp(8), dp(12), dp(6)) }
-        header.addView(action("‹") { onBackPressed() }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        header.addView(label(if (detailId == null) "Habits" else "Habit detail", 24f, bold = true).apply {
-            setPadding(dp(12), 0, 0, 0)
+        header.addView(FitTrackUi.iconButton(this,"back","Back") { onBackPressed() }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        header.addView(label(if (detailId == null) "Habits" else "Habit detail", 19f, bold = true).apply {
+            gravity=Gravity.CENTER;setPadding(0,0,dp(48),0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         shell.addView(header)
         content = col().apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
         shell.addView(ScrollView(this).apply { isFillViewport = true; addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
         val h = FitTrackHabits.list(this).firstOrNull { it.id == detailId }
         if (h == null) { detailId = null; overview() } else detail(h)
-        setContentView(shell)
+        FitScreen.insets(this,shell);shell.addView(FitTrackBottomNav.create(this));setContentView(shell)
         if (android.animation.ValueAnimator.areAnimatorsEnabled()) FitTrackTheme.fadeIn(content)
     }
     private fun overview() {
-        content.addView(label("Daily routines, meaningful progress", 15f, secondary = true))
+        
         val tabs = row()
         listOf("Daily", "Weekly", "Monthly").forEachIndexed { i, title ->
             tabs.addView(action(title, i == overviewPeriod) { overviewPeriod = i; render() },
@@ -106,7 +106,7 @@ class HabitsActivity : Activity() {
         }
         val all = FitTrackHabits.list(this)
         val visible = all.filter { it.archived == showArchived }
-        if (!showArchived) content.addView(label(FitTrackHabits.todaySummary(this), 18f, bold = true))
+        if (!showArchived) {content.addView(label(FitTrackHabits.todaySummary(this), 16f, bold = true));addAction("+ Add habit",true){edit(null)}}
         val snap = FitTrackHabits.Snapshot(this)
         if (visible.isEmpty()) card().addView(label(if (showArchived) "No archived habits." else "Create your first habit. Choose manual check-ins or available device data.", secondary = true))
         visible.forEach { h ->
@@ -132,10 +132,10 @@ class HabitsActivity : Activity() {
             labels.addView(label(if(overviewPeriod == 0) stateLabel(snap.status(h, today)) else
                 "${summary.complete} completed · ${summary.missed} missed · ${summary.unknown} unknown", 13f, secondary=true))
             r.addView(labels, LinearLayout.LayoutParams(0,-2,1f))
-            r.addView(action("›") { detailId = h.id; range=30; customEnd=null; render() })
+            val click={detailId=h.id;range=30;customEnd=null;render()}; labels.setOnClickListener{click()};r.addView(FitTrackUi.iconButton(this,"chevron","Details "+h.name,click),LinearLayout.LayoutParams(dp(48),dp(48)))
             c.addView(r)
         }
-        addAction("+ Add habit", true) { edit(null) }
+
         addAction(if (showArchived) "Show active habits" else "Archived habits (${all.count { it.archived }})") { showArchived = !showArchived; render() }
     }
     private fun stateLabel(s: FitTrackHabits.Status) = when(s) {
@@ -319,6 +319,7 @@ class HabitsActivity : Activity() {
                 box.addView(this)}
         }
         val reminder=field("Reminder HH:mm (optional)",existing?.reminder.orEmpty())
+        FitScreen.style(this,box)
         val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Create habit" else "Edit habit").setView(ScrollView(this).apply{addView(box)})
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         dialog.show()
