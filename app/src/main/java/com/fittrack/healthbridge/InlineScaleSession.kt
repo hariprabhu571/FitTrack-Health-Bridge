@@ -21,34 +21,75 @@ import kotlin.math.abs
 /**
  * Existing HB-411 broadcast acceptance rule, isolated for repeatable tests.
  * Software-settled completion is not proof of the optional hardware stable bit.
- * Repeated completion advertisements alone, without an active phase in this
- * session, must not create a new history row.
+ * Repeated completion advertisements without a fresh active phase, equivalent
+ * load, and continuously consistent settled evidence cannot create a history row.
  */
 internal class InlineScaleCompletionGate {
+    enum class Decision { WAIT, FULL, WEIGHT_ONLY }
     private var candidate: Double? = null
     private var first = 0L
-    private var last = 0L
+    private var last = -1L
     private var samples = 0
     private var sawActive = false
+    private var activeWeight: Double? = null
+    private var activeAt = -1L
+    private var lastHardwareStable = false
+    private var completionAdc = 0
+    private var completionFirst = 0L
+    private var completionSamples = 0
     private var completed = false
+    var canDisplay = false
+        private set
+    val weightFallbackReady:Boolean get() = sawActive&&samples>=5&&last-first>=10000L
 
-    fun observe(weight: Double, status: Int, adc: Int, now: Long): Boolean {
-        if (completed || !weight.isFinite() || weight !in 5.0..250.0 ||
-            status !in setOf(0, 1, 2, 3, 255)) return false
-        if (candidate == null || abs(candidate!! - weight) > 0.01 || now < last || now - last > 3000L) {
-            candidate = weight
-            first = now
-            samples = 1
-        } else samples++
-        last = now
-        if (status in 0..3) sawActive = true
-        // Do not consume the eligible candidate until the estimated composition
-        // is valid and a record is actually saved.
-        return sawActive && status == 255 && adc in 1..1000 && samples >= 5 && now - first >= 2000L
+    fun resetLoad() {
+        candidate=null; samples=0; sawActive=false; lastHardwareStable=false
+        activeWeight=null;activeAt=-1L
+        completionAdc=0; completionSamples=0; canDisplay=false
     }
 
-    fun markSaved() { completed = true }
+    fun observe(weight:Double,status:Int,adc:Int,now:Long,hardwareStable:Boolean=false):Decision {
+        canDisplay=false
+        if(completed||now<0L||(last>=0L&&now<=last))return Decision.WAIT
+        if(last>=0L&&now-last>3000L)resetLoad()
+        last=now
+        if(!weight.isFinite()||weight !in 5.0..250.0||status !in setOf(0,1,2,3,255)){
+            resetLoad();return Decision.WAIT
+        }
+        if(candidate==null||abs(candidate!!-weight)>0.10+1e-8){
+            // A scale may adjust the final reported weight slightly after its active
+            // phase. Transfer only the directly related, recent active evidence,
+            // not its old stability span, ADC repeats, or any hardware-stable flag.
+            val relatedFinal=status==255&&sawActive&&activeAt>=0L&&now-activeAt<=3000L&&
+                activeWeight?.let{abs(it-weight)<=0.50+1e-8}==true
+            resetLoad()
+            if(status==255&&!relatedFinal)return Decision.WAIT
+            candidate=weight;first=now;sawActive=relatedFinal
+        }
+        if(status in 0..3){sawActive=true;activeWeight=weight;activeAt=now}
+        if(!sawActive)return Decision.WAIT
+        samples++;lastHardwareStable=hardwareStable;canDisplay=true
+        val span=now-first
+        if(status==255&&adc in 1..1000){
+            if(adc!=completionAdc){completionAdc=adc;completionFirst=now;completionSamples=1}
+            else completionSamples++
+            // Full estimated composition needs actual completion+ADC, not an
+            // arbitrary transient active value. Hardware stable is optional.
+            if(samples>=3&&span>=2000L&&completionSamples>=2&&now-completionFirst>=500L)return Decision.FULL
+        }else{completionAdc=0;completionSamples=0}
+        // Independent settling path for scales that never send completion/ADC.
+        // Grace gives barefoot impedance acquisition time before weight-only.
+        if(weightFallbackReady)return Decision.WEIGHT_ONLY
+        return Decision.WAIT
+    }
+    fun mayFinalizeSilent(now:Long):Boolean = !completed&&sawActive&&candidate!=null&&lastHardwareStable&&samples>=3&&last-first>=2000L&&now-last in 3500L..5500L
+    fun markSaved(){completed=true;canDisplay=false}
 }
+
+/** Validate monotonic scan timestamps before a queued packet can reach the gate. */
+internal fun isFreshInlineScalePacket(packetNanos:Long,scanStartedNanos:Long,lastDecodedNanos:Long,nowNanos:Long):Boolean =
+    scanStartedNanos>0L&&packetNanos>=scanStartedNanos&&packetNanos>lastDecodedNanos&&
+        packetNanos<=nowNanos&&nowNanos-packetNanos<=3_000_000_000L
 
 /**
  * Single foreground Measure-page session. HB-411 emits encrypted BLE
@@ -69,7 +110,7 @@ internal class InlineScaleSession(
     private val handler = Handler(Looper.getMainLooper())
     private var phase = Phase.IDLE
     val active: Boolean get() = phase != Phase.IDLE
-    val label: String get() = phase.title
+    val label: String get() = if (demo && active) when (phase) { Phase.CONNECTING -> "Demo preview"; Phase.MEASURING -> "Simulating"; Phase.MEASURED -> "Simulated reading"; else -> "" } else phase.title
     var message: String = ""
         private set
     var entry: ScaleEntry? = null
@@ -78,6 +119,9 @@ internal class InlineScaleSession(
         private set
     private var scanner: BluetoothLeScanner? = null
     private var callback: ScanCallback? = null
+    private var scanStartedNanos = 0L
+    private var lastDecodedNanos = 0L
+    private var silenceFinalize: Runnable? = null
     private var gate = InlineScaleCompletionGate()
     private var profile: Profile? = null
     private var compositionKey: Pair<Double, Int>? = null
@@ -112,14 +156,14 @@ internal class InlineScaleSession(
                 if (phase == Phase.CONNECTING) {
                     phase = Phase.MEASURING
                     entry = ScaleEntry(timestamp(), mapOf("Weight" to 90.0))
-                    message = "Demo reading · not saved"
+                    message = "Simulated value · no scale connected · not saved"
                     onChange()
                 }
             }, 450L)
             handler.postDelayed({
                 if (phase == Phase.MEASURING) {
                     phase = Phase.MEASURED
-                    message = "Demo reading · not saved"
+                    message = "Simulated value · no scale connected · not saved"
                     onChange()
                     handler.postDelayed({ cancel() }, 5000L)
                 }
@@ -183,11 +227,12 @@ internal class InlineScaleSession(
             }
             scanner = platformScanner
             callback = freshCallback
+            scanStartedNanos = SystemClock.elapsedRealtimeNanos()
             platformScanner.startScan(null, ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), freshCallback)
             handler.postDelayed({
-                if (owns(freshCallback)) fail("No new reading. Wake the scale and try again.")
-            }, 25000L)
+                if (owns(freshCallback)) fail("No new stable reading. Wake the scale and try again.")
+            }, 60000L)
         } catch (_: Exception) {
             fail("Bluetooth scan could not start. Check Bluetooth and retry.")
         }
@@ -197,54 +242,66 @@ internal class InlineScaleSession(
         callback === owner && !demo && (phase == Phase.CONNECTING || phase == Phase.MEASURING) &&
             !activity.isFinishing && !activity.isDestroyed
 
+    private fun cancelSilenceFinalize(){silenceFinalize?.let(handler::removeCallbacks);silenceFinalize=null}
+
     @Suppress("MissingPermission")
-    private fun consume(owner: ScanCallback, result: ScanResult) {
-        if (!owns(owner)) return
-        val reading = try {
-            if (!result.device.address.equals(targetAddress, ignoreCase = true)) return
-            Hb411BroadcastDecoder.decode(result.scanRecord).reading ?: return
-        } catch (_: Exception) {
-            return
+    private fun consume(owner:ScanCallback,result:ScanResult){
+        if(!owns(owner))return
+        val packetNanos=result.timestampNanos
+        if(!isFreshInlineScalePacket(packetNanos,scanStartedNanos,lastDecodedNanos,SystemClock.elapsedRealtimeNanos()))return
+        val decoded=try{
+            if(!result.device.address.equals(targetAddress,ignoreCase=true))return
+            Hb411BroadcastDecoder.decode(result.scanRecord)
+        }catch(_:Exception){return}
+        if(decoded.reading==null&&!decoded.unloaded)return
+        if(!isFreshInlineScalePacket(packetNanos,scanStartedNanos,lastDecodedNanos,SystemClock.elapsedRealtimeNanos()))return
+        lastDecodedNanos=packetNanos
+        if(decoded.unloaded){gate.resetLoad();cancelSilenceFinalize();entry=null;lastRenderedMetrics=null;lastRender=0L;phase=Phase.CONNECTING;message="Step on the scale";onChange();return}
+        val reading=decoded.reading?:return
+        val now=packetNanos/1_000_000L
+        val decision=gate.observe(reading.weightKg,reading.status,reading.adc,now,reading.stable)
+        if(!gate.canDisplay)return
+        cancelSilenceFinalize()
+        val observed=observation(reading,decision==InlineScaleCompletionGate.Decision.FULL)
+        if(decision==InlineScaleCompletionGate.Decision.FULL&&observed.line!=null){
+            persist(owner,observed);return
         }
-        val now = SystemClock.elapsedRealtime()
-        val accepted = gate.observe(reading.weightKg, reading.status, reading.adc, now)
-        val observed = observation(reading, accepted)
-        val parsed = observed.line?.let { line ->
-            ScaleHistory.parse(line).singleOrNull()?.takeIf { it.metrics.keys == observed.entry.metrics.keys }
+        if(decision==InlineScaleCompletionGate.Decision.WEIGHT_ONLY||gate.weightFallbackReady){
+            persist(owner,weightObservation(reading));return
         }
-        if (parsed != null && observed.line != null && owns(owner)) {
-            // Match the prior live Activity's validated local history format.
-            // Never persist connecting zeros or an unsettled observation.
-            val saved = runCatching {
-                val prefs = activity.getSharedPreferences("hb411_history", Context.MODE_PRIVATE)
-                val old = prefs.getString("records", "").orEmpty()
-                prefs.edit().putString("records", observed.line + "\n" + old).apply()
-            }.isSuccess
-            if (!saved) {
-                fail("Measurement could not be saved. Try again.")
-                return
+        if(reading.stable){
+            val guarded=Runnable{
+                if(owns(owner)&&gate.mayFinalizeSilent(SystemClock.elapsedRealtime()))persist(owner,weightObservation(reading))
             }
-            gate.markSaved()
-            stopPlatformScan()
-            handler.removeCallbacksAndMessages(null)
-            phase = Phase.MEASURED
-            entry = parsed
-            message = "Reading saved on this phone"
-            onChange()
-            handler.postDelayed({ cancel() }, 2500L)
-            return
+            silenceFinalize=guarded
+            handler.postDelayed(guarded,4000L)
         }
-        val wasConnecting = phase == Phase.CONNECTING
-        val changed = lastRenderedMetrics != observed.entry.metrics
-        phase = Phase.MEASURING
-        entry = observed.entry
-        message = if (observed.entry.metrics.size <= 1) "Stand still · waiting for body composition" else "Stand still"
-        // Avoid rebuilding the full composition grid for every advertisement.
-        if (wasConnecting || (changed && now - lastRender >= 200L)) {
-            lastRender = now
-            lastRenderedMetrics = observed.entry.metrics
-            onChange()
+        val wasConnecting=phase==Phase.CONNECTING
+        val changed=lastRenderedMetrics!=observed.entry.metrics
+        phase=Phase.MEASURING;entry=observed.entry
+        message=if(observed.entry.metrics.size<=1)"Scale detected · stand still for composition" else "Scale detected · stand still"
+        if(wasConnecting||(changed&&now-lastRender>=200L)){
+            lastRender=now;lastRenderedMetrics=observed.entry.metrics;onChange()
         }
+    }
+    private fun weightObservation(reading:Hb411BroadcastDecoder.Reading):Observation{
+        val at=timestamp()
+        return Observation(ScaleEntry(at,mapOf("Weight" to reading.weightKg)),"$at | %.2f kg".format(Locale.US,reading.weightKg))
+    }
+    private fun persist(owner:ScanCallback,observed:Observation){
+        if(!owns(owner))return
+        val line=observed.line?:return
+        val parsed=ScaleHistory.parse(line).singleOrNull()?.takeIf{it.metrics.keys==observed.entry.metrics.keys}?:return
+        val saved=runCatching{
+            val prefs=activity.getSharedPreferences("hb411_history",Context.MODE_PRIVATE)
+            val old=prefs.getString("records","").orEmpty()
+            prefs.edit().putString("records",line+"\n"+old).commit()
+        }.getOrDefault(false)
+        if(!saved){fail("Measurement could not be saved. Try again.");return}
+        gate.markSaved();cancelSilenceFinalize();stopPlatformScan();handler.removeCallbacksAndMessages(null)
+        phase=Phase.MEASURED;entry=parsed
+        message=if(parsed.metrics.size==1)"Weight saved · body composition unavailable" else "Reading saved on this phone"
+        onChange();handler.postDelayed({cancel()},2500L)
     }
 
     private fun observation(reading: Hb411BroadcastDecoder.Reading, prepareSave: Boolean): Observation {
@@ -294,6 +351,8 @@ internal class InlineScaleSession(
         // Invalidate before calling platform to guard queued scan callbacks.
         scanner = null
         callback = null
+        scanStartedNanos = 0L
+        lastDecodedNanos = 0L
         if (oldScanner != null && oldCallback != null) runCatching { oldScanner.stopScan(oldCallback) }
     }
 
@@ -304,6 +363,7 @@ internal class InlineScaleSession(
 
     fun cancel(notify: Boolean = true) {
         val wasActive = active
+        cancelSilenceFinalize()
         stopPlatformScan()
         handler.removeCallbacksAndMessages(null)
         phase = Phase.IDLE

@@ -52,6 +52,26 @@ class FitTrackData(private val context: Context) {
         write(logs() + LocalLog(id, date.toString(), timestamp, kind, title, values))
         return id
     }
+    /** Edit/delete only the exact record and retain its raw JSON metadata and all
+     * unrelated records, including keys a newer app version may have stored. */
+    private fun mutateLog(expected:LocalLog,change:(JSONArray,Int,JSONObject)->Unit):Boolean = runCatching {
+        if(expected.id.isBlank()||logs().singleOrNull{it.id==expected.id}!=expected)return@runCatching false
+        val array=JSONArray(prefs.getString("logs","[]").orEmpty())
+        val index=(0 until array.length()).filter{array.optJSONObject(it)?.optString("id")==expected.id}.singleOrNull()
+            ?:return@runCatching false
+        val item=array.getJSONObject(index)
+        change(array,index,item)
+        prefs.edit().putString("logs",array.toString()).commit()
+    }.getOrDefault(false)
+    fun updateLog(expected:LocalLog,title:String,changes:Map<String,Double?>):Boolean {
+        if(title.isBlank()||changes.values.any{it!=null&&(!it.isFinite()||it<0)})return false
+        return mutateLog(expected){_,_,item->
+            if(title!=expected.title)item.put("title",title)
+            val values=item.optJSONObject("values")?:JSONObject().also{item.put("values",it)}
+            changes.forEach{(key,value)->if(value==null)values.remove(key) else values.put(key,value)}
+        }
+    }
+    fun deleteLog(expected:LocalLog):Boolean=mutateLog(expected){array,index,_->array.remove(index)}
     fun removeLog(id:String) = write(logs().filterNot { it.id == id })
     private fun write(logs:List<LocalLog>) {
         val array = JSONArray()

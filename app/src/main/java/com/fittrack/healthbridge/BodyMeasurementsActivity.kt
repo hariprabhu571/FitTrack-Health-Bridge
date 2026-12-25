@@ -66,7 +66,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
     private val compact:Boolean get()=resources.configuration.screenWidthDp>=360 &&
         resources.configuration.fontScale<=1.12f &&
         !(getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager).isTouchExplorationEnabled
-    private val rowHeight:Int get()=if(compact)34 else 48
+    private val rowHeight:Int get()=if(compact)46 else 56
     // At 1080px reference density the evenly spaced table rows need one extra px.
     private val rowHeightPx:Int get()=dp(rowHeight)+(if(compact) (resources.displayMetrics.density*.35f).toInt().coerceAtLeast(1) else 0)
     private val formAccent:Int get()=if(FitTrackTheme.isDark(this))Color.rgb(165,145,229) else Color.rgb(119,101,169)
@@ -76,7 +76,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         super.onCreate(savedInstanceState)
         current=TapeHistory.current(prefs);previous=TapeHistory.read(prefs).firstOrNull{it.timestamp<current.timestamp}
         val root=ui.col().apply{setPadding(0,0,0,dp(12))}
-        ui.editorialHeader(root,"Tape Measurements","Record and track body circumference measurements (cm).")
+        ui.editorialHeader(root,"Tape Measurements","")
 
         // Reference 14: paired saved-set dates, then compact editable previous/current/change table.
         val overview=ui.card(13,7).apply{setPadding(dp(15),dp(7),dp(15),dp(7))}
@@ -108,11 +108,11 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
 
         val table=ui.card(12,6).apply{setPadding(dp(11),dp(if(compact)4 else 6),dp(11),dp(6))}
         val header=ui.row().apply{
-            minimumHeight=dp(if(compact)30 else 36)
+            minimumHeight=dp(if(compact)40 else 48)
             if(FitTrackTheme.isDark(this@BodyMeasurementsActivity))background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(23,27,34),Color.rgb(14,17,22))).apply{cornerRadius=dp(7).toFloat()}
         }
-        header.addView(ui.text("Measurement",12f).apply{setPadding(dp(4),0,0,0);if(compact)textScaleX=.95f},LinearLayout.LayoutParams(0,-2,1.18f))
+        header.addView(ui.text("Measurement (cm)",12f).apply{setPadding(dp(4),0,0,0);if(compact)textScaleX=.95f},LinearLayout.LayoutParams(0,-2,1.18f))
         val prevHead=ui.col().apply{gravity=Gravity.CENTER}
         prevHead.addView(ui.text("Previous",12.5f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
         previousHeader=ui.text("",11f,true).apply{gravity=Gravity.CENTER}
@@ -127,7 +127,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.add(table,header)
         items.forEach{(key,title)->
             ui.line(table)
-            val line=ui.row().apply{minimumHeight=rowHeightPx}
+            val line=ui.row().apply{minimumHeight=rowHeightPx;setPadding(0,dp(2),0,dp(2))}
             line.addView(ui.text(title,14f).apply{
                 setPadding(dp(6),0,0,0);typeface=android.graphics.Typeface.create(FitTrackUi.sans(this@BodyMeasurementsActivity,false),500,false)
             },LinearLayout.LayoutParams(0,-2,1.18f))
@@ -140,7 +140,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 textSize=15f;typeface=FitTrackUi.sans(this@BodyMeasurementsActivity,true)
                 hint="—";contentDescription="$title in centimeters";gravity=Gravity.CENTER
                 includeFontPadding=false
-                minHeight=rowHeightPx
+                minHeight=rowHeightPx-dp(4);minimumHeight=rowHeightPx-dp(4)
                 if(compact)textScaleX=.92f
                 val fieldSurface=if(FitTrackTheme.isDark(this@BodyMeasurementsActivity))GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(29,31,37),Color.rgb(19,22,28))
@@ -160,7 +160,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 })
             }
             fields[key]=field
-            line.addView(field,LinearLayout.LayoutParams(0,rowHeightPx,.98f))
+            line.addView(field,LinearLayout.LayoutParams(0,-2,.98f).apply{marginStart=dp(3);marginEnd=dp(3)})
             // The entire row focuses the field, not just its small visible editor.
             line.isClickable=true;line.setOnClickListener{
                 field.requestFocus()
@@ -286,21 +286,52 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         val title=ui.row()
         title.addView(ui.referenceIcon("history",formAccent),LinearLayout.LayoutParams(dp(20),dp(20)).apply{marginEnd=dp(7)})
         title.addView(ui.text("History (Recent)",14.5f),ui.weight())
-        val viewAll=ui.text("View All ›",13.5f).apply{
-            setTextColor(formAccent);contentDescription="View all tape history";minHeight=dp(if(compact)34 else 48);gravity=Gravity.CENTER
-            isClickable=true;isFocusable=true;setOnClickListener{showHistory(history)}
-        }
-        title.addView(viewAll)
         ui.add(recent,title)
         ui.line(recent)
-        val shown=previous?:history.firstOrNull()
-        if(shown==null)ui.add(recent,ui.text("No saved measurement sets",12f,true),8)
-        else ui.add(recent,historyRow(shown),3)
+        if(history.isEmpty())ui.add(recent,ui.text("No saved measurement sets",12f,true),8)
+        else{
+            val list=ui.col()
+            history.forEachIndexed{index,item->
+                val rowContainer=ui.col()
+                if(index>0)ui.line(rowContainer)
+                ui.add(rowContainer,historyRow(item),3)
+                ui.add(list,rowContainer)
+            }
+            if(history.size<=15)ui.add(recent,list)
+            else ui.add(recent,TapeHistoryViewport().apply{
+                isFillViewport=false;isVerticalScrollBarEnabled=true;isNestedScrollingEnabled=true
+                contentDescription="Tape history, ${history.size} saved sets, scroll for older records"
+                addView(list,android.widget.FrameLayout.LayoutParams(-1,-2))
+            })
+        }
+    }
+
+    /** First 15 rows' actual measured height, including wrapped labels and dividers.
+     * All older rows remain accessible within the nested viewport. */
+    private inner class TapeHistoryViewport:ScrollView(this@BodyMeasurementsActivity){
+        override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+            super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+            val list=getChildAt(0) as? LinearLayout?:return
+            if(list.childCount<=15)return
+            val cap=(0 until 15).sumOf{index->
+                val child=list.getChildAt(index)
+                val lp=child.layoutParams as? LinearLayout.LayoutParams
+                child.measuredHeight+(lp?.topMargin?:0)+(lp?.bottomMargin?:0)
+            }+list.paddingTop+list.paddingBottom+paddingTop+paddingBottom
+            if(cap<=0)return
+            val mode=View.MeasureSpec.getMode(heightMeasureSpec)
+            val allowed=if(mode==View.MeasureSpec.UNSPECIFIED)cap else minOf(cap,View.MeasureSpec.getSize(heightMeasureSpec))
+            super.onMeasure(widthMeasureSpec,View.MeasureSpec.makeMeasureSpec(allowed,View.MeasureSpec.EXACTLY))
+        }
     }
 
     private fun historyRow(item:TapeSnapshot)=ui.row().apply{
         setPadding(dp(9),0,dp(3),0)
-        minimumHeight=dp(if(compact)34 else 50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
+        minimumHeight=dp(if(compact)48 else 56);isClickable=true;isFocusable=true
+        contentDescription="Tape measurement set "+ui.date(item.timestamp)+" · "+ui.time(item.timestamp)+
+            " · Waist "+(item.values["waist"]?.let{value(it)+" cm"}?:"not recorded")+
+            " · Hip "+(item.values["hip"]?.let{value(it)+" cm"}?:"not recorded")+
+            " · WHR "+value(ui.ratio(item.values),2)
         setOnClickListener{showSnapshot(item)}
         val date=ui.col()
         ui.add(date,ui.text(ui.date(item.timestamp),13.5f,false,true).apply{if(compact)textScaleX=.9f});ui.add(date,ui.text(ui.time(item.timestamp),12.5f,true),3)
@@ -315,18 +346,6 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         cell("Hip",item.values["hip"]?.let{value(it)+" cm"}?:"—")
         cell("WHR",value(ui.ratio(item.values),2))
         addView(ui.text("›",20f,true))
-    }
-
-    private fun showHistory(history:List<TapeSnapshot>){
-        val panel=ui.col().apply{setPadding(dp(14),dp(7),dp(14),dp(7))}
-        if(history.isEmpty())ui.add(panel,ui.text("No saved measurement sets",14f,true))
-        history.forEachIndexed{index,item->
-            if(index>0)ui.line(panel)
-            ui.add(panel,historyRow(item),4)
-        }
-        val dialog=AlertDialog.Builder(this).setTitle("Tape measurement history")
-            .setView(ScrollView(this).apply{addView(panel)}).setPositiveButton("Close",null).show()
-        FitScreen.tint(this,dialog)
     }
 
     private fun showSnapshot(item:TapeSnapshot){

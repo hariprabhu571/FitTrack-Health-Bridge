@@ -22,8 +22,8 @@ object HumanBodyMesh {
     }
 
     /** Interleaved x/y/z, smooth normal x/y/z, and anatomical region id. */
-    data class Mesh(val vertices: FloatArray, val clothing: FloatArray) {
-        init { require(vertices.size % 7 == 0 && clothing.size == vertices.size / 7) }
+    data class Mesh(val vertices: FloatArray, val clothing: FloatArray,val atlasColors:FloatArray?=null) {
+        init { require(vertices.size % 7 == 0 && clothing.size == vertices.size / 7 && (atlasColors==null||atlasColors.size==vertices.size/7*3)) }
         val vertexCount: Int get() = vertices.size / 7
     }
 
@@ -111,6 +111,26 @@ object HumanBodyMesh {
             if(z in -1f..1f && z<depth){depth=z;hit=vertices[i+6].toInt()}
         }
         return Region.values().getOrNull(hit)
+    }
+
+    /** Landmark anchors derive from deformed reference mesh vertices, not
+     * fabricated numerical composition readings or fixed screen coordinates. */
+    internal fun hotspotAnchors(vertices:FloatArray):Map<Region,FloatArray>{
+        if(vertices.size%7!=0)return emptyMap()
+        val regions=Region.values()
+        val sums=mutableMapOf<Region,FloatArray>()
+        val bilateral=setOf(Region.UPPER_ARM,Region.WRIST,Region.THIGH,Region.LOWER_LEG)
+        for(i in vertices.indices step 7){
+            val region=regions.getOrNull(vertices[i+6].toInt())?:continue
+            if(region.key==null)continue
+            val x=vertices[i];val y=vertices[i+1];val z=vertices[i+2]
+            if(!x.isFinite()||!y.isFinite()||!z.isFinite())continue
+            // Bilateral limbs get one valid side, not an artificial central point.
+            if(region in bilateral&&x<0f)continue
+            val sum=sums.getOrPut(region){FloatArray(4)}
+            sum[0]+=x;sum[1]+=y;sum[2]+=z;sum[3]+=1f
+        }
+        return sums.mapValues{(_,sum)->floatArrayOf(sum[0]/sum[3],sum[1]/sum[3],sum[2]/sum[3],1f)}
     }
 
     fun build(input:Inputs):Mesh {

@@ -12,7 +12,7 @@ import kotlin.math.pow
  */
 object Hb411BroadcastDecoder {
     data class Reading(val weightKg: Double, val stable: Boolean, val status: Int, val adc: Int, val algorithmId: Int)
-    data class Result(val reading: Reading?, val reason: String)
+    data class Result(val reading: Reading?, val reason: String, val unloaded:Boolean=false)
 
     fun decode(record: ScanRecord?): Result {
         if (record == null) return Result(null, "No scan record")
@@ -41,7 +41,7 @@ object Hb411BroadcastDecoder {
                 val plaintexts = listOfNotNull(decryptLingYang(encrypted), decryptBroadcast(cid, frame[1].toInt() and 255, frame[2].toInt() and 255, encrypted))
                 for (plain in plaintexts) {
                     val reading = parsePlain(plain)
-                    if (reading != null) return Result(reading, "Decoded HB-411 encrypted frame")
+                    if (reading != null) { if(reading.weightKg<5.0)return Result(null,"Decoded HB-411 unloaded frame",unloaded=true); return Result(reading,"Decoded HB-411 encrypted frame") }
                 }
             }
         }
@@ -82,7 +82,7 @@ object Hb411BroadcastDecoder {
             4, 6 -> kg / 2.2046226218
             else -> kg
         }
-        if (kg !in 5.0..250.0 || (adc != 0 && adc != 65535 && adc !in 1..1000)) return null
+        if (kg !in 0.0..250.0 || (adc != 0 && adc != 65535 && adc !in 1..1000)) return null
         return Reading(kg, stable, status, adc, algorithmId)
     }
 }

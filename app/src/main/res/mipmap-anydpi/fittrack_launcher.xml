@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:pathData="M9,0 H39 Q48,0 48,9 V39 Q48,48 39,48 H9 Q0,48 0,39 V9 Q0,0 9,0 Z"
+        android:fillColor="@color/fittrack_launcher_background"/>
+    <group android:scaleX="1.35" android:scaleY="1.35"
+        android:translateX="7.8" android:translateY="8.475">
+        <path android:pathData="M3,18 L12,5 M12,18 L21,5"
+            android:fillColor="#00000000" android:strokeColor="@color/fittrack_launcher_accent"
+            android:strokeWidth="5.2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    </group>
+</vector>

@@ -63,11 +63,11 @@ def capture_page(page, manifest):
     if page=="01":
         expected=["Daily habit consistency","Today's habits"]
     elif page=="02":
-        go("Measure");expected=["Saved measurement ·","89.60 kg"]
+        go("Measure");expected=["Saved measurement ·","89.60 kg","Weight, 89.6 kg","BMI screening: Overweight","BFR, 27.1 %"]
     elif page=="03":
         go("Measure");go("Trends & History");expected=["Weight · 7 days","Sample scale readings · 7 of 7 recorded days","Weight chart. No point selected"]
     elif page=="04":
-        go("Daily timeline");expected=["Timeline","Weight","Breakfast","Strength training","Water","Lunch","Snack","Dinner","Day Summary","Wearable (Demo)"]
+        go("Daily timeline");expected=["Timeline","Day Summary","Wearable (Demo)","Weight","Breakfast","Strength training","Water","Lunch","Snack","Dinner"]
     elif page=="05":
         go("Habits");expected=["Daily Completion","4/5","80% complete","Weekly Completion Trend","List of Habits","Daily Habits"]
     elif page=="06":
@@ -75,9 +75,9 @@ def capture_page(page, manifest):
     elif page=="07":
         go("Quick add");ui.assert_quick_actions(root);expected=["Close quick add","Meal","Water","Workout","Sleep","Timeline","Goals & Plan"]
     elif page=="08":
-        quick("Water");expected=["Today's Intake","75% of goal","Log custom water amount","Water Log","3 individual entries"]
+        quick("Water");expected=["Today's Intake","Edit water goal","75% of goal","Log custom water amount","Water Log","3 individual entries"]
     elif page=="09":
-        quick("Workout");expected=["Today's Workout","Duration goal","Weekly Recorded Minutes","Add Workout","Workout History"]
+        quick("Workout");expected=["Today's Workout","Duration goal","Weekly Recorded Minutes","Add Workout","Session details"]
     elif page=="10":
         quick("Meal");expected=["Energy","Protein","Target 130.0 g"]
     elif page=="11":
@@ -86,11 +86,11 @@ def capture_page(page, manifest):
         quick("Meal");go("Lunch");expected=["Meal detail","Lunch","410 kcal"]
     elif page=="13":
         profile("3D body view");root,_=ui.wait_body_model(root);time.sleep(.5);root,_=ui.wait_body_model(ui.wait_ui())
-        expected=["Interactive body model. Rotate by dragging","Key Measurements","Waist"]
+        expected=["Interactive body model. Rotate by dragging","Select Waist hotspot","Measurement Set","Waist-to-Hip Ratio","Illustrative muscle guide, not body scan."]
     elif page=="14":
-        profile("Body measurements");expected=["Waist","Save measurements"]
+        profile("Body measurements");expected=["Waist","Save measurements","History (Recent)"]
     elif page=="15":
-        home_tile("Sleep");expected=["Sleep Duration","7h 20m","Target 7h 30m","Edit sleep goal","Saved Sleep Logs"]
+        home_tile("Sleep");expected=["Sleep Duration","7h 20m","Target 7h 30m","Manual Log","Sleep Goal"]
     elif page=="16":
         quick("Goals & Plan");expected=["Weight target","Steps target","Water target","Protein target","Sleep target","Calories target","Workout target"]
     elif page=="17":
@@ -108,9 +108,9 @@ def capture_page(page, manifest):
     elif page=="24":
         go("Measure");go("Add manual weight");expected=["Manual Weight Entry","Weight (kg)","89.2","Save entry"]
     elif page=="steps-history":
-        home_tile("Steps");expected=["Open reports","8,420 steps","Active calories burned","No shared record","Steps trend","Daily step history"]
+        home_tile("Steps");expected=["Open reports","8,420 steps","Walking calories (estimated)","269 kcal","No shared record","Steps trend","Daily step history","January 2025"]
     elif page=="calories-history":
-        home_tile("Steps");go("Select metric, Steps");go("Calories");expected=["Open reports","920 kcal","Calories trend","Daily calorie history"]
+        home_tile("Calories");go("Nutrition options");go("Nutrition trends");expected=["Open reports","920 kcal","Calories trend","Daily calorie history"]
     else:
         raise ValueError(page)
     # Capture the first actual target viewport before scrolling. If semantic

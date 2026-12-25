@@ -61,7 +61,7 @@ internal class BodyPageUi(private val a:Activity) {
             setPadding(dp(11),0,dp(5),0)
             if(compact)textScaleX=.89f
         },if(compact)2 else 4)
-        add(parent,text(subtitle,12.5f,true).apply{
+        if(subtitle.isNotBlank())add(parent,text(subtitle,12.5f,true).apply{
             setPadding(dp(11),0,dp(3),0)
             if(compact)textScaleX=.96f
         },4)

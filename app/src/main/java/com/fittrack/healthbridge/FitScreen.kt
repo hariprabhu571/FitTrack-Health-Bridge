@@ -36,15 +36,7 @@ object FitScreen {
             setTextColor(p.text);textSize=21f;typeface=FitTrackUi.editorial(a)
             setLineSpacing(0f,1.06f)
         }
-        for(i in -3..-1)d.getButton(i)?.takeIf{it.visibility==View.VISIBLE}?.apply{
-            val primary=i==android.app.AlertDialog.BUTTON_POSITIVE
-            setTextColor(if(primary)p.background else p.accent)
-            typeface=FitTrackUi.sans(a,primary);isAllCaps=false;textSize=14f
-            minHeight=dp(48);minimumHeight=dp(48);minWidth=maxOf(minWidth,dp(48))
-            backgroundTintList=null;stateListAnimator=null;elevation=0f
-            background=FitTrackUi.ripple(a,if(primary)p.accent else android.graphics.Color.TRANSPARENT,10)
-            setPaddingRelative(dp(12),dp(5),dp(12),dp(5))
-        }
+        styleDialogActions(a,d)
         d.listView?.let { list ->
             // Framework list items are recycled. Keep the adapter and native checked/
             // click state, but style each actual row once as it becomes visible.
@@ -108,14 +100,85 @@ object FitScreen {
         if(titleId!=0)d.findViewById<TextView>(titleId)?.apply{
             setTextColor(p.text);textSize=20f;typeface=android.graphics.Typeface.create("sans-serif-medium",0)
         }
-        for(i in -3..-1)d.getButton(i)?.apply{
-            setTextColor(if(i==-1)p.background else p.text)
-            isAllCaps=false; textSize=14f
-            minHeight=FitTrackUi.dp(a,48)
-            background=FitTrackUi.ripple(a,if(i==-1)p.accent else p.elevated,13,p.divider)
-            setPadding(FitTrackUi.dp(a,12),FitTrackUi.dp(a,6),FitTrackUi.dp(a,12),FitTrackUi.dp(a,6))
+        if(d is android.app.DatePickerDialog || d is android.app.TimePickerDialog){
+            // Keep established picker theme; native picker actions are not reparented.
+            for(i in -3..-1)d.getButton(i)?.apply{
+                setTextColor(if(i==-1)p.background else p.text)
+                isAllCaps=false;textSize=14f
+                minHeight=FitTrackUi.dp(a,48)
+                background=FitTrackUi.ripple(a,if(i==-1)p.accent else p.elevated,13,p.divider)
+                setPadding(FitTrackUi.dp(a,12),FitTrackUi.dp(a,6),FitTrackUi.dp(a,12),FitTrackUi.dp(a,6))
+            }
+        }else styleDialogActions(a,d)
+    }
+
+    /** Actual action views keep their native IDs, callbacks and enabled/validation state.
+     * Only the app-owned footer layout is normalized. */
+    private fun styleDialogActions(a:Activity,d:android.app.AlertDialog){
+        val p=FitTrackTheme.palette(a)
+        val actions=listOf(android.app.AlertDialog.BUTTON_NEUTRAL,
+            android.app.AlertDialog.BUTTON_NEGATIVE,android.app.AlertDialog.BUTTON_POSITIVE)
+            .mapNotNull{ id->d.getButton(id)?.takeIf{it.visibility==View.VISIBLE}?.also{button->
+                val primary=id==android.app.AlertDialog.BUTTON_POSITIVE
+                button.setTextColor(android.content.res.ColorStateList(
+                    arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),
+                    intArrayOf(p.secondaryText,if(primary)p.background else p.text)))
+                button.typeface=FitTrackUi.sans(a,primary)
+                button.isAllCaps=false;button.backgroundTintList=null
+                button.stateListAnimator=null;button.elevation=0f
+                button.background=android.graphics.drawable.StateListDrawable().apply{
+                    addState(intArrayOf(-android.R.attr.state_enabled),FitTrackUi.round(a,p.elevated,12,p.divider))
+                    addState(intArrayOf(),FitTrackUi.ripple(a,if(primary)p.accent else p.elevated,12,p.divider))
+                }
+            }}
+        if(actions.isEmpty())return
+        val nativeRow=actions.first().parent as? LinearLayout
+        if(nativeRow==null||actions.any{it.parent!==nativeRow})return
+        // A framework ButtonBarLayout can stack or reorder its child buttons. Give it
+        // a single, app-owned row instead, preserving every actual visible Button.
+        if(nativeRow.tag=="fittrack-dialog-actions")return
+        // Remove the framework's invisible weight spacer too, so its automatic
+        // stacking cannot reintroduce empty space on a subsequent layout pass.
+        nativeRow.removeAllViews()
+        nativeRow.setPadding(0,0,0,0)
+        nativeRow.minimumHeight=0
+        val footer=LinearLayout(a).apply{
+            tag="fittrack-dialog-actions"
+            val inset=FitTrackUi.dp(a,12)
+            setPadding(inset,FitTrackUi.dp(a,8),inset,inset)
+        }
+        nativeRow.addView(footer,LinearLayout.LayoutParams(-1,-2))
+        compactDialogActions(a,footer,actions)
+    }
+
+    /** Fourteen-sp labels, comfortable minimum touch target and a real ten-dp gap.
+     * Stack at narrow widths/large text rather than squeeze or truncate action labels. */
+    fun compactDialogActions(a:Activity,row:LinearLayout,actions:List<TextView>){
+        if(actions.isEmpty())return
+        fun dp(v:Int)=FitTrackUi.dp(a,v)
+        actions.forEach{v->
+            v.textSize=14f;v.gravity=Gravity.CENTER
+            v.setSingleLine(false);v.ellipsize=null;v.maxLines=Int.MAX_VALUE
+            v.minHeight=dp(48);v.minimumHeight=dp(48);v.minWidth=dp(48)
+            v.setPaddingRelative(dp(10),dp(5),dp(10),dp(5))
+        }
+        val longest=actions.maxOf{it.paint.measureText(it.text.toString())}+dp(20)
+        val safeWidth=dp(minOf(a.resources.configuration.screenWidthDp,380)-64)
+        val stack=actions.size>1&&(a.resources.configuration.fontScale>1.30f||
+            longest*actions.size+dp(10)*(actions.size-1)>safeWidth)
+        row.orientation=if(stack)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        row.gravity=Gravity.CENTER_VERTICAL or Gravity.END
+        row.removeAllViews()
+        actions.forEachIndexed{i,view->
+            val params=when{
+                stack->LinearLayout.LayoutParams(-1,-2).apply{if(i>0)topMargin=dp(10)}
+                actions.size==1->LinearLayout.LayoutParams(-2,-2)
+                else->LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(10)}
+            }
+            row.addView(view,params)
         }
     }
+
     fun insets(a:Activity,root:View){
         val p=FitTrackTheme.palette(a)
         a.window.statusBarColor=p.background;a.window.navigationBarColor=p.background

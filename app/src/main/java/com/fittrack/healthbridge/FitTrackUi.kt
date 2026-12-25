@@ -42,17 +42,75 @@ object FitTrackUi {
     private fun font(activity:Activity,asset:String,fallback:String,style:Int):Typeface =
         faces.getOrPut(asset){runCatching{Typeface.createFromAsset(activity.assets,"fonts/"+asset)}.getOrElse{Typeface.create(fallback,style)}}
     fun gradientCard(activity:Activity,radius:Int=12,violet:Boolean=false)=FitTrackTheme.accentCard(FitTrackTheme.palette(activity),radius.toFloat(),activity.resources.displayMetrics.density,violet)
-    /** Shared branded line. The demo badge is also the existing exit-demo action. */
-    fun brandHeader(activity:Activity,remindersAction:(()->Unit)?=null):LinearLayout{
+    private var headerAvatarCacheKey:String?=null
+    private var headerAvatarCache:android.graphics.Bitmap?=null
+    /** Reuse only the private real photo while its atomic file has not changed.
+     * Demo sessions never read the real file or the real cached photo. */
+    private fun headerAvatarBitmap(activity:Activity):android.graphics.Bitmap?{
+        if(Demo.enabled(activity))return null
+        val picture=java.io.File(activity.filesDir,"profile_avatar.jpg")
+        if(!picture.isFile){headerAvatarCacheKey=null;headerAvatarCache=null;return null}
+        val key=picture.absolutePath+":"+picture.lastModified()+":"+picture.length()
+        if(key!=headerAvatarCacheKey){
+            headerAvatarCache=runCatching{android.graphics.BitmapFactory.decodeFile(picture.absolutePath)}.getOrNull()
+            headerAvatarCacheKey=key
+        }
+        return headerAvatarCache
+    }
+    private fun profileHeaderShortcut(activity:Activity,sample:Boolean,onTap:()->Unit)=FrameLayout(activity).apply{
+        contentDescription="Open profile";isClickable=true;isFocusable=true
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        foreground=ripple(activity,android.graphics.Color.TRANSPARENT,24)
         val p=FitTrackTheme.palette(activity)
+        val badge=FrameLayout(activity).apply{
+            background=GradientDrawable().apply{
+                shape=GradientDrawable.OVAL
+                colors=if(FitTrackTheme.isDark(activity))intArrayOf(android.graphics.Color.rgb(41,56,76),android.graphics.Color.rgb(13,21,30)) else intArrayOf(p.elevated,p.surface)
+                setStroke(dp(activity,1),p.accent)
+            }
+            clipToOutline=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            val bitmap=if(sample)null else headerAvatarBitmap(activity)
+            val name=FitTrackData(activity).get("name").trim()
+            if(bitmap!=null)addView(android.widget.ImageView(activity).apply{
+                setImageBitmap(bitmap);scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
+            },FrameLayout.LayoutParams(-1,-1))
+            else if(name.isNotBlank()){
+                val initials=if(sample&&name=="FitTrack User")"FT" else name.split(Regex("\\s+")).take(2).joinToString(""){it.take(1).uppercase()}
+                addView(label(activity,initials,12f,bold=true).apply{gravity=Gravity.CENTER},FrameLayout.LayoutParams(-1,-1))
+            }else addView(icon(activity,"profile",p.secondaryText),FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),Gravity.CENTER))
+        }
+        addView(badge,FrameLayout.LayoutParams(dp(activity,30),dp(activity,30),Gravity.CENTER))
+        setOnClickListener{onTap()}
+    }
+    /** Shared branded line. The demo badge is also the existing exit-demo action. */
+    fun brandHeader(activity:Activity,remindersAction:(()->Unit)?=null):LinearLayout=
+        brandHeader(activity,remindersAction,null)
+    fun brandHeader(activity:Activity,remindersAction:(()->Unit)?,profileAction:(()->Unit)?):LinearLayout{
+        val p=FitTrackTheme.palette(activity)
+        val sample=Demo.enabled(activity)
+        // The system-invoked Health Connect rationale is not an in-app
+        // navigation destination and does not need to expose a private photo.
+        val showProfile=activity !is PermissionsRationaleActivity
+        val bodyScreen=activity is BodyModelActivity || activity is BodyMeasurementsActivity
         val header=LinearLayout(activity).apply{
-            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.BOTTOM
-            val bodyScreen=activity is BodyModelActivity || activity is BodyMeasurementsActivity
-            setPadding(dp(activity,if(bodyScreen)8 else 22),0,dp(activity,12),0);minimumHeight=dp(activity,28)
+            orientation=LinearLayout.HORIZONTAL;gravity=if(showProfile)Gravity.CENTER_VERTICAL else Gravity.BOTTOM
+            setPadding(dp(activity,if(bodyScreen)8 else 22),0,dp(activity,12),0)
+            minimumHeight=dp(activity,if(showProfile)48 else 28)
         }
         header.addView(icon(activity,"brand",p.accent),LinearLayout.LayoutParams(dp(activity,18),dp(activity,18)).apply{marginEnd=dp(activity,7)})
-        header.addView(label(activity,"FITTRACK AI",11.5f,false,true).apply{letterSpacing=.13f;isSingleLine=true},LinearLayout.LayoutParams(-2,-2))
-        if(Demo.enabled(activity)){
+        val brand=label(activity,"FITTRACK AI",11.5f,false,true).apply{
+            letterSpacing=.13f;isSingleLine=true
+            val cfg=activity.resources.configuration
+            if(showProfile&&(cfg.screenWidthDp<360||cfg.fontScale>1.15f)){
+                // Keep both trailing actions visible with narrower displays or
+                // larger fonts; only the decorative wordmark can ellipsize.
+                val reserved=(if(bodyScreen)8 else 22)+12+25+42+48+20+(if(sample)(48*cfg.fontScale).toInt() else 0)
+                maxWidth=dp(activity,(cfg.screenWidthDp-reserved).coerceAtLeast(50))
+                ellipsize=android.text.TextUtils.TruncateAt.END
+            }
+        }
+        header.addView(brand,LinearLayout.LayoutParams(-2,-2))
+        if(sample){
             val badge=label(activity,"DEMO",9f,true,true).apply{
                 gravity=Gravity.CENTER;setPadding(dp(activity,5),dp(activity,2),dp(activity,5),dp(activity,2))
                 background=round(activity,p.elevated,6,p.divider);contentDescription="Exit demo"
@@ -74,6 +132,15 @@ object FitTrackUi {
             }
         }
         header.addView(bell,LinearLayout.LayoutParams(dp(activity,42),dp(activity,28)))
+        if(showProfile){
+            header.addView(profileHeaderShortcut(activity,sample){
+                if(profileAction!=null)profileAction.invoke()
+                else activity.startActivity(android.content.Intent(activity,MainActivity::class.java).apply{
+                    putExtra(FitTrackBottomNav.DESTINATION,"Profile")
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            },LinearLayout.LayoutParams(dp(activity,48),dp(activity,48)).apply{gravity=Gravity.CENTER_VERTICAL})
+        }
         return header
     }
     fun label(activity: Activity, text: String, size: Float, muted: Boolean = false, bold: Boolean = false) = TextView(activity).apply {

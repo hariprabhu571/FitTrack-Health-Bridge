@@ -90,6 +90,21 @@ class HumanBodyMeshTest {
         assertEquals(0f,HumanBodyMesh.shortsMask(0f,-.56f),0f)
     }
 
+    @Test fun hotspotAnchorsUseSameDeformedMeshAndOneLimbSide(){
+        val initial=HumanBodyMesh.build(HumanBodyMesh.Inputs())
+        val changed=HumanBodyMesh.build(HumanBodyMesh.Inputs(circumferences=mapOf("waist" to 115f)))
+        val a=HumanBodyMesh.hotspotAnchors(initial.vertices)
+        val b=HumanBodyMesh.hotspotAnchors(changed.vertices)
+        val expected=HumanBodyMesh.Region.values().filter{it.key!=null}.toSet()
+        assertEquals(expected,a.keys)
+        assertEquals(expected,b.keys)
+        assertTrue(a.values.all{it.size==4&&it.all(Float::isFinite)&&it[3]==1f})
+        assertTrue(a.getValue(HumanBodyMesh.Region.UPPER_ARM)[0]>0f)
+        assertTrue(a.getValue(HumanBodyMesh.Region.THIGH)[0]>0f)
+        assertTrue(a.getValue(HumanBodyMesh.Region.CHEST)[1]>a.getValue(HumanBodyMesh.Region.WAIST)[1])
+        assertTrue(a.getValue(HumanBodyMesh.Region.WAIST)[1]>a.getValue(HumanBodyMesh.Region.HIP)[1])
+    }
+
     private fun identity()=FloatArray(16).apply { this[0]=1f;this[5]=1f;this[10]=1f;this[15]=1f }
 
     @Test fun frontmostTriangleWinsAndEmptySpaceDoesNotSelect() {

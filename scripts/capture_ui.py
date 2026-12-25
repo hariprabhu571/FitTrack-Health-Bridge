@@ -148,7 +148,28 @@ def tap(root, description):
 def tap_node(n):
     x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds")))
     shell("input tap %d %d"%((x1+x2)//2,(y1+y2)//2))
+def assert_shared_profile_header(root,required=False):
+    """Applicable full app pages show one 48dp-profile action after the bell."""
+    nodes=list(root.iter("node"))
+    bell=[n for n in nodes if n.get("content-desc")=="Reminders" and n.get("clickable")=="true"]
+    avatar=[n for n in nodes if n.get("content-desc")=="Open profile" and n.get("clickable")=="true"]
+    dock={n.get("content-desc") for n in nodes if n.get("clickable")=="true"}
+    if not required:
+        # Native modal overlays own their hierarchy; don't require/draw a
+        # second header there. The external permission rationale is private.
+        if not bell and not avatar and not {"Home","Habits","Quick add","Measure","Profile"}.issubset(dock):return
+        if not avatar and any(n.get("text")=="Read-only access" for n in nodes):return
+    assert len(bell)==1 and len(avatar)==1, "Expected one common header bell and profile avatar"
+    bb=list(map(int,re.findall(r"\d+",bell[0].get("bounds",""))))
+    ab=list(map(int,re.findall(r"\d+",avatar[0].get("bounds",""))))
+    assert len(bb)==len(ab)==4 and ab[0]>=bb[2]-1 and min(ab[3],bb[3])>max(ab[1],bb[1]), "Avatar is not next to the bell"
+    assert ab[2]-ab[0]>=bb[2]-bb[0] and ab[3]-ab[1]>=bb[3]-bb[1], "Header avatar target is clipped"
+    if required:
+        density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+        assert ab[2]-ab[0]>=round(48*density)-1 and ab[3]-ab[1]>=round(48*density)-1, "Avatar must be a 48dp touch target"
+
 def shot(name, root):
+    if not name.startswith("baseline-49-"):assert_shared_profile_header(root)
     page=name.split("-")[0].title()
     selected_page="Home" if page=="Timeline" else page
     # The native day-summary metric picker owns the accessibility hierarchy;
@@ -207,6 +228,32 @@ def assert_card_target(root,label):
         shell("input swipe 510 1770 510 530 390")
         root=wait_ui()
     raise AssertionError("Collapsed or inaccessible card: "+label+" observed "+str(observed))
+
+def assert_compact_dialog_actions(root,positive):
+    """Verify visible Cancel/Save controls, equal size and actual 10dp separation."""
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    bounds=[]
+    for label in ("Cancel",positive):
+        candidates=[]
+        for node in root.iter("node"):
+            if label not in (node.get("text"),node.get("content-desc")) or node.get("clickable")!="true":continue
+            coords=tuple(map(int,re.findall(r"-?\d+",node.get("bounds") or "")))
+            if len(coords)==4 and coords[2]>coords[0] and coords[3]>coords[1]:candidates.append(coords)
+        assert len(candidates)==1, "Expected one visible dialog action: "+label+" "+str(candidates)
+        bounds.append(candidates[0])
+    a,b=bounds
+    font_scale=float(read_shell("settings get system font_scale").strip().replace("null","1.0"))
+    for x1,y1,x2,y2 in bounds:
+        assert x2-x1>=round(48*density)-1 and y2-y1>=round(48*density)-1,"Dialog target smaller than 48dp"
+        if font_scale<=1.15:assert y2-y1<=round(60*density)+1,"Dialog action has excessive height"
+    horizontal=a[2]<=b[0] and abs(a[1]-b[1])<=2 and abs(a[3]-b[3])<=2
+    if horizontal:
+        assert abs((a[2]-a[0])-(b[2]-b[0]))<=2,"Dialog actions not equally wide"
+        gap=(b[0]-a[2])/density
+    else:
+        assert a[3]<=b[1] and abs(a[0]-b[0])<=2 and abs(a[2]-b[2])<=2,"Dialog actions overlap or misalign"
+        gap=(b[1]-a[3])/density
+    assert 7.5<=gap<=12.5, "Dialog action gap outside 8–12dp: "+str(gap)
 
 def scroll_until(root,text,up=False,attempts=6):
     """Find an actually visible assertion without tapping it."""
@@ -329,14 +376,21 @@ def export_history_fixture(root,expected):
     shot("history-real-exported",root)
     return root
 
-def save_water(root,amount,baseline=False):
+def save_water(root,amount,baseline=False,unit="L"):
     root=choose(choose(root,"Quick add"),"Water")
+    entered=amount
     if not baseline:
         root=choose(root,"Log custom water amount")
-    tap(root,"Water (L)");time.sleep(.5)
-    shell("input text "+amount);time.sleep(.5)
+        require(root,"Water unit")
+        if unit=="L":
+            root=choose(root,"Water unit");root=choose(root,"L")
+        else:
+            from decimal import Decimal
+            entered=format(Decimal(amount)*1000,"f").rstrip("0").rstrip(".") if "." in format(Decimal(amount)*1000,"f") else format(Decimal(amount)*1000,"f")
+    tap(root,"Water (L)" if baseline else "Water amount");time.sleep(.5)
+    shell("input text "+entered);time.sleep(.5)
     if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
-    root=wait_ui();require(root,amount)
+    root=wait_ui();require(root,entered)
     root=choose(root,"Save entry")
     root=open_manual_entries(root,baseline=baseline)
     require(root,"Manual entries")
@@ -463,6 +517,14 @@ def tour(root,theme,section="full"):
             n=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith(value))
             metric_bounds.append(tuple(map(int,re.findall(r"\d+",n.get("bounds")))))
         assert len({b[1] for b in metric_bounds})==1 and metric_bounds[0][2]<=metric_bounds[1][0] and metric_bounds[1][2]<=metric_bounds[2][0], "Measure metrics must use three columns"
+        # Numeric values and units are laid out by a single styled text view.
+        for value_text in ("89.6 kg","27.1 %"):
+            assert any((n.get("text") or "")==value_text for n in root.iter("node")), "Measurement and unit must appear together: "+value_text
+        bmi_node=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("BMI, 27.8"))
+        assert "BMI screening: Overweight" in bmi_node.get("content-desc",""), "Adult BMI category missing"
+        for prefix in ("Weight, 89.6 kg","BFR, 27.1 %"):
+            n=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith(prefix))
+            assert "BMI screening:" not in n.get("content-desc",""), "Unsupported metric incorrectly assigned BMI status"
         row_control=next((n for n in root.iter("node") if n.get("content-desc")==labels[0]),None)
         if row_control is not None:
             assert metric_bounds[0][1]>=int(re.findall(r"\d+",row_control.get("bounds"))[3]), "Measure cards precede action row"
@@ -518,10 +580,12 @@ def tour(root,theme,section="full"):
         # Demo preview is inline, not persisted and uses the existing app page.
         # The controller retains the stable preview long enough to capture.
         for _ in range(3):
-            if any("Measured" in (n.get("content-desc") or "") and "90.00 kg" in (n.get("content-desc") or "") for n in root.iter("node")):break
+            if any("Simulated reading" in (n.get("content-desc") or "") and "90.00 kg" in (n.get("content-desc") or "") for n in root.iter("node")):break
             root=wait_ui()
         capture("measure-inline-demo","90.00 kg")
-        require(root,"Measured")
+        require(root,"Simulated reading")
+        require(root,"no scale connected")
+        assert not any("Reading saved on this phone" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node")), "Demo presented real saved reading"
         assert any(n.get("content-desc")=="Measure" and n.get("selected")=="true" for n in root.iter("node")), "Live preview left Measure page"
         for _ in range(7):
             root=wait_ui()
@@ -539,21 +603,30 @@ def tour(root,theme,section="full"):
         go("3D body view")
         root,bounds=wait_body_model(root)
         time.sleep(1);root,bounds=wait_body_model(wait_ui())
-        capture("body","Select region")
+        capture("body","Select Waist hotspot")
+        assert not any(n.get("text")=="Key Measurements" for n in root.iter("node")),"Retired Key Measurements panel remains"
         x1,y1,x2,y2=bounds
         y=(y1+y2)//2
         shell("input swipe %d %d %d %d 550"%(x1+(x2-x1)//4,y,x1+3*(x2-x1)//4,y))
         time.sleep(.8);root,_=wait_body_model(wait_ui())
-        capture("body-dragged","Select region")
+        capture("body-dragged","Select Waist hotspot")
         go("Reset")
-        root,bounds=wait_body_model(root)
+        root=scroll_until(root,"Body View",up=True);root,bounds=wait_body_model(root)
         x1,y1,x2,y2=bounds
-        aspect=(x2-x1)/(y2-y1)
+        # The larger model can extend a little past the viewport. The GL
+        # projection uses its actual layout height, not a clipped XML bound.
+        density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+        screen_width=int(re.findall(r"(\d+)x\d+",read_shell("wm size"))[-1])
+        model_height=round((405 if screen_width/density<350 else 460)*density)
+        model_height=max(model_height,y2-y1)
+        aspect=(x2-x1)/model_height
         y_extent=max(.995,.4/aspect)
         waist_y=.5-.25/(2*y_extent)
-        shell("input tap %d %d"%((x1+x2)//2,y1+int(waist_y*(y2-y1))))
+        target_y=y1+int(waist_y*model_height)
+        assert y1<target_y<y2,"Actual waist target not visible"
+        shell("input tap %d %d"%((x1+x2)//2,target_y))
         root,_=wait_body_model(wait_ui())
-        capture("body-hit","Waist · Current measurements")
+        capture("body-hit","Waist selected measurement · 86.0 cm · -2.3%")
         root=scroll_until(root,"Edit tape value")
         go("Edit tape value")
         tap(root,"Waist in centimeters")
@@ -565,8 +638,9 @@ def tour(root,theme,section="full"):
         if theme=="light":
             go("History");capture("body-tape-history","Waist · Tape history");require(root,"86.0");require(root,"88.0");back()
         go("Clear selection")
-        root,_=wait_body_model(root);require(root,"Rotate by dragging")
-        capture("body-metrics","Waist")
+        root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root);require(root,"Rotate by dragging")
+        assert not any("selected measurement" in (n.get("content-desc") or "") for n in root.iter("node")),"Cleared callout remains visible"
+        capture("body-metrics","Select Waist hotspot")
         if theme=="dark":
             # Save a different synthetic circumference while the existing model screen is open.
             go("Measurements")
@@ -575,35 +649,71 @@ def tour(root,theme,section="full"):
             if "mInputShown=true" in read_shell("dumpsys input_method"): shell("input keyevent BACK")
             root=wait_ui();require(root,"96")
             go("Save measurements");root=scroll_until(root,"Saved locally",up=True);require(root,"Saved locally")
-            back();root,_=wait_body_model(root)
-            capture("body-current-after-tape","96.0 cm")
-            go("Previous inputs");root,_=wait_body_model(root)
-            capture("body-previous","86.0 cm")
-            require(root,"Previous measurements")
+            back();root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
+            go("Select Waist hotspot");root,_=wait_body_model(root)
+            capture("body-current-after-tape","Waist selected measurement · 96.0 cm · +11.6%")
+            root=scroll_until(root,"Previous inputs",up=True);go("Previous inputs");root,_=wait_body_model(root)
+            capture("body-previous","Waist selected measurement · 86.0 cm · -2.3%")
             go("Reference form");root,_=wait_body_model(root)
-            require(root,"Generic reference form")
+            require(root,"Waist selected measurement · — · Reference form")
             go("Your inputs");root,_=wait_body_model(root)
-            require(root,"96.0 cm")
+            require(root,"Waist selected measurement · 96.0 cm · +11.6%")
             # Historical rows must reflect the successful tape edit (not the cancelled preview).
             go("Select region");go("Waist")
             go("History");capture("body-tape-history","Waist · Tape history")
             require(root,"96.0");require(root,"86.0");require(root,"88.0");back()
             go("Clear selection")
-            root,_=wait_body_model(root)
-        go("Zoom in");capture("zoom","Zoom out");go("Reset")
-        go("Side");capture("side","Zoom in")
-        go("Back");capture("rear","Zoom in")
-        go("Front")
+            root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
+        root=scroll_until(root,"Show muscle atlas")
+        go("Show muscle atlas")
+        root=scroll_until(root,"Body View",up=True)
+        root,_=wait_body_model(root)
+        capture("body-muscle-atlas","148 visible superficial muscle structures")
+        root=scroll_until(root,"Show body shape")
+        go("Show body shape")
+        root=scroll_until(root,"Body View",up=True)
+        root,_=wait_body_model(root)
+        assert not any("148 visible superficial muscle structures" in (n.get("content-desc") or "") for n in root.iter("node")), "Atlas mode failed to return to shape"
+        go("Zoom in");require(root,"Zoom out");root=scroll_until(root,"Body View",up=True);capture("zoom","Interactive body model");go("Reset")
+        go("Side");assert any(n.get("content-desc")=="Side" and n.get("selected")=="true" for n in root.iter("node"))
+        root=scroll_until(root,"Body View",up=True);capture("side","Interactive body model")
+        go("Back");assert any(n.get("content-desc")=="Back" and n.get("selected")=="true" for n in root.iter("node"))
+        root=scroll_until(root,"Body View",up=True);capture("rear","Interactive body model")
+        go("Front");root=scroll_until(root,"Body View",up=True)
         previous=next((n for n in root.iter("node") if n.get("content-desc")=="Previous inputs" and n.get("enabled")=="true"),None)
         assert previous is not None,"Seeded actual sample tape history missing Previous inputs"
         go("Previous inputs");root,_=wait_body_model(root)
-        require(root,"Previous measurements");require(root,"86.0 cm" if theme=="dark" else "88.0 cm")
-        go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Your inputs")
+        go("Select Waist hotspot");require(root,"86.0 cm" if theme=="dark" else "88.0 cm")
+        go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Waist selected measurement · — · Reference form")
         go("Select region");capture("regions","Anatomical region")
-        go("Waist");capture("selected","Waist")
+        go("Waist");root=scroll_until(root,"Body View",up=True);capture("selected","Waist selected measurement · — · Reference form")
         back()
         go("Profile")
-        go("Body measurements");capture("tape","Waist");back()
+        go("Body measurements");capture("tape","Waist")
+        assert not any("Record and track body circumference" in (n.get("text") or "") for n in root.iter("node")), "Removed tape subtitle visible"
+        root=scroll_until(root,"History (Recent)")
+        assert not any("View all tape history" in (n.get("content-desc") or "") for n in root.iter("node")), "Redundant tape history popup remains"
+        root=scroll_until(root,"Tape measurement set")
+        item=visible_match(root,"Tape measurement set")
+        assert item is not None;tap_node(item);root=wait_ui();require(root,"Waist-to-hip ratio:");go("Close")
+        if theme=="dark":
+            # Exercise the bounded history via actual visible save controls in isolated demo.
+            for waist in range(101,117):
+                root=scroll_until(root,"Waist in centimeters",up=True)
+                tap(root,"Waist in centimeters")
+                shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text "+str(waist))
+                if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
+                root=wait_ui();go("Save measurements")
+                root=scroll_until(root,"Saved locally",up=True);require(root,"Saved locally")
+            root=scroll_until(root,"History (Recent)")
+            root=scroll_until(root,"Tape history,")
+            viewport=visible_match(root,"Tape history,")
+            assert viewport is not None and viewport.get("scrollable")=="true", "16+ history rows must use their own scrolling container"
+            root=scroll_until(root,"Waist 88.0 cm",attempts=15)
+            old_row=next((n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Tape measurement set") and "Waist 88.0 cm" in (n.get("content-desc") or "")),None)
+            assert old_row is not None,"Older tape record not accessible from bounded history"
+            tap_node(old_row);root=wait_ui();require(root,"Waist   88.0 cm");go("Close")
+        back()
     if contains_section("quick"):
         go("Home")
         go("Quick add");capture("quick","Close quick add");assert_quick_actions(root)
@@ -620,12 +730,14 @@ def tour(root,theme,section="full"):
             if title=="Meal":
                 capture("meal-import","Energy")
                 root=scroll_until(root,"Breakfast");require(root,"Breakfast")
-                # The separate More control keeps all three pre-existing options
-                # reachable without gating the direct Add Meal form.
-                go("Nutrition options");require(root,"Nutrition trends");require(root,"More nutrients")
+                # More retains Sources and More nutrients, while Trends is
+                # deliberately removed without affecting the Add Meal form.
+                go("Nutrition options");require(root,"Nutrition sources");require(root,"More nutrients")
+                assert not any((n.get("text") or "")=="Nutrition trends" for n in root.iter("node")), "Removed Nutrition trends menu item remains"
                 go("Nutrition sources");capture("writers","Sample records only");back()
                 go("Add meal")
                 capture(slug,"Save entry")
+                assert_compact_dialog_actions(root,"Save entry")
                 for label in ("Meal name","Energy (kcal)","Protein (g)","Carbohydrates (g)","Fat (g)","Add Meal Photo","Cancel"):
                     root=scroll_until(root,label);require(root,label)
                 assert not any((n.get("text") or "") in ("Enter manually","Nutrition sources") for n in root.iter("node")), "Obsolete intermediate Add Meal options"
@@ -643,6 +755,18 @@ def tour(root,theme,section="full"):
                 back()
             elif title=="Water":
                 capture("water","Today's Intake · 1.5 L · Target 2.0 L · 75% of goal")
+                goal_action=next(n for n in root.iter("node") if n.get("content-desc")=="Edit water goal" and n.get("clickable")=="true")
+                ring_node=require(root,"Today's Intake · 1.5 L · Target 2.0 L · 75% of goal")
+                gb=tuple(map(int,re.findall(r"\d+",goal_action.get("bounds"))));rb=tuple(map(int,re.findall(r"\d+",ring_node.get("bounds"))))
+                assert gb[0]>rb[0] and gb[1]<rb[3],"Water goal editor must be at the intake ring's top right"
+                go("Edit water goal");require(root,"Water target (L)");tap(root,"Water target (L)")
+                shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 3")
+                if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
+                root=wait_ui();go("Save");require(root,"Target 3.0 L · 50% of goal")
+                go("Edit water goal");tap(root,"Water target (L)")
+                shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 2")
+                if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
+                root=wait_ui();go("Save");require(root,"Target 2.0 L · 75% of goal")
                 require(root,"+250 mL");require(root,"+500 mL");require(root,"+750 mL")
                 go("Previous water day");require(root,"Daily intake · 2.0 L");require(root,"100% of goal")
                 go("Next water day");require(root,"Today's Intake · 1.5 L")
@@ -652,13 +776,50 @@ def tour(root,theme,section="full"):
                 go("Next water month");require(root,"January 2025")
                 date_label=f"{DEMO_DATE.strftime('%a')}, {DEMO_DATE.day} {DEMO_DATE.strftime('%b %Y')}"
                 go(date_label+" · 1.5 L · Below goal")
-                root=scroll_until(root,"Selected day: ");require(root,"1.5 L")
-                go("Open selected water day");require(root,"Today's Intake · 1.5 L")
+                root=scroll_until(root,"Selected day: ");require(root,"1.5 L");require(root,"75% of goal · Manual")
+                require(root,"Selected day: "+date_label)
+                assert not any(n.get("content-desc")=="Open selected water day" for n in root.iter("node")),"Duplicate View daily log action remains"
+                root=scroll_until(root,"Daily",up=True);go("Daily");require(root,"Today's Intake · 1.5 L")
                 root=scroll_until(root,"3 individual entries");capture("water-entries","3 individual entries")
+                assert not any(n.get("content-desc")=="Manage water entries" for n in root.iter("node")),"Redundant global water editor remains"
+                assert not any(n.get("content-desc")=="Edit water history" for n in root.iter("node")),"Duplicate Water Log pencil remains"
                 for time_label in ("2:14 PM","11:10 AM","8:15 AM"):
                     root=scroll_until(root,"Water entry · "+str(DEMO_DATE.day)+" Jan · "+time_label+" · 500 mL")
+                # Edit one exact manual record (three entries have identical amounts).
+                first="Water entry · "+str(DEMO_DATE.day)+" Jan · 2:14 PM · "
+                root=scroll_until(root,first+"500 mL");go(first+"500 mL")
+                require(root,"Edit water")
+                def save_enabled(expected):
+                    node=next(n for n in root.iter("node") if n.get("text")=="Save" and n.get("clickable")=="true")
+                    assert (node.get("enabled")=="true")==expected,"Save state does not reflect valid changed value"
+                def replace_water(value):
+                    nonlocal root
+                    tap(root,"Water (L)")
+                    shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text "+value)
+                    if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
+                    root=wait_ui()
+                save_enabled(False)
+                replace_water("0.65");save_enabled(True)
+                replace_water("0.5");save_enabled(False)
+                replace_water("0");save_enabled(False)
+                replace_water("0.65");save_enabled(True);go("Save")
+                root=scroll_until(root,first+"650 mL");require(root,first+"650 mL")
+                for time_label in ("11:10 AM","8:15 AM"):
+                    root=scroll_until(root,"Water entry · "+str(DEMO_DATE.day)+" Jan · "+time_label+" · 500 mL")
+                root=scroll_until(root,first+"650 mL",up=True);go(first+"650 mL")
+                replace_water("0.5");go("Save")
+                root=scroll_until(root,first+"500 mL");require(root,"3 individual entries")
+                # Add a new isolated entry and delete only it, with confirmation.
+                root=scroll_until(root,"+250 mL",up=True);go("+250 mL")
+                root=scroll_until(root,"4 individual entries")
+                new_record=next(n.get("content-desc") for n in root.iter("node")
+                    if (n.get("content-desc") or "").startswith("Water entry · ") and (n.get("content-desc") or "").endswith("250 mL"))
+                go(new_record);save_enabled(False);go("Delete record");require(root,"Delete this record?")
+                go("Cancel");require(root,"Edit water");go("Delete record");go("Delete")
+                root=scroll_until(root,"3 individual entries")
+                root=scroll_until(root,first+"500 mL");require(root,first+"500 mL")
                 root=scroll_until(root,"Log custom water amount",up=True)
-                go("Log custom water amount");capture("water-entry","Water (L)");require(root,"Save entry");go("Cancel");back()
+                go("Log custom water amount");capture("water-entry","Water amount");require(root,"Water unit");require(root,"Save entry");go("Cancel");back()
             elif title=="Workout":
                 capture("workout","Today's Workout")
                 require(root,"No target")
@@ -674,20 +835,37 @@ def tour(root,theme,section="full"):
                 capture("workout-goal","Workout duration · 45 min · Goal 60 min · 75 percent of goal")
                 go("Previous workout day")
                 capture("workout-past","Workout duration · 30 min · Goal 60 min · 50 percent of goal")
+                go("Next workout day");require(root,"Workout duration · 45 min")
+                go("Monthly");capture("workout-monthly","Monthly overview")
+                require(root,"Goal met days");root=scroll_until(root,"Recorded workout duration (minutes)");require(root,"Recorded workout duration (minutes)")
+                go("Previous workout month");require(root,"December 2024")
+                go("Next workout month");require(root,"January 2025")
+                previous_label="Wed, 22 Jan 2025"
+                go(previous_label+" · 30 min · Recorded below goal")
+                root=scroll_until(root,"Selected day: "+previous_label)
+                require(root,"30 min");require(root,"50% of goal")
+                root=scroll_until(root,"Daily",up=True);go("Daily");require(root,"Workout duration · 30 min")
                 go("Add Workout");capture("workout-entry","Duration (minutes)")
-                require(root,"Workout date ·");require(root,"Save entry");go("Cancel")
+                require(root,"Workout date ·");require(root,"Save entry");assert_compact_dialog_actions(root,"Save entry");go("Cancel")
                 require(root,"Workout duration · 30 min")
                 go("Add Workout");tap(root,"Duration (minutes)");shell("input text 12")
                 if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
                 root=wait_ui();go("Save entry")
                 require(root,"Workout duration · 12 min · Goal 60 min · 20 percent of goal")
                 root=scroll_until(root,"Workout, 12 min");require(root,"Workout, 12 min")
+                assert not any(n.get("text") in ("Workout History","Synced daily total · 45 min","Sample data · not added to manual sessions") or " · Manual entry" in (n.get("text") or "") for n in root.iter("node")),"Removed duplicate Workout rows remain"
                 root=scroll_until(root,"Next workout day",up=True);go("Next workout day")
                 require(root,"Workout duration · 45 min")
                 go("Edit workout goal");go("Clear goal");require(root,"No target");back()
             else:
-                require(root,"Sleep Duration");root=scroll_until(root,"Log sleep duration");go("Log sleep duration")
-                root=scroll_until(root,"Save entry");capture(slug,"Save entry");back();back()
+                require(root,"Sleep Duration");root=scroll_until(root,"Manual Log");go("Manual Log")
+                require(root,"Sleep entry date ·");require(root,"Sleep duration (hours)");require(root,"Hours")
+                root=scroll_until(root,"Save entry");capture(slug,"Save entry")
+                assert not any((n.get("text") or n.get("content-desc")) in ("Name","Saved records","Synced daily totals") or (n.get("text") or "").startswith("Latest entry") for n in root.iter("node")),"Retired sleep entry fields remain"
+                root=scroll_until(root,"Sleep entry date ·",up=True)
+                tap_node(require(root,"Sleep entry date ·"));root=wait_ui()
+                assert any(n.get("package")=="com.fittrack.healthbridge" and ("DatePicker" in (n.get("class") or "") or "CalendarView" in (n.get("class") or "") or "date_picker" in (n.get("resource-id") or "")) for n in root.iter("node")),"Native sleep date picker failed to open"
+                back();require(root,"Sleep entry date ·");back();back()
         go("Measure");go("Add manual weight");capture("manual-weight","Manual Weight Entry")
         root=scroll_until(root,"Save entry");require(root,"Save entry")
         root=scroll_until(root,"Weight (kg)",up=True);tap(root,"Weight (kg)")
@@ -716,17 +894,61 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"List of Habits");require(root,"List of Habits")
         root=scroll_until(root,"Details Move 8,000+ steps");capture("habits-list","Details Move 8,000+ steps")
         require(root,"Open habit Move 8,000+ steps")
+        root=scroll_until(root,"8,420 / 8,000");require(root,"8,420 / 8,000")
+        # Fixed status and details columns must have the same horizontal
+        # coordinates across automatic markers and real manual checkboxes.
+        eyes,statuses={},{}
+        def collect_habit_columns(view):
+            for node in view.iter("node"):
+                desc=node.get("content-desc") or ""
+                coords=list(map(int,re.findall(r"\d+",node.get("bounds") or "")))
+                if len(coords)!=4 or coords[2]<=coords[0] or coords[3]<=coords[1]:continue
+                if desc.startswith("Details ") and node.get("clickable")=="true":eyes[desc]=(coords[0],coords[2])
+                if desc.startswith("Habit status ") or (desc.startswith("Complete ") and node.get("class")=="android.widget.CheckBox"):
+                    statuses[desc]=(coords[0],coords[2])
+            assert not any((node.get("text") or "").startswith(("Automatic ·","Manual ·","Manual amount ·")) for node in view.iter("node")), "Old mode/status subtitle is visible"
+        collect_habit_columns(root)
+        root=scroll_until(root,"Details Drink 2.0 L water");collect_habit_columns(root)
+        assert len(eyes)>=2 and len(statuses)>=2,(eyes,statuses)
+        assert len(set(eyes.values()))==1 and len(set(statuses.values()))==1,(eyes,statuses)
+        assert next(iter(statuses.values()))[1]<=next(iter(eyes.values()))[0],(eyes,statuses)
         root=scroll_until(root,"+ Add habit")
         assert not any(n.get("text") in ("Habit history","Habit Details") for n in root.iter("node"))
-        go("+ Add habit");capture("habit-new","Create habit")
-        root=scroll_until(root,"Choose Water icon");go("Choose Water icon")
+        go("+ Add habit");capture("habit-new","Create habit");require(root,"Icon")
+        assert not any((n.get("content-desc") or n.get("text") or "") in ("Icon / emoji","Description (optional)") for n in root.iter("node"))
+        # Dialog actions keep equal minimum sizing and a real gap.
+        cancel=visible_match(root,"Cancel");save=visible_match(root,"Save")
+        assert cancel is not None and save is not None
+        cb=list(map(int,re.findall(r"\d+",cancel.get("bounds"))));sb=list(map(int,re.findall(r"\d+",save.get("bounds"))))
+        horizontal=max(sb[0]-cb[2],cb[0]-sb[2]);vertical=max(sb[1]-cb[3],cb[1]-sb[3])
+        assert max(horizontal,vertical)>0,(cb,sb)
+        root=scroll_until(root,"Choose Water icon")
+        icon_nodes=[n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Choose ") and (n.get("content-desc") or "").endswith(" icon")]
+        assert icon_nodes and all(n.get("class")=="android.widget.FrameLayout" and not n.get("text") for n in icon_nodes), "Icon choices must be native icon containers, never emoji text"
+        go("Choose Water icon")
         assert any(n.get("content-desc")=="Choose Water icon" and n.get("selected")=="true" for n in root.iter("node"))
-        root=scroll_until(root,"Selected: Water");require(root,"Selected: Water")
+        root=scroll_until(root,"Selected: Water");capture("habit-icon-preset","Selected: Water")
         go("Cancel")
         root=scroll_until(root,"Weekly",up=True)
         go("Weekly");root=scroll_until(root,"Weekly Habits");capture("habits-week","Weekly Habits")
+        root=scroll_until(root,"recorded-day completion")
+        completion_nodes=[n for n in root.iter("node") if re.fullmatch(r"(\d+)% recorded-day completion, (.+)",n.get("content-desc") or "")]
+        assert completion_nodes, "Missing accessible habit performance bands"
+        for n in completion_nodes:
+            result=re.fullmatch(r"(\d+)% recorded-day completion, (.+)",n.get("content-desc") or "")
+            percent=int(result.group(1))
+            expected=("Below half" if percent<50 else "Moderate completion" if percent<75 else "High completion" if percent<100 else "Full completion")
+            assert n.get("text")==f"{percent}%" and result.group(2)==expected,(n.get("text"),n.get("content-desc"))
         root=scroll_until(root,"Monthly",up=True)
         go("Monthly");root=scroll_until(root,"Monthly Habits");capture("habits-month","Monthly Habits")
+        root=scroll_until(root,"recorded-day completion")
+        completion_nodes=[n for n in root.iter("node") if re.fullmatch(r"(\d+)% recorded-day completion, (.+)",n.get("content-desc") or "")]
+        assert completion_nodes, "Missing accessible habit performance bands"
+        for n in completion_nodes:
+            result=re.fullmatch(r"(\d+)% recorded-day completion, (.+)",n.get("content-desc") or "")
+            percent=int(result.group(1))
+            expected=("Below half" if percent<50 else "Moderate completion" if percent<75 else "High completion" if percent<100 else "Full completion")
+            assert n.get("text")==f"{percent}%" and result.group(2)==expected,(n.get("text"),n.get("content-desc"))
         root=scroll_until(root,"Daily",up=True);go("Daily")
         go("Details Move 8,000+ steps");capture("habit-detail","Habit Detail")
         month_label=DEMO_DATE.strftime("%B %Y")
@@ -768,7 +990,9 @@ def tour(root,theme,section="full"):
         back();root=scroll_until(root,"+ Add habit");go("+ Add habit")
         tap(root,"Habit name");shell("input text Swimming")
         if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
-        root=wait_ui();root=scroll_until(root,"Tracking mode");tap(root,"Tracking mode");root=wait_ui()
+        root=wait_ui();root=scroll_until(root,"Choose Water icon");go("Choose Water icon")
+        assert any(n.get("content-desc")=="Choose Water icon" and n.get("selected")=="true" for n in root.iter("node"))
+        root=scroll_until(root,"Tracking mode");tap(root,"Tracking mode");root=wait_ui()
         go("Manual amount (numeric goal)")
         root=scroll_until(root,"Daily goal value");tap(root,"Daily goal value")
         shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 1")
@@ -791,6 +1015,8 @@ def tour(root,theme,section="full"):
         root=wait_ui();go("Save");root=scroll_until(root,"Swimming target, 2 km");require(root,"Swimming target, 2 km")
         go("Habits");go("Details Swimming");root=scroll_until(root,"0.5 / 2 km");require(root,"0.5 / 2 km")
         root=scroll_until(root,"Edit habit",up=True);go("Edit habit")
+        root=scroll_until(root,"Choose Water icon")
+        assert any(n.get("content-desc")=="Choose Water icon" and n.get("selected")=="true" for n in root.iter("node")), "Saved vector icon did not persist"
         root=scroll_until(root,"Daily goal value");tap(root,"Daily goal value")
         shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 0.5")
         if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
@@ -804,8 +1030,23 @@ def tour(root,theme,section="full"):
         desc=require(root,"Habit report · Swimming").get("content-desc") or ""
         assert "1 completed of 1 scheduled" in desc and "100% of 1 observed outcomes" in desc,desc
         assert "Latest recorded 0.5 km" in desc and "Current daily target 0.5 km" in desc,desc
-        # Remove the isolated created test habit, keeping all prior demo records.
+        # Archiving removes the goal without erasing the shared target or amount.
         go("Habits");go("Details Swimming");root=scroll_until(root,"Edit habit",up=True);go("Edit habit")
+        go("Archive habit");require(root,"Archive habit?");go("Archive habit")
+        go("Quick add");go("Goals & Plan");root=scroll_until(root,"Workout target",attempts=10)
+        # Reach the end of Goals, where active custom goals are appended.
+        shell("input swipe 510 1750 510 500 400");root=wait_ui()
+        assert not any((n.get("content-desc") or "").startswith("Swimming target,") for n in root.iter("node")), "Archived habit still exposed as goal"
+        go("Habits");root=scroll_until(root,"Archived habits",attempts=10);go("Archived habits")
+        go("Details Swimming");root=scroll_until(root,"Edit habit",up=True);go("Edit habit")
+        go("Restore habit");require(root,"Restore habit?");go("Restore habit")
+        # Return to the same record and verify both target and earlier actual.
+        go("Quick add");go("Goals & Plan");root=scroll_until(root,"Swimming target, 0.5 km")
+        matches=[n for n in root.iter("node") if (n.get("content-desc") or "")=="Swimming target, 0.5 km"]
+        assert len(matches)==1,"Restored custom goal duplicated or missing"
+        go("Habits");go("Details Swimming");root=scroll_until(root,"0.5 / 0.5 km");require(root,"0.5 / 0.5 km")
+        # Remove the isolated created test habit, keeping all prior demo records.
+        root=scroll_until(root,"Edit habit",up=True);go("Edit habit")
         go("Delete habit");require(root,"Delete Swimming?");go("Delete")
     if contains_section("analytics"):
         go("Measure");go("Trends & History")
@@ -815,6 +1056,15 @@ def tour(root,theme,section="full"):
         go("30 days");require(root,"Weight · 30 days")
         require(root,"90 days");require(root,"365 days")
         go("Custom date range");require(root,"Start date");require(root,"End date")
+        # Dates must be separate non-clickable labels above actual picker controls.
+        nodes=list(root.iter("node"))
+        for field_name in ("Start date","End date"):
+            field_label=next(n for n in nodes if n.get("text")==field_name and n.get("clickable")!="true")
+            field_control=next(n for n in nodes if (n.get("content-desc") or "").startswith(field_name+" · ") and n.get("clickable")=="true")
+            label_bounds=list(map(int,re.findall(r"\d+",field_label.get("bounds",""))))
+            control_bounds=list(map(int,re.findall(r"\d+",field_control.get("bounds",""))))
+            assert label_bounds[3]<=control_bounds[1],f"{field_name} label must be above its date field"
+        assert_compact_dialog_actions(root,"Apply")
         go("Apply");require(root,"Custom range ·");require(root,"Weight chart. No point selected")
         go("30 days");require(root,"Weight chart. No point selected")
         go("Weight · 30 days · Select metric or source")
@@ -822,6 +1072,13 @@ def tour(root,theme,section="full"):
         go("Manual weight");capture("manual-chart","Manual weight · 30 days")
         require(root,"Sample manual entries")
         go("Scale weight");scroll_selected("Scale weight");selected("Scale weight")
+        go("BMI");require(root,"BMI · 30 days");require(root,"BMI chart. No point selected")
+        require(root,"Sample scale readings")
+        # The selected BMI number and range delta have adjacent layout positions,
+        # while recorded-days remains independently available.
+        scroll_selected("BMI")
+        bmi_card=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("BMI, "))
+        assert "BMI screening:" in (bmi_card.get("content-desc") or ""), "Missing supported adult BMI screening context"
         go("BFR");require(root,"BFR · 30 days");require(root,"BFR chart. No point selected");scroll_selected("BFR")
         require(root,"24.8 %")
         go("Scale weight");scroll_selected("Scale weight");selected("Scale weight")
@@ -835,30 +1092,42 @@ def tour(root,theme,section="full"):
         tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Steps,"))
         tap_node(tile);root=wait_ui()
         capture("steps-history","Today's steps");require(root,"8,420 steps")
-        require(root,"105% of daily goal")
+        require(root,"105% of daily goal");require(root,"Walking calories (estimated)");require(root,"269 kcal")
         go("Previous step period");require(root,"7,518 steps")
         go("Next step period");require(root,"8,420 steps")
         go("Weekly");require(root,"54,404 steps")
         require(root,"7 of 7 days")
+        go("Walking calories activity");capture("steps-metric-toggle","Walking calories (estimated)")
+        assert require(root,"Choose steps date, Thu, 23 Jan 2025")
+        assert any(n.get("text")=="Weekly" and n.get("selected")=="true" for n in root.iter("node")), "Activity period reset on metric switching"
+        root=scroll_until(root,"Walking calories trend")
+        assert not any((n.get("text") or "")=="920 kcal" for n in root.iter("node")), "Food calories must not be presented as walking calories"
+        root=scroll_until(root,"Steps activity",up=True);go("Steps activity");require(root,"54,404 steps")
         go("Monthly");require(root,"240,781 steps")
         require(root,"30 of 30 days")
         go("Daily");require(root,"8,420 steps")
-        root=scroll_until(root,"Active calories burned");require(root,"Active calories burned")
-        require(root,"No shared record")
+        require(root,"Walking calories (estimated)");require(root,"269 kcal")
+        root=scroll_until(root,"No shared record");require(root,"No shared record")
         assert not any((n.get("text") or "")=="920 kcal" for n in root.iter("node")), "Food calories must not be presented as calories burned"
         root=scroll_until(root,"Steps trend");require(root,"Daily recorded steps · Last 7 days")
-        root=scroll_until(root,"Daily step history");require(root,"Daily step history")
-        root=scroll_until(root,"8,420 steps");require(root,"8,420 steps")
-        root=scroll_until(root,"Select metric, Steps",up=True)
-        go("Select metric, Steps");capture("metric-picker","Select metric")
-        density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
-        for label in ("Steps","Calories"):
-            node=next(n for n in root.iter("node") if n.get("text")==label)
-            x1,y1,x2,y2=map(int,re.findall(r"\d+",node.get("bounds")))
-            assert y2-y1>=round(48*density)-1, "Choice row is smaller than 48dp: "+label
-            if node.get("checkable")=="true":
-                assert node.get("checked")==("true" if label=="Steps" else "false"),"Choice state changed: "+label
-        go("Calories")
+        root=scroll_until(root,"Daily step history");require(root,"January 2025")
+        root=scroll_until(root,"Thu, 23 Jan 2025 · 8,420 steps")
+        current=require(root,"Thu, 23 Jan 2025 · 8,420 steps").get("content-desc") or ""
+        assert "105 percent of goal" in current and "Goal met" in current,current
+        previous=require(root,"Wed, 22 Jan 2025 · 7,518 steps")
+        desc=previous.get("content-desc") or ""
+        assert "94 percent of goal" in desc and "Below goal" in desc,desc
+        assert require(root,"Fri, 24 Jan 2025 · Future date").get("clickable")!="true"
+        capture("steps-history-calendar","Thu, 23 Jan 2025 · 8,420 steps")
+        tap_node(previous);root=wait_ui();require(root,"Recorded steps");require(root,"7,518 steps");require(root,"241 kcal")
+        root=scroll_until(root,"Daily step history");go("Previous steps history month");require(root,"December 2024")
+        go("Next steps history month");require(root,"January 2025")
+        root=scroll_until(root,"Thu, 23 Jan 2025 · 8,420 steps")
+        tap_node(require(root,"Thu, 23 Jan 2025 · 8,420 steps"));root=wait_ui();require(root,"8,420 steps");require(root,"269 kcal")
+        go("Home");root=scroll_until(root,"Calories, 920")
+        tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Calories,"))
+        tap_node(tile);root=wait_ui();require(root,"Nutrition")
+        root=scroll_until(root,"Nutrition options");go("Nutrition options");go("Nutrition trends")
         capture("calories-history","Calories trend");require(root,"Today's calories");require(root,"920 kcal")
         root=scroll_until(root,"Daily calorie history");require(root,"Daily calorie history")
         root=scroll_until(root,"Open reports",up=True);go("Open reports");capture("reports","Weekly")
@@ -915,9 +1184,14 @@ def tour(root,theme,section="full"):
         require(root,"Age, 32 years");require(root,"Height, 178 cm");require(root,"Sex, Male")
         pencils=[n for n in root.iter("node") if n.get("content-desc")=="Edit profile" and n.get("clickable")=="true"]
         assert len(pencils)==1, "Expected one Profile pencil edit action"
+        assert not any(n.get("text")=="Physical details" for n in root.iter("node")), "Redundant Physical details heading remains"
+        pencil_bounds=tuple(map(int,re.findall(r"\d+",pencils[0].get("bounds"))))
+        density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+        assert min(pencil_bounds[2]-pencil_bounds[0],pencil_bounds[3]-pencil_bounds[1])>=round(48*density)-1
         assert not any(n.get("text")=="Edit profile" for n in root.iter("node")), "Large Edit profile text button remains"
         assert not any(n.get("text") in ("My Goal","Goals & Plan","Goals & plan") or (n.get("content-desc") or "").startswith("Goals & plan,") for n in root.iter("node")), "Old Profile goals control remains"
         go("Edit profile");capture("display-name","Edit profile")
+        assert_compact_dialog_actions(root,"Save profile")
         require(root,"Change profile photo")
         go("Change profile photo");require(root,"Edit profile");require(root,"Change profile photo")
         # Preserve the Display name assertion before scrolling to age.
@@ -970,6 +1244,7 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Workout");capture("reminders-workout","Workout")
         # Add and edit isolated sample reminders, never create Android alarms.
         root=scroll_until(root,"+  Add reminder");go("+  Add reminder")
+        assert_compact_dialog_actions(root,"Save")
         capture("reminders-add","Activity or habit");require(root,"Demo preview only")
         assert not any(n.get("content-desc")=="Custom reminder name" for n in root.iter("node"))
         tap(root,"Reminder activity");root=wait_ui()
@@ -1061,7 +1336,7 @@ def tour(root,theme,section="full"):
         tap_node(tile);root=wait_ui();capture("sleep","Sleep Duration · 7h 20m · Target 7h 30m · Below goal · 98% of goal")
         go("Previous sleep day");require(root,"Sleep Duration · 7h 30m");require(root,"Goal met · 100% of goal")
         go("Next sleep day");require(root,"Sleep Duration · 7h 20m")
-        go("Edit sleep goal");capture("sleep-goal-editor","Sleep target (hours)")
+        go("Sleep Goal");capture("sleep-goal-editor","Sleep target (hours)")
         tap(root,"Sleep target (hours)")
         shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 8")
         if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
@@ -1072,34 +1347,53 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"7h 20m")
         tile=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Sleep,"))
         tap_node(tile);root=wait_ui();require(root,"Target 8h 00m")
-        go("Edit sleep goal");tap(root,"Sleep target (hours)")
+        go("Sleep Goal");tap(root,"Sleep target (hours)")
         shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 7.5")
         if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
         root=wait_ui();go("Save");require(root,"Target 7h 30m")
         go("Monthly");capture("sleep-monthly","Monthly overview")
-        require(root,"Goal met days · 8 of 23 recorded days");require(root,"15 below goal");require(root,"23 of 23 elapsed days recorded")
+        require(root,"Goal met days · 8 of 23 recorded days")
+        for retired in ("15 below goal","23 of 23 elapsed days recorded"):
+            assert not any(retired in (n.get("text") or "") for n in root.iter("node")), "Removed Sleep overview explanatory line remains"
+        for title in ("Average sleep","Days with records","Sleep goal"):
+            require(root,title)
+        require(root,"23/23")
         go("Previous sleep month");require(root,"December 2024")
         go("Next sleep month");require(root,"January 2025")
         previous=DEMO_DATE-datetime.timedelta(days=1)
         date_label=f"{previous.strftime('%a')}, {previous.day} {previous.strftime('%b %Y')}"
         go(date_label+" · 7h 30m · Goal met")
-        root=scroll_until(root,"Selected day: ");require(root,"7h 30m")
-        go("Open selected sleep day");require(root,"Goal met · 100% of goal")
+        root=scroll_until(root,"Selected day: ");capture("sleep-history","Selected day: ");require(root,"7h 30m");require(root,"Wearable (Demo)")
+        assert not any("Open selected sleep day" in (n.get("content-desc") or "") for n in root.iter("node")), "Removed View daily log button remains"
+        root=scroll_until(root,"Daily",up=True);go("Daily");require(root,"Goal met · 100% of goal")
         go("Next sleep day");require(root,"Sleep Duration · 7h 20m")
-        root=scroll_until(root,"Saved Sleep Logs");capture("sleep-history","Saved Sleep Logs")
-        root=scroll_until(root,"Connected daily total · 7h 20m · Wearable (Demo)");require(root,"Connected daily total · 7h 20m · Wearable (Demo)")
-        root=scroll_until(root,"Daily total only; sleep start and end times were not shared");require(root,"Daily total only; sleep start and end times were not shared")
-        root=scroll_until(root,"Log sleep duration",up=True)
-        go("Log sleep duration");capture("sleep-log-entry","Hours");require(root,"Save entry");back()
+        root=scroll_until(root,"Manual Log");require(root,"Source: Wearable (Demo)");require(root,"Daily total only; sleep start and end times were not shared")
+        manual=next(n for n in root.iter("node") if n.get("content-desc")=="Manual Log" and n.get("clickable")=="true")
+        goal_button=next(n for n in root.iter("node") if n.get("content-desc")=="Sleep Goal" and n.get("clickable")=="true")
+        mb=tuple(map(int,re.findall(r"\d+",manual.get("bounds"))));gb=tuple(map(int,re.findall(r"\d+",goal_button.get("bounds"))))
+        assert mb[2]<=gb[0] and mb[1]<gb[3] and gb[1]<mb[3],"Sleep actions must share one row"
+        assert abs((mb[2]-mb[0])-(gb[2]-gb[0]))<=2,"Sleep actions must have equal widths"
+        assert not any(n.get("text")=="Saved Sleep Logs" for n in root.iter("node")),"Removed daily sleep logs card remains"
+        root=scroll_until(root,"Manual Log",up=True)
+        go("Manual Log");capture("sleep-log-entry","Hours");require(root,"Save entry")
+        require(root,"Sleep entry date ·");require(root,"Sleep duration (hours)");back()
         go("Home");go("Daily timeline");capture("timeline","Timeline")
         assert not any(n.get("clickable")=="true" and n.get("content-desc") in ("All","Activity","Nutrition","Hydration","Sleep") for n in root.iter("node")), "Retired Timeline category pills remain"
         # Traverse the actual unfiltered list. All independent canonical demo
         # observations must remain, including three separate water logs and all
         # four imported meals. Reference-only duplicate overlays are not events.
+        summary=require(root,"Day Summary, view trends")
+        date_control=require(root,"Select timeline date,")
+        assert int(re.findall(r"\d+",summary.get("bounds"))[1])<int(re.findall(r"\d+",date_control.get("bounds"))[1]),"Day Summary is not above date selector"
+        assert sum(n.get("content-desc")=="Day Summary, view trends" for n in root.iter("node"))==1
+        assert "Goal met" in (require(root,"Steps, 8,420").get("content-desc") or "")
         observed=set()
+        previous_signature=None
         for _ in range(12):
             observed.update(((n.get("content-desc") or "")+" "+(n.get("text") or "")).strip() for n in root.iter("node"))
-            if any("Day Summary, view trends" in v for v in observed):break
+            signature=tuple((n.get("text"),n.get("content-desc"),n.get("bounds")) for n in root.iter("node"))
+            if signature==previous_signature:break
+            previous_signature=signature
             shell("input swipe 510 1770 510 530 390");root=wait_ui()
         actual_events=("6:30 AM, Weight, Sample HB-411","7:30 AM, Breakfast","7:45 AM, Strength training",
                        "8:15 AM, Water, Manual entry","11:10 AM, Water, Manual entry","12:20 PM, Lunch",
@@ -1109,14 +1403,23 @@ def tour(root,theme,section="full"):
         for overlay in ("7:30 AM, Weight, Manual entry","8:00 AM, Breakfast, Manual entry","10:45 PM, Sleep"):
             assert not any(overlay in v for v in observed), "Reference-only duplicate overlay remains: "+overlay
         assert not any("Source filter" in v or "View day" in v or "Recorded events only" in v for v in observed),"Duplicate Timeline info panel remains"
-        capture("timeline-all-records","Day Summary, view trends")
+        root=scroll_until(root,"Dinner",up=True,attempts=12);capture("timeline-all-records","Dinner")
+        root=scroll_until(root,"Day Summary, view trends",up=True,attempts=12)
         root=scroll_until(root,"Wearable (Demo)");require(root,"daily total, not an event time")
         root=scroll_until(root,"Day Summary, view trends",up=True)
         go("Day Summary, view trends");capture("timeline-day-summary","Steps trend");require(root,"8,420 steps")
         go("7D");root=scroll_until(root,"7 of 7 days recorded")
         root=scroll_until(root,"Select day summary metric, Steps",up=True)
         assert any(n.get("content-desc")=="Home" and n.get("selected")=="true" for n in root.iter("node")), "Home must remain selected before the day-summary picker"
-        go("Select day summary metric, Steps");capture("timeline-metric-dropdown","Select metric");go("Calories")
+        go("Select day summary metric, Steps");capture("timeline-metric-dropdown","Select metric")
+        density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+        for label in ("Steps","Calories"):
+            node=next(n for n in root.iter("node") if n.get("text")==label)
+            x1,y1,x2,y2=map(int,re.findall(r"\d+",node.get("bounds")))
+            assert y2-y1>=round(48*density)-1, "Choice row is smaller than 48dp: "+label
+            if node.get("checkable")=="true":
+                assert node.get("checked")==("true" if label=="Steps" else "false"),"Choice state changed: "+label
+        go("Calories")
         require(root,"Calories trend");require(root,"920 kcal")
         assert any(n.get("content-desc")=="Home" and n.get("selected")=="true" for n in root.iter("node")), "Home must remain selected after the day-summary metric choice"
         root=scroll_until(root,"7 of 7 days recorded")
@@ -1127,7 +1430,9 @@ def tour(root,theme,section="full"):
         previous=DEMO_DATE-datetime.timedelta(days=1)
         previous_label=f"{previous.strftime('%a')}, {previous.day} {previous.strftime('%b %Y')}"
         require(root,previous_label)
-        root=scroll_until(root,"Day Summary, view trends");go("Day Summary, view trends")
+        root=scroll_until(root,"Day Summary, view trends",up=True)
+        assert "Below goal" in (require(root,"Steps, 7,518").get("content-desc") or "")
+        go("Day Summary, view trends")
         capture("timeline-previous-day-summary","7,518 steps");require(root,previous_label)
         go("Select day summary metric, Steps");go("Water intake (L)");require(root,"Water intake (L) trend");require(root,"2.0 L");require(root,previous_label)
         go("90D");assert any(n.get("text")=="90D" and n.get("selected")=="true" for n in root.iter("node"))
@@ -1194,8 +1499,14 @@ def assert_demo_home_profile(root,theme):
     nav_nodes=[n for n in root.iter("node") if n.get("content-desc") in nav_labels and n.get("clickable")=="true"]
     nav_order=tuple(n.get("content-desc") for n in sorted(nav_nodes,key=lambda n:int(re.findall(r"\d+",n.get("bounds"))[0])))
     assert nav_order==nav_labels, f"Unexpected dock order: {nav_order}"
-    require(root,"Open profile")
+    assert_shared_profile_header(root,True)
     root=choose(root,"Open profile");require(root,"My Profile");require(root,"FitTrack User")
+    assert_shared_profile_header(root)
+    root=choose(root,"Home");require(root,"Daily habit consistency")
+    root=choose(root,"Measure");require(root,"Saved measurement · 89.60 kg")
+    assert_shared_profile_header(root,True)
+    root=choose(root,"Open profile");require(root,"My Profile")
+    shell("input keyevent BACK");root=wait_ui();require(root,"Saved measurement · 89.60 kg")
     root=choose(root,"Home");require(root,"Daily habit consistency")
     # Verify all six dashboard tiles in order, including the actual demo data and trend.
     for label in ("Steps, 8,420","Protein, 102","Weight, 89.6 kg","Calories, 920","Sleep, 7h 20m","Water, 1.5"):
@@ -1214,10 +1525,25 @@ def assert_demo_home_profile(root,theme):
     assert any(n.get("content-desc")=="Habits" and n.get("selected")=="true" for n in root.iter("node")), "Habits dock tab not selected"
     root=choose(root,"Home");require(root,"Daily habit consistency")
     root=choose(root,"Habits");require(root,"Daily Completion")
-    root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"FitTrack User")
-    root=assert_card_target(root,"Settings, Privacy & more")
-    root=assert_card_target(root,"Reminders, Local daily alerts")
-    root=assert_card_target(root,"Data export & backup, Private local records")
+    assert_shared_profile_header(root,True)
+    root=choose(root,"Open profile");shot("profile-"+theme,root);require(root,"FitTrack User")
+    # Profile destinations are full-width rows in reading order, without grid holes.
+    row_bounds=[]
+    for group,labels in (
+        ("Body & measurements",("3D body view, Visualize shape","Body measurements, Log circumferences")),
+        ("Data & reports",("Devices & data sync, Sources & permissions","Reports, Trends & summaries","Data export & backup, Private local records")),
+        ("Preferences",("Reminders, Local daily alerts","Settings, Privacy & more"))
+    ):
+        root=scroll_until(root,group);require(root,group)
+        for label in labels:
+            root=assert_card_target(root,label)
+            node=next(n for n in root.iter("node") if n.get("content-desc")==label and n.get("clickable")=="true")
+            x1,y1,x2,y2=map(int,re.findall(r"\d+",node.get("bounds")))
+            row_bounds.append((x1,x2))
+    assert max(x1 for x1,_ in row_bounds)-min(x1 for x1,_ in row_bounds)<=2
+    assert max(x2 for _,x2 in row_bounds)-min(x2 for _,x2 in row_bounds)<=2
+    screen_width=int(re.findall(r"\d+x\d+",read_shell("wm size"))[-1].split("x")[0])
+    assert all(x2-x1>=.75*screen_width for x1,x2 in row_bounds),"Profile destinations are not full-width list rows"
     assert not any(n.get("text") in ("Latest saved metrics","My progress") for n in root.iter("node")), "Duplicate metrics card remains in Profile"
     root=choose(root,"Measure");require(root,"Saved measurement · 89.60 kg")
     root=choose(root,"Home");require(root,"Daily habit consistency")
@@ -1263,6 +1589,8 @@ def theme_suite(apk,version,theme,section):
         tile=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Steps,"))
         tap_node(tile);root=wait_ui();require(root,"Today's steps")
         assert not any("8,420 steps" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node")), "Demo steps leaked into real session"
+        require(root,"No walking calorie estimate")
+        assert not any("269 kcal" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node")), "Demo walking estimate leaked into real session"
         root=scroll_until(root,"No shared record");require(root,"No shared record")
         root=choose(root,"Measure");root=scroll_until(root,"No saved measurements")
         require(root,"No saved measurements")
@@ -1293,9 +1621,21 @@ def upgrade_history_suite(apk,version):
     print("Signed upgrade preserved original water and scale history",flush=True)
 
     root=enter_demo(root)
-    root=save_water(root,"0.65");require(root,"0.65 L");shot("water-saved-dark",root)
+    root=save_water(root,"0.65",unit="mL");require(root,"0.65 L");shot("water-saved-dark",root)
     assert sum(n.get("text")=="0.65 L" for n in root.iter("node"))==1,"New demo water entry missing or duplicated"
     assert not any(n.get("text")=="0.75 L" for n in root.iter("node")),"Actual water mixed into demo"
+    # Verify the other unit and the chosen past date through the real log UI.
+    root=choose(choose(root,"Quick add"),"Water")
+    root=choose(root,"Previous water day");require(root,"Daily intake · 2.0 L")
+    root=choose(root,"Log custom water amount");root=choose(root,"Water unit");root=choose(root,"L")
+    tap(root,"Water amount");shell("input text 0.5")
+    if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
+    root=wait_ui();root=choose(root,"Save entry")
+    require(root,"Choose water date · Wed, 22 Jan 2025")
+    root=scroll_until(root,"Water entry · 22 Jan")
+    require(root,"500 mL")
+    root=scroll_until(root,"Next water day",up=True);root=choose(root,"Next water day")
+    require(root,"Today's Intake · 2.15 L")
     root=open_history(root);require(root,"Sample weight measurements")
     root=assert_history_controls(root,demo=True);require(root,"89.60 kg")
     assert not any(n.get("text") in ("83.25 kg","83.75 kg") for n in root.iter("node"))
@@ -1313,11 +1653,11 @@ SCREENSHOT_GROUPS={
                 "measure-weight-7-days","measure-weight-7-days-coverage",
                 "measure-previous-point","measure-first-point","measure-body-metrics","measure-inline-demo","measure-inline-restored","history"),
     "body": ("body","body-dragged","body-hit","body-edit-preview","body-tape-history",
-             "body-metrics","zoom","side","rear","reference","regions","selected","tape"),
-    "quick": ("quick","meal-import","writers","meal","meal-saved","water","water-monthly","water-entries","water-entry","workout","workout-goal","workout-past","workout-entry","sleep-entry","manual-weight","manual-weight-saved"),
-    "habits": ("habits","habits-list","habit-new","habits-week","habits-month","habit-detail","habit-range",
+             "body-metrics","body-muscle-atlas","zoom","side","rear","reference","regions","selected","tape"),
+    "quick": ("quick","meal-import","writers","meal","meal-saved","water","water-monthly","water-entries","water-entry","workout","workout-goal","workout-past","workout-monthly","workout-entry","sleep-entry","manual-weight","manual-weight-saved"),
+    "habits": ("habits","habits-list","habit-new","habit-icon-preset","habits-week","habits-month","habit-detail","habit-range",
                "habit-selected-day","habit-colors","habit-edit","habit-water-past","habit-detail-reference","habit-quantitative-sync","habit-report-quantity"),
-    "analytics": ("analytics","manual-chart","steps-history","metric-picker","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
+    "analytics": ("analytics","manual-chart","steps-history","steps-metric-toggle","steps-history-calendar","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
                   "goals","goals-targets","target","goals-workout-target","goals-workout-shared"),
     "profile": ("display-name","scale-profile","profile-saved","settings","privacy","advanced"),
     "sync": ("reminders","reminders-water","reminders-workout","reminders-add","reminders-time-picker","reminders-preview-saved","reminders-custom","sync","sync-diagnostics","nutrition",

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fittrack_launcher_background">#000000</color>
+    <!-- Match the internal dark-theme brand accent. -->
+    <color name="fittrack_launcher_accent">#9CDDFF</color>
+</resources>

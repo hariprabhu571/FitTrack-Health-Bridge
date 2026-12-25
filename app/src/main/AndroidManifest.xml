@@ -18,7 +18,7 @@
  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
  <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
  <queries><package android:name="com.google.android.apps.healthdata"/></queries>
- <application android:label="FitTrack Health Bridge" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+ <application android:label="FitTrack" android:icon="@mipmap/fittrack_launcher" android:roundIcon="@mipmap/fittrack_launcher" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
   <activity android:name=".PermissionsRationaleActivity" android:exported="true">
    <intent-filter><action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"/></intent-filter>
   </activity>
