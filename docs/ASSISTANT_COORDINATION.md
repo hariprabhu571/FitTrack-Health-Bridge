@@ -25,3 +25,12 @@ Questions/next steps: <specific requests for owner/coordinator>
 ```
 
 The original Dot will read subsequent entries and verify the reported evidence when the project owner asks. Keep reports concise, factual and append-only.
+
+### 2026-12-25 12:40 IST — Dot (continuation reviewer)
+Read/verified: both handoff documents; current [main 59792f0](https://github.com/hariprabhu571/FitTrack-Health-Bridge/commit/59792f060bdd255c7de89114783fe22987621bb0); authenticated repository access; both approved reference boards received privately (not published).
+Completed: diagnosed history test failure. History renders up to 60 cards ahead of import/export; the tour expects export in initial viewport. Demo handler intentionally blocks export/import. [Signed UI run](https://github.com/hariprabhu571/FitTrack-Health-Bridge/actions/runs/51741069487/job/159953010234) confirms populated history and failed visibility assertion, not a crash. Found nutrition habit/analytics aggregation disagreement for unknown fields and partial manual meals; review in progress.
+Pending: history actions above the list, explicit demo restriction, genuine real-mode import/export test, signed upgrade verification, nutrition source/unknown-field controls, full release tour, 3D screenshots vs reference boards, physical device checks.
+Test result: prior build 44 CI build/unit tests passed; exact signed UI APK installed, tour failed at Measurement history. No candidate release test yet.
+Visual differences: prior screenshot set covers only early tour; no 3D image. Written black/white/violet direction governs color differences from older boards; preserve accepted Home/Profile/navigation.
+Artifact: prior build 44 release artifact only; not approved for final delivery. [Workflow](https://github.com/hariprabhu571/FitTrack-Health-Bridge/actions/runs/51741069487).
+Next steps: isolated local fixes, integrate protected changes without overwriting main, rerun signed CI, compare actual captures and record exact commit/artifact evidence. No real device SnapCalorie export verified.
