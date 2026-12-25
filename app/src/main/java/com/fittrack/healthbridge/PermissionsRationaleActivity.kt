@@ -2,7 +2,11 @@ package com.fittrack.healthbridge
 import android.app.Activity
 import android.os.Bundle
 import android.widget.LinearLayout
-class PermissionsRationaleActivity:Activity(){
+class PermissionsRationaleActivity:Activity(), DemoSession {
+    override val demoSession by lazy { Demo.current(baseContext) }
+    override fun getSharedPreferences(name:String?,mode:Int):android.content.SharedPreferences =
+        super.getSharedPreferences(Demo.file(name,demoSession),mode)
+
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
   val c=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}

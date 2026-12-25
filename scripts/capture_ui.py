@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Run against a disposable DEBUG emulator only. Fixtures are never bundled in the app."""
-import datetime as dt
-import json
+"""Exercise the signed release through visible controls on a disposable emulator."""
+
+
 import pathlib
 import re
 import subprocess
-import tempfile
+
 import time
 import xml.etree.ElementTree as ET
 
@@ -16,22 +16,6 @@ def adb(*args, **kw):
     return subprocess.run(["adb", *args], check=True, **kw)
 def shell(command):
     return adb("shell", command, text=True, stdout=subprocess.PIPE).stdout
-def pref(name, values):
-    root=ET.Element("map")
-    for k,v in values.items():
-        if isinstance(v,float):
-            ET.SubElement(root,"float",{"name":k,"value":str(v)})
-        elif isinstance(v, int):
-            ET.SubElement(root,"long" if abs(v)>2147483647 else "int",{"name":k,"value":str(v)})
-        else:
-            ET.SubElement(root,"string",{"name":k}).text=str(v)
-    with tempfile.NamedTemporaryFile(suffix=".xml") as f:
-        ET.ElementTree(root).write(f.name,encoding="utf-8",xml_declaration=True)
-        remote="/data/local/tmp/"+name+".xml"
-        adb("push",f.name,remote,stdout=subprocess.DEVNULL)
-        shell("chmod 644 "+remote)
-        shell("run-as "+PACKAGE+" sh -c 'mkdir -p shared_prefs && cat "+remote+" > shared_prefs/"+name+".xml'")
-        shell("rm "+remote)
 
 def focused():
     return any("mCurrentFocus=" in line and PACKAGE+"/" in line
@@ -102,24 +86,6 @@ def start():
     shell("wm dismiss-keyguard")
     shell("am start -W -n "+PACKAGE+"/.MainActivity")
     return wait_ui()
-def seed():
-    today=dt.date.today();day=today.isoformat();earlier=(today-dt.timedelta(days=20)).isoformat()
-    stamp=int(time.time()*1000)
-    pref("fittrack_appearance",{"theme_mode":"dark"})
-    pref("fittrack_local_v3",{"name":"Alex Morgan","goal_steps":"10000","goal_calories":"1600","goal_sleepHours":"8","goal_protein":"130","sync_status":"Demo fixture"})
-    pref("fittrack_goals",{"target":80.0})
-    pref("fittrack_body_measurements",{"waist":103.0,"chest":110.0,"hip":102.0,"upper_arm":35.0,"thigh":58.0,"calf":39.0})
-    pref("hb411_profile",{"age":22,"height":173,"sex":0})
-    pref("hb411_history",{"records":f"{day} 06:30:00 | 90.0 kg | BMI 30.1 | Fat 35.0% | Muscle 31.8% | Water 54.2% | Protein 16.9%\n{earlier} 06:30:00 | 93.4 kg | BMI 31.2 | Fat 36.2%"})
-    vals={"steps":10420,"calories":920,"protein":102,"sleepHours":7.333,"water":2.0}
-    for key in list(vals): vals[key+"Source"]="Emulator sample";vals[key+"UpdatedAt"]=stamp
-    pref("fittrack_sync",{"days":json.dumps({day:vals}),"last_attempt":stamp,"last_sync":stamp})
-    items=[]
-    cases=[("steps","10,000 steps","STEPS",10000),("protein","100 g protein","PROTEIN",100),("water","Drink water","MANUAL",1),("smoke","No smoking","MANUAL",1),("gym","Gym / workout","MANUAL",1)]
-    for id,name,mode,target in cases:
-        items.append({"id":id,"name":name,"mode":mode,"target":target,"created":earlier,"weekdays":[1,2,3,4,5,6,7]})
-    logs={"smoke":{day:"COMPLETE",(today-dt.timedelta(days=1)).isoformat():"COMPLETE"},"water":{day:"COMPLETE"},"gym":{(today-dt.timedelta(days=1)).isoformat():"MISSED"}}
-    pref("fittrack_habits",{"items":json.dumps(items),"logs":json.dumps(logs)})
 
 def choose(root,label):
     for attempt in range(5):
@@ -149,11 +115,12 @@ def tour(root,theme):
         root=wait_ui()
     go("Measure")
     capture("measure","Latest saved")
-    require(root,"↓ −3.40 kg")
-    require(root,"↓ −1.1")
+    require(root,"↓ −0.40 kg")
+    require(root,"↓ −0.1")
     go("Measure now")
     capture("live","Ready to measure")
     require(root,"90.00 kg")
+    go("Preview measurement");capture("live-preview","90.00 kg")
     for label,expected,slug in [("Scale profile","Save profile","scale-profile"),("Measurement history","Export history","history")]:
         go(label);capture(slug,expected);back()
     back()
@@ -163,15 +130,22 @@ def tour(root,theme):
         root=wait_ui()
     time.sleep(1)
     capture("body","Select region")
+    go("Metrics");capture("body-metrics","Waist");go("Body")
     go("Zoom in");capture("zoom","Zoom out");go("Reset")
     go("Side");capture("side","Zoom in")
+    go("Back");capture("rear","Zoom in")
     go("Front");go("Reference form");time.sleep(4);root=wait_ui();capture("reference","Your inputs")
     go("Select region");capture("regions","Anatomical region")
     go("Waist");capture("selected","Waist")
     back()
     go("Quick add");capture("quick","Manual weight")
     for title,slug in [("Meal","meal"),("Water","water"),("Workout","workout"),("Sleep","sleep-entry"),("Manual weight","manual-weight")]:
-        go(title);capture(slug,"Save entry")
+        go(title)
+        if title=="Meal":
+            capture("meal-import","Demo meals")
+            go("Nutrition sources");capture("writers","Sample records only");back()
+            go("Enter manually")
+        capture(slug,"Save entry")
         if theme=="dark" and title=="Water":
             tap(root,"Water (L)");time.sleep(1)
             shell("input text 0.5");time.sleep(.5)
@@ -179,6 +153,7 @@ def tour(root,theme):
             root=wait_ui();require(root,"0.5")
             go("Save entry");require(root,"Manual entries");shell("input swipe 500 1650 500 850 350");root=wait_ui();capture("water-saved","0.50 L")
         else:back()
+        if title=="Meal":back()
     go("Tape measurement");capture("tape","Waist")
     back();go("Scale reading");require(root,"Ready to measure");back();go("Habit");capture("habits","Add habit")
     go("+ Add habit");capture("habit-new","Create habit");back()
@@ -188,6 +163,7 @@ def tour(root,theme):
     go("Customize calendar colors");capture("habit-colors","Calendar status colors");back()
     go("Edit habit");capture("habit-edit","Edit habit");back()
     go("Analytics");capture("analytics","Weight trend")
+    go("Manual");capture("manual-chart","Manual");go("HB-411")
     go("Weekly / monthly reports");capture("reports","Weekly");go("Weekly");capture("weekly","Last 7 days");back()
     go("Insights");capture("insights","Weight trend");back()
     go("Goals & plan");capture("goals","Weight target");go("Set target");capture("target","Save");back();back()
@@ -201,12 +177,16 @@ def tour(root,theme):
     go("Home")
     tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Sleep,"))
     tap_node(tile);root=wait_ui();capture("sleep","Last 7 nights")
-    go("Home");shell("input swipe 500 1600 500 700 300");root=wait_ui();go("Daily timeline");capture("timeline","Daily totals")
+    go("Home");shell("input swipe 500 1600 500 700 300");root=wait_ui();go("Daily timeline");capture("timeline","Timeline")
     return root
 
 if __name__ == "__main__":
-    apk=next(pathlib.Path("apk-for-ui").rglob("app-debug.apk"))
-
+    apk=next(pathlib.Path("apk-for-ui").rglob("app-release.apk"))
+    assert shell("getprop ro.kernel.qemu").strip()=="1"
+    adb("install","-r",str(apk))
+    shell("cmd uimode night yes")
+    import hashlib
+    print("Signed APK SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),flush=True)
     # Screenshot dimensions roughly match a modern 393dp phone.
     shell("wm size 1080x2340");shell("wm density 440")
     shell("settings put system font_scale 1.0")
@@ -214,38 +194,40 @@ if __name__ == "__main__":
     shell("settings put global transition_animation_scale 0")
     shell("settings put global animator_duration_scale 0")
     shell("cmd statusbar collapse");shell("wm dismiss-keyguard")
-    release=next(pathlib.Path("apk-for-ui").rglob("app-release.apk"))
-    assert shell("getprop ro.kernel.qemu").strip()=="1"
-    adb("install","-r",str(release))
-    shell("cmd uimode night yes")
-    root=start();shot("home-release",root);require(root,"No score")
-    for control,slug in [("Measure","measure"),("3D body visualization","body"),("Side","side")]:
-        root=choose(root,control)
-        time.sleep(3);root=wait_ui();shot(slug+"-release",root)
-    root=choose(root,"Quick add");shot("quick-release",root)
-    root=choose(root,"Analytics");shot("analytics-release",root)
-    root=choose(root,"Profile");shot("profile-release",root)
-    root=choose(root,"Settings");shot("settings-release",root)
-    adb("uninstall",PACKAGE)
-    adb("install","-r",str(apk))
-    shell("am force-stop "+PACKAGE);seed()
-    root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"7h 20m");require(root,"Today's habits")
-    tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress");require(root,"90.0 kg");require(root,"-3.4 kg")
-    tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
-    tap(root,"Quick add");root=wait_ui();require(root,"Quick add");require(root,"Manual weight")
-    tap(root,"Home");root=wait_ui();require(root,"Daily habit consistency")
-    tour(root,"dark")
-    shell("am force-stop "+PACKAGE)
-    adb("install","-r",str(apk))
-    print("Reinstalled matching debug APK without clearing seeded records",flush=True)
-    pref("fittrack_appearance",{"theme_mode":"light"})
-    root=start();shot("home-light",root);require(root,"Daily habit consistency")
-    tap(root,"Profile");root=wait_ui();shot("profile-light",root);require(root,"Alex Morgan")
-    tour(root,"light")
-    shell("am force-stop "+PACKAGE);shell("pm clear "+PACKAGE);pref("fittrack_appearance",{"theme_mode":"dark"})
+
     root=start();shot("home-empty-dark",root);require(root,"No score")
     root=choose(root,"Measure");shot("measure-empty-dark",root);require(root,"No saved measurements")
     assert not any("↓" in n.get("text","") or "↑" in n.get("text","") for n in root.iter("node"))
+    root=choose(choose(root,"Quick add"),"Meal")
+    time.sleep(2);root=wait_ui()
+    shot("nutrition-real",root);require(root,"No meals for this day")
+    root=choose(root,"Nutrition sources");shot("sources-real",root);require(root,"Allow nutrition access")
+    shell("input keyevent BACK");root=wait_ui()
+    # Create a single local entry on this disposable device to prove isolation.
+    root=choose(choose(root,"Quick add"),"Water")
+    tap(root,"Water (L)");time.sleep(1);shell("input text 0.75");time.sleep(.5)
+    if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
+    root=choose(wait_ui(),"Save entry")
+    shell("input swipe 500 1650 500 850 350");root=wait_ui()
+    require(root,"0.75 L");shot("personal-before",root)
+    root=choose(choose(root,"Profile"),"Settings")
+    root=choose(root,"Dark");root=choose(root,"Start demo")
+    for theme in ["dark","light"]:
+        if theme=="light":
+            shell("am force-stop "+PACKAGE)
+            adb("install","-r",str(apk))
+            root=start()
+            root=choose(choose(root,"Profile"),"Settings")
+            root=choose(root,"Light");root=choose(root,"Home")
+        shot("home-"+theme,root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"7h 20m");require(root,"Today's habits")
+        root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"Alex Morgan");require(root,"My progress");require(root,"90.0 kg");require(root,"-3.4 kg")
+        root=choose(root,"Home");require(root,"Daily habit consistency")
+        root=tour(root,theme)
+    root=choose(root,"Exit demo");require(root,"No score")
+    root=choose(root,"Measure");require(root,"No saved measurements")
+    root=choose(root,"Quick add");shell("input swipe 500 1650 500 850 350");root=wait_ui()
+    require(root,"0.75 L");shot("personal-after",root)
+    assert not any("0.50 L" in n.get("text","") for n in root.iter("node"))
     shell("am force-stop "+PACKAGE);shell("wm size 900x1900");shell("settings put system font_scale 1.2")
     root=start();root=choose(root,"Quick add");shot("quick-small",root);require(root,"Meal")
-    print("Visual smoke test passed: home and profile in both themes, navigation and empty-data state.")
+    print("Signed smoke test passed: sample and personal records stayed separate.")

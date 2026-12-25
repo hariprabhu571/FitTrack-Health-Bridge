@@ -82,4 +82,3 @@ object FitTrackTheme {
         view.setTextColor(if (secondary) palette.secondaryText else palette.text)
     }
 }
-

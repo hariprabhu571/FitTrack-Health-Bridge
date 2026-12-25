@@ -74,6 +74,6 @@ object FitTrackBottomNav {
             }
             bar.addView(tab,LinearLayout.LayoutParams(0,-2,1f))
         }
-        return bar
+        return Demo.wrap(activity,bar)
     }
 }

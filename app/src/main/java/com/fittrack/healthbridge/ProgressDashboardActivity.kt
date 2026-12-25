@@ -14,7 +14,11 @@ import android.widget.TextView
 import java.util.Locale
 
 /** Local-only overview; reads existing HB-411 history without altering its storage format. */
-class ProgressDashboardActivity : Activity() {
+class ProgressDashboardActivity : Activity(), DemoSession {
+    override val demoSession by lazy { Demo.current(baseContext) }
+    override fun getSharedPreferences(name:String?,mode:Int):android.content.SharedPreferences =
+        super.getSharedPreferences(Demo.file(name,demoSession),mode)
+
  private data class Entry(val date: String, val weight: Float, val bmi: Float?, val fat: Float?, val muscle: Float?, val water: Float?, val protein: Float?)
  private val ink get() = FitTrackTheme.palette(this).text
  private val muted get() = FitTrackTheme.palette(this).secondaryText

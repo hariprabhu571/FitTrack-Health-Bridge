@@ -32,13 +32,19 @@ object ScaleHistory {
 data class LocalLog(val id: String, val date: String, val timestamp: Long, val kind: String, val title: String, val values: Map<String, Double>)
 class FitTrackData(context: Context) {
     private val prefs = context.getSharedPreferences("fittrack_local_v3", Context.MODE_PRIVATE)
+    private var cached:String?=null
+    private var entries=listOf<LocalLog>()
     fun logs(): List<LocalLog> {
-        val array = runCatching { JSONArray(prefs.getString("logs", "[]")) }.getOrDefault(JSONArray())
-        return (0 until array.length()).mapNotNull { i ->
+        val raw=prefs.getString("logs","[]").orEmpty()
+        if(cached==raw)return entries
+        val array = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+        entries=(0 until array.length()).mapNotNull { i ->
             val item = array.optJSONObject(i) ?: return@mapNotNull null
             val values = item.optJSONObject("values") ?: JSONObject()
             LocalLog(item.optString("id"), item.optString("date"), item.optLong("timestamp"), item.optString("kind"), item.optString("title"), values.keys().asSequence().mapNotNull { k -> values.optDouble(k).takeIf { it.isFinite() }?.let { k to it } }.toMap())
         }.sortedByDescending { it.timestamp }
+        cached=raw
+        return entries
     }
     fun saveLog(kind: String, title: String, values: Map<String, Double>, date: LocalDate = LocalDate.now()):String {
         require(title.isNotBlank() && values.isNotEmpty() && values.values.all { it.isFinite() && it >= 0 })

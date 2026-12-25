@@ -31,7 +31,12 @@ import kotlin.math.abs
  * Real on-device triangle geometry and depth-tested OpenGL ES lighting.
  * Displays a generic reference body deformed by optional circumference inputs.
  */
-class BodyModelActivity : Activity() {
+class BodyModelActivity : Activity(), DemoSession {
+    override val demoSession by lazy { Demo.current(baseContext) }
+    override fun getSharedPreferences(name:String?,mode:Int):android.content.SharedPreferences =
+        super.getSharedPreferences(Demo.file(name,demoSession),mode)
+
+
     private lateinit var root: LinearLayout
     private lateinit var container: FrameLayout
     private lateinit var info: TextView
@@ -66,30 +71,66 @@ class BodyModelActivity : Activity() {
         heading.addView(label("Body view",19f).apply { gravity=Gravity.CENTER;setPadding(0,0,dp(48),0); setTypeface(null,Typeface.BOLD) },
             LinearLayout.LayoutParams(0,-2,1f))
         root.addView(heading)
-        root.addView(label("Measurement-based shape · not a scan",13f,true))
-        val controls = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        controls.addView(action("Front") { modelView?.setAngle(0f) }, weighted())
-        controls.addView(action("Side") { modelView?.setAngle(90f) }, weighted())
-        controls.addView(action("Back") { modelView?.setAngle(180f) }, weighted())
-        controls.addView(action("Reset") { modelView?.reset() }, weighted())
-        root.addView(controls)
-        container = FrameLayout(this).apply { background = FitTrackTheme.card(palette,18f,resources.displayMetrics.density) }
+        val tabs=LinearLayout(this).apply{gravity=Gravity.CENTER}
+        root.addView(tabs)
+        container = FrameLayout(this).apply { background=FitTrackTheme.card(palette,18f,resources.displayMetrics.density) }
+        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER}
+        fun control(text:String,description:String=text,run:()->Unit){
+            controls.addView(action(text,description,run),LinearLayout.LayoutParams(dp(61),dp(48)).apply{bottomMargin=dp(4)})
+        }
+        control("Front"){modelView?.setAngle(0f)}
+        control("Side"){modelView?.setAngle(90f)}
+        control("Back"){modelView?.setAngle(180f)}
+        control("Reset"){modelView?.reset()}
+        control("+","Zoom in"){modelView?.adjustZoom(1.18f)}
+        control("−","Zoom out"){modelView?.adjustZoom(.85f)}
+        val rail=android.widget.ScrollView(this).apply{addView(controls);isVerticalScrollBarEnabled=false}
+        val measures=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val list=android.widget.ScrollView(this).apply{addView(measures);visibility=View.GONE}
+        fun showMetrics(active:Boolean){
+            rail.visibility=if(active)View.GONE else View.VISIBLE
+            list.visibility=if(active)View.VISIBLE else View.GONE
+            if(active){
+                measures.removeAllViews()
+                HumanBodyMesh.Region.values().filter{it.key!=null}.forEach{region->
+                    val cm=currentInputs.circumferences[requireNotNull(region.key)]
+                    val reading=if(reference || cm==null)"—" else String.format(Locale.US,"%.1f cm",cm)
+                    measures.addView(action(region.label+"   "+reading){select(region)},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(3)})
+                }
+            }
+            (modelView?.layoutParams as? FrameLayout.LayoutParams)?.let{
+                it.marginEnd=dp(if(active)145 else 62);modelView?.layoutParams=it
+            }
+            for(i in 0..1){
+                val tab=tabs.getChildAt(i) as Button
+                val on=active==(i==1)
+                tab.isSelected=on
+                tab.setTextColor(if(on)palette.background else palette.text)
+                tab.background=FitTrackUi.ripple(this,if(on)palette.accent else palette.surface,16)
+            }
+        }
+        tabs.addView(action("Body"){showMetrics(false)},weighted())
+        tabs.addView(action("Metrics"){showMetrics(true)},weighted())
+        showMetrics(false)
+        container.addView(rail,FrameLayout.LayoutParams(dp(62),-2,Gravity.END or Gravity.CENTER_VERTICAL))
+        container.addView(list,FrameLayout.LayoutParams(dp(145),-2,Gravity.END or Gravity.CENTER_VERTICAL))
         status = label("Preparing offline body model…",15f,true).apply { gravity = Gravity.CENTER; setPadding(dp(14),dp(12),dp(14),dp(12)) }
         container.addView(status,FrameLayout.LayoutParams(-1,-1))
         root.addView(container,LinearLayout.LayoutParams(-1,0,1f))
-        val buttonRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        buttonRow.addView(action("−", "Zoom out") { modelView?.adjustZoom(.85f) }, weighted())
-        buttonRow.addView(action("+", "Zoom in") { modelView?.adjustZoom(1.18f) }, weighted())
+        val buttonRow=LinearLayout(this).apply{gravity=Gravity.CENTER}
+        buttonRow.addView(action("Measurements"){startActivity(Intent(this,BodyMeasurementsActivity::class.java))},weighted())
         compare = action(if(getSharedPreferences("fittrack_body_measurements",0).contains("previous_time"))"Previous inputs" else "Reference form") {
             val hasPrevious=getSharedPreferences("fittrack_body_measurements",0).contains("previous_time")
             previous=hasPrevious && !reference && !previous
             reference=if(previous)false else !reference
             compare.text=if(reference)"Your inputs" else if(previous)"Reference form" else if(hasPrevious)"Previous inputs" else "Reference form"
-            refreshModel()
+            compare.contentDescription=compare.text
+            refreshModel();showMetrics(list.visibility==View.VISIBLE)
         }
-        buttonRow.addView(compare,LinearLayout.LayoutParams(0,-2,2f))
+        buttonRow.addView(compare,weighted())
         root.addView(buttonRow)
         info = label("Drag to rotate · Pinch to zoom · Tap a region",14f)
+        info.gravity=Gravity.CENTER
         info.setPadding(dp(8),dp(6),dp(8),dp(6))
         root.addView(info)
         val detail = LinearLayout(this).apply { gravity = Gravity.CENTER }
@@ -99,11 +140,8 @@ class BodyModelActivity : Activity() {
                     select(HumanBodyMesh.Region.values()[position])
                 }.show()
         },weighted())
-        detail.addView(action("Edit measurements") {
-            startActivity(Intent(this,BodyMeasurementsActivity::class.java))
-        },weighted())
+        detail.addView(label("Illustrative model · No regional fat measurement",12f,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,1.3f))
         root.addView(detail)
-        root.addView(label("Shape is illustrative, based on entered circumferences. No regional fat or muscle distribution is measured.",12f,true))
         root.addView(FitTrackBottomNav.create(this))
         FitScreen.insets(this,root)
         setContentView(root)
@@ -118,7 +156,7 @@ class BodyModelActivity : Activity() {
             renderer=scene
             val view=ModelView(scene,::select)
             modelView=view
-            container.addView(view,0,FrameLayout.LayoutParams(-1,-1))
+            container.addView(view,0,FrameLayout.LayoutParams(-1,-1).apply{marginEnd=dp(62)})
         } catch (_: RuntimeException) {
             showFallback("Interactive 3D is unavailable on this device.")
         }
@@ -161,7 +199,7 @@ class BodyModelActivity : Activity() {
                     modelView?.updateMesh(mesh)
                     status.visibility=View.GONE
                 }
-            } catch (_: RuntimeException) {
+            } catch (_: Exception) {
                 runOnUiThread {
                     if(!isDestroyed && token==revision) showFallback("The 3D model could not be prepared.")
                 }
@@ -313,7 +351,7 @@ class BodyModelActivity : Activity() {
                 program=linkProgram()
                 GLES20.glEnable(GLES20.GL_DEPTH_TEST)
                 GLES20.glDisable(GLES20.GL_CULL_FACE)
-                GLES20.glClearColor(Color.red(colors.surface)/255f,Color.green(colors.surface)/255f,Color.blue(colors.surface)/255f,1f)
+                GLES20.glClearColor(Color.red(colors.background)/255f,Color.green(colors.background)/255f,Color.blue(colors.background)/255f,1f)
             } catch (_: RuntimeException) { program=0; error("Unable to initialize the offline 3D renderer.") }
         }
         override fun onSurfaceChanged(gl: GL10?,width: Int,height: Int) {
@@ -332,7 +370,7 @@ class BodyModelActivity : Activity() {
             val body=mesh ?: return
             if(program==0) return
             val aspect=viewportWidth.toFloat()/viewportHeight
-            val yExtent=maxOf(1.02f,.44f/aspect)/zoom
+            val yExtent=maxOf(.995f,.40f/aspect)/zoom
             val xExtent=yExtent*aspect
             Matrix.orthoM(projection,0,-xExtent,xExtent,-yExtent,yExtent,.1f,10f)
             Matrix.setIdentityM(model,0)
@@ -420,9 +458,9 @@ class BodyModelActivity : Activity() {
                     float fill = max(dot(n,normalize(vec3(0.8,-0.1,0.4))),0.0);
                     float rim = pow(1.0-abs(n.z),2.0)*0.10;
                     float spec=pow(max(dot(n,normalize(vec3(-0.32,0.45,1.0))),0.0),18.0);
-                    float shade = 0.28 + key*0.61 + fill*0.15 + rim + spec*0.13;
-                    vec3 material = vec3(0.85,0.86,0.90);
-                    if(abs(vRegion-uSelected)<0.25) material = mix(material,uAccent,0.8);
+                    float shade = 0.31 + key*0.52 + fill*0.19 + rim + spec*0.028;
+                    vec3 material = vec3(0.86,0.865,0.89);
+                    if(abs(vRegion-uSelected)<0.25) material = mix(material,uAccent,0.66);
                     gl_FragColor = vec4(material*shade,1.0);
                 }
             """.trimIndent())

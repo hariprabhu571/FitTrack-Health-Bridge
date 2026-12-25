@@ -47,28 +47,63 @@ object SavedMetrics {
         val records=ScaleHistory.read(a)
         val target=a.getSharedPreferences("fittrack_goals",0).getFloat("target",0f).toDouble()
         val keys=if(compact) ScaleHistory.units.keys.take(3) else ScaleHistory.units.keys.toList()
-        val columns=if(a.resources.configuration.run{fontScale>1.22f || screenWidthDp<350})1 else 2
+        val columns=when{
+            a.resources.configuration.fontScale>1.3f->1
+            compact || a.resources.configuration.screenWidthDp<370 || a.resources.configuration.fontScale>1.08f->2
+            else->3
+        }
+        val weight=compareSaved(records,"Weight",target)
         fun tile(key:String):LinearLayout=col().apply{
-            val c=compareSaved(records,key,target)
+            val c=if(key=="Weight")weight else compareSaved(records,key,target)
+            val hero=key=="Weight"
             background=FitTrackUi.round(a,p.surface,16,p.divider)
-            setPadding(dp(13),dp(12),dp(10),dp(12))
+            setPadding(dp(if(hero)16 else 9),dp(10),dp(9),dp(10))
             fun line(t:String,size:Float,muted:Boolean=false,bold:Boolean=false,color:Int?=null){
-                addView(FitTrackUi.label(a,t,size,muted,bold).apply{setPadding(0,dp(2),0,dp(2));color?.let{setTextColor(it)}})
+                addView(FitTrackUi.label(a,t,size,muted,bold).apply{
+                    if(!hero) gravity=android.view.Gravity.CENTER
+                    setPadding(0,dp(2),0,dp(2));color?.let{setTextColor(it)}
+                })
             }
-            line(if(key=="Weight")"Latest saved · HB-411" else key,13f,true)
-            fun weight(v:Double)=String.format(Locale.US,"%.2f lb",v*2.20462262)
-            line(if(c!=null && pounds && key=="Weight")weight(c.value) else c?.display(c.value)?:"—",if(key=="Weight")34f else 21f,false,true)
+            fun format(v:Double)=if(pounds && hero)String.format(Locale.US,"%.2f lb",v*2.20462262) else c?.display(v)?:"—"
+            val change=c?.change()?.let{t->
+                val d=c.delta
+                if(pounds && hero && d!=null && d!=0.0)(if(d>0)"↑ +" else "↓ −")+format(abs(d)) else t
+            }
+            val tint=when(c?.progress){1->p.success;-1->p.missed;else->p.secondaryText}
+            val title=when(key){"Weight"->"Latest saved · HB-411";"Visceral fat index"->"Visceral index";"Subcutaneous fat"->"Under-skin fat";else->key}
+            line(title,13f,true,true)
+            if(hero && columns>1){
+                val main=LinearLayout(a).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
+                main.addView(FitTrackUi.label(a,c?.let{format(it.value)}?:"—",32f,false,true),LinearLayout.LayoutParams(0,-2,1f))
+                if(change!=null)main.addView(FitTrackUi.label(a,change,14f,false,true).apply{
+                    setTextColor(tint);background=FitTrackUi.round(a,p.elevated,12);setPadding(dp(9),dp(8),dp(9),dp(8))
+                })
+                addView(main)
+            }else{
+                line(c?.let{format(it.value)}?:"—",if(hero)31f else 19f,false,true)
+                if(change!=null)line(change,13f,false,true,tint)
+            }
             if(c!=null){
-                c.change()?.let{deltaText->val change=c.delta?:0.0;line(if(pounds && key=="Weight" && change!=0.0)(if(change>0)"↑ +" else "↓ −")+weight(abs(change)) else deltaText,14f,false,true,when(c.progress){1->p.success;-1->p.missed;else->p.text})}
-                line(c.latest.timestamp,11f,true)
-                c.previous?.let { line("Previous "+(if(pounds && key=="Weight")weight(it.metrics.getValue(key)) else c.display(it.metrics.getValue(key)))+" · "+it.timestamp,11f,true) }
-            }else line(if(key=="Weight")"No saved measurements" else "Not recorded",12f,true)
+                if(hero || c.latest.timestamp!=weight?.latest?.timestamp)line(c.latest.timestamp,12f,true)
+                val prior=c.previous?.let{"Previous "+format(it.metrics.getValue(key))+" · "+it.timestamp}
+                if(hero && prior!=null)line(prior,12f,true)
+                val note=listOfNotNull(key+" · "+format(c.value),c.latest.timestamp,prior,change).joinToString("\n")
+                contentDescription=title+" · "+note
+                isFocusable=true
+                setOnClickListener{
+                    android.app.AlertDialog.Builder(a).setTitle(key).setMessage(note+
+                      (if(ScaleHistory.units[key]=="%")"\n\npp means percentage points." else "")+
+                      (if(c.progress!=0)"\n\nColor shows movement toward or away from your weight target." else "")+
+                      (if(hero)"" else "\n\nBody composition is estimated from your scale and profile."))
+                      .setPositiveButton("Close",null).show().also{FitScreen.tint(a,it)}
+                }
+            }else line(if(hero)"No saved measurements" else "Not recorded",12f,true)
         }
         root.addView(tile("Weight"))
-        if(records.isNotEmpty())keys.drop(1).chunked(columns).forEach{group->
+        if(weight!=null)keys.drop(1).chunked(columns).forEach{group->
             val row=LinearLayout(a)
-            group.forEachIndexed{i,key->row.addView(tile(key),LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(8)})}
-            root.addView(row,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+            group.forEachIndexed{i,key->row.addView(tile(key),LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(7)})}
+            root.addView(row,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
         }
         return root
     }

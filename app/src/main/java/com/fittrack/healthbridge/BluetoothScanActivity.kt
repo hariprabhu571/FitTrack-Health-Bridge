@@ -38,7 +38,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-class BluetoothScanActivity : Activity() {
+class BluetoothScanActivity : Activity(), DemoSession {
+    override val demoSession by lazy { Demo.current(baseContext) }
+    override fun getSharedPreferences(name:String?,mode:Int):android.content.SharedPreferences =
+        super.getSharedPreferences(Demo.file(name,demoSession),mode)
+
  private lateinit var status: TextView
  private lateinit var ageInput: EditText
  private lateinit var heightInput: EditText
@@ -216,6 +220,7 @@ class BluetoothScanActivity : Activity() {
  }
  }
  private fun connectScale() {
+  if(demoSession){Demo.blocked(this);return}
   if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
    requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 102)
    return
@@ -253,7 +258,7 @@ class BluetoothScanActivity : Activity() {
      if (decoded.reading != null) {
       val reading = decoded.reading
       lastReading = reading
-      if (lastSavedSession.isEmpty()) liveOutput?.text = "Live weight: %.2f kg · reading in progress".format(Locale.US, reading.weightKg)
+      if (lastSavedSession.isEmpty()) liveOutput?.text = "Live\n%.2f kg\nStand still".format(Locale.US, reading.weightKg)
       decodedCount++
       decodedStatusCounts[reading.status] = (decodedStatusCounts[reading.status] ?: 0) + 1
       val decision = measurementTracker.observe(reading.weightKg, reading.stable, reading.status)
@@ -317,9 +322,37 @@ class BluetoothScanActivity : Activity() {
     gravity=android.view.Gravity.CENTER
     setPadding(24,68,24,68);background=FitTrackUi.round(this@BluetoothScanActivity,palette.surface,18,palette.divider)
   }
-  layout.addView(liveOutput)
-  layout.addView(FitTrackUi.label(this,"Start first, then wake the scale. Stand still until a completed reading is saved.",14f,true))
-  measureButton=Button(this).apply{text="Start measurement · 25 s";setOnClickListener{diagnosticMode=true;scan()}}
+  val dial=android.widget.FrameLayout(this).apply{
+   minimumHeight=FitTrackUi.dp(this@BluetoothScanActivity,216)
+   background=FitTrackUi.round(this@BluetoothScanActivity,palette.surface,18,palette.divider)
+  }
+  val track=FitTrackUi.Ring(this,null)
+  val side=FitTrackUi.dp(this,212)
+  dial.addView(track,android.widget.FrameLayout.LayoutParams(side,side,android.view.Gravity.CENTER))
+  val waiting=android.widget.ProgressBar(this).apply{
+    isIndeterminate=true;indeterminateTintList=android.content.res.ColorStateList.valueOf(palette.accent);visibility=android.view.View.GONE
+  }
+  dial.addView(waiting,android.widget.FrameLayout.LayoutParams(side,side,android.view.Gravity.CENTER))
+  liveOutput!!.apply{
+    textSize=17f;setPadding(0,0,0,0);background=null
+    addTextChangedListener(object:android.text.TextWatcher{
+      override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+      override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
+      override fun afterTextChanged(s:android.text.Editable?){
+        val active=s.toString().startsWith("Live") || s.toString().startsWith("Listening")
+        waiting.visibility=if(active)android.view.View.VISIBLE else android.view.View.GONE
+        track.visibility=if(active)android.view.View.GONE else android.view.View.VISIBLE
+        setTextColor(if(s.toString().startsWith("Saved"))palette.success else palette.text)
+      }
+    })
+  }
+  dial.addView(liveOutput,android.widget.FrameLayout.LayoutParams(FitTrackUi.dp(this,146),-2,android.view.Gravity.CENTER))
+  layout.addView(dial)
+  layout.addView(FitTrackUi.label(this,if(demoSession)"Sample preview only. Bluetooth is off in demo." else "Step on the scale after starting. Stay still until saved.",14f,true))
+  measureButton=Button(this).apply{text=if(demoSession)"Preview measurement" else "Start measurement · 25 s"
+    setOnClickListener{
+      if(demoSession)liveOutput?.text="Demo reading · 90.00 kg" else {diagnosticMode=true;scan()}
+    }}
   layout.addView(measureButton)
   layout.addView(saved)
   fun route(label:String,id:String){layout.addView(Button(this).apply{text=label;setOnClickListener{startActivity(Intent(this@BluetoothScanActivity,BluetoothScanActivity::class.java).putExtra("section",id))}})}
@@ -330,7 +363,7 @@ class BluetoothScanActivity : Activity() {
   sexInput = Spinner(this).apply { adapter = ArrayAdapter(this@BluetoothScanActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Male", "Female")) }
   profile.addView(FitTrackUi.label(this,"Age · years",14f,true));profile.addView(ageInput)
   profile.addView(FitTrackUi.label(this,"Height · cm",14f,true));profile.addView(heightInput)
-  profile.addView(sexInput)
+  profile.addView(FitTrackUi.label(this,"Sex used for estimates",14f,true));profile.addView(sexInput)
   restoreProfile()
   profile.addView(Button(this).apply { text = "Save profile"; setOnClickListener { saveProfile() } })
   advanced.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
@@ -351,6 +384,7 @@ class BluetoothScanActivity : Activity() {
   advanced.addView(Button(this).apply { text = "Optional mark: Weight stable"; setOnClickListener { markStage("STABLE") } })
   advanced.addView(Button(this).apply { text = "Connect HB-411 and discover services"; setOnClickListener { connectScale() } })
   advanced.addView(Button(this).apply { text = "Copy full diagnostic report"; setOnClickListener {
+   if(demoSession){Demo.blocked(this@BluetoothScanActivity);return@setOnClickListener}
    val report = if (lastCaptureReport.isNotBlank()) lastCaptureReport else status.text.toString()
    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
    clipboard.setPrimaryClip(ClipData.newPlainText("HB-411 diagnostics", report))
@@ -420,7 +454,7 @@ class BluetoothScanActivity : Activity() {
     val old = prefs.getString("records", "").orEmpty()
     prefs.edit().putString("records", (line + "\n" + old)).apply()
     refreshHistory()
-    liveOutput?.text = "Completed reading saved · %.2f kg".format(Locale.US, reading.weightKg)
+    liveOutput?.text = "Saved\n%.2f kg".format(Locale.US, reading.weightKg)
    }
   }
  }
@@ -443,6 +477,7 @@ class BluetoothScanActivity : Activity() {
   }
  }
  private fun exportHistory() {
+  if(demoSession){Demo.blocked(this);return}
   val records = getSharedPreferences("hb411_history", Context.MODE_PRIVATE).getString("records", "").orEmpty()
   if (records.isBlank()) { Toast.makeText(this, "No history to export", Toast.LENGTH_SHORT).show(); return }
   val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -453,6 +488,7 @@ class BluetoothScanActivity : Activity() {
   startActivityForResult(intent, 301)
  }
  private fun importHistory() {
+  if(demoSession){Demo.blocked(this);return}
   val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
    addCategory(Intent.CATEGORY_OPENABLE)
    type = "text/plain"
@@ -462,6 +498,7 @@ class BluetoothScanActivity : Activity() {
  @Deprecated("Android activity result compatibility")
  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
   super.onActivityResult(requestCode, resultCode, data)
+  if(demoSession)return
   if (resultCode != Activity.RESULT_OK) return
   val uri: Uri = data?.data ?: return
   try {
@@ -485,6 +522,7 @@ class BluetoothScanActivity : Activity() {
   } catch (e: Exception) { Toast.makeText(this, "History operation failed: ${e.message}", Toast.LENGTH_LONG).show() }
  }
  private fun scan() {
+  if(demoSession){Demo.blocked(this);return}
   val permissions = if (Build.VERSION.SDK_INT >= 31)
    arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -512,7 +550,7 @@ class BluetoothScanActivity : Activity() {
   lastReading = null
   lastSavedSession = ""
   sawActiveReading = false
-  liveOutput?.text = "Listening for a fresh measurement…"
+  liveOutput?.text = "Listening…\nStep on the scale"
   compositionOutput.text = "Body composition: awaiting scale reading"
   lastHardwareStableKg = null
   completedCandidateKg = null
@@ -547,7 +585,7 @@ class BluetoothScanActivity : Activity() {
      measureButton.isEnabled=true;measureButton.text=if(lastSavedSession.isEmpty())"Try again" else "Measure again"
      if (found.isEmpty()) status.text = "No BLE devices found. Wake scale and retry."
      else status.append("\n\nScan complete.")
-     if(diagnosticMode && lastSavedSession.isEmpty()) liveOutput?.text = "Capture ended · no new completed reading saved"
+     if(diagnosticMode && lastSavedSession.isEmpty()) liveOutput?.text = "No new reading\nTry again"
     }
    }, if (diagnosticMode) 25000L else 12000L)
   } catch (e: Exception) { scanning = false; feedback("Scan error: ${e.message}") }
@@ -567,4 +605,3 @@ class BluetoothScanActivity : Activity() {
   super.onDestroy()
  }
 }
-

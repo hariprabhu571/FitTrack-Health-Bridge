@@ -38,6 +38,8 @@ object FitTrackSync {
  }.getOrElse { JSONObject() }
 
  suspend fun refresh(context: Context, days: Int = 30): String = mutex.withLock {
+  if (Demo.enabled(context)) return@withLock "Demo data only"
+  if(Demo.enabled(context))return@withLock "Sample records only"
   val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
   val status = JSONObject()
   fun fail(message: String): String {
@@ -110,7 +112,7 @@ object FitTrackSync {
      result.addAll(page.records)
      token = page.pageToken
     } while (token != null)
-    return result.distinctBy { it.metadata.id }
+    return result.distinctBy { it.metadata.dataOrigin.packageName to it.metadata.id }
    }
 
    // Use Health Connect aggregation and its system read priority/deduplication, not raw step summation.
@@ -145,42 +147,88 @@ object FitTrackSync {
 
    // Nutrition does not have universal cross-app duplicate IDs. Use one origin per
    // day, chosen by configured preference or completeness, rather than summing imports.
+   // Keep raw origin, interval and optional nutrients. Never synthesize food names.
+   var nutritionOrigins: Set<String>? = null
    domain(NutritionRecord::class, "nutrition") {
-    val grouped = records(NutritionRecord::class).filter { it.startTime <= now }.groupBy { date(it.startTime) }
-    clear(listOf("calories", "protein", "carbs", "fat", "meals"))
-    grouped.filterKeys(::included).forEach { (d, allRows) ->
-     val origins = allRows.groupBy { it.metadata.dataOrigin.packageName }
-     val source = FitTrackSyncMath.chooseSource(
-      origins.mapValues { (_, rows) -> rows.sumOf {
-       listOf(it.energy, it.protein, it.totalCarbohydrate, it.totalFat).count { value -> value != null }
-      } }, prefs.getString("nutrition_source", null)
-     ) ?: return@forEach
-     val rows = origins.getValue(source)
-     val target = day(d)
-     fun total(key: String, values: List<Double?>) {
-      // If any meal omits a nutrient, that nutrient is unknown for the day.
-      if (values.isNotEmpty() && values.all { it != null }) put(target, key, values.filterNotNull().sum(), source)
-     }
-     total("calories", rows.map { it.energy?.inKilocalories })
-     total("protein", rows.map { it.protein?.inGrams })
-     total("carbs", rows.map { it.totalCarbohydrate?.inGrams })
-     total("fat", rows.map { it.totalFat?.inGrams })
+    val preference = prefs.getString("nutrition_source", null)
+    val recordsByDay = records(NutritionRecord::class).filter { it.startTime <= now && included(date(it.startTime)) }
+    val grouped = recordsByDay.groupBy { date(it.startTime) }
+    val prepared = grouped.mapNotNull { (d, allRows) ->
+     val byId = allRows.associateBy { it.metadata.dataOrigin.packageName to it.metadata.id }
+     val rows = NutritionImport.select(allRows.map { row ->
+      NutritionImport.Item(row.metadata.id, row.metadata.dataOrigin.packageName, mapOf(
+       "calories" to row.energy?.inKilocalories, "protein" to row.protein?.inGrams,
+       "carbs" to row.totalCarbohydrate?.inGrams, "fat" to row.totalFat?.inGrams
+      ))
+     }, preference)
+     if (rows.isEmpty()) return@mapNotNull null
+     val source = rows.first().origin
+     val totals = NutritionImport.totals(rows)
      val meals = JSONArray()
-     rows.sortedBy { it.startTime }.forEach { row ->
+     rows.map { byId.getValue(it.origin to it.id) }.sortedBy { it.startTime }.forEach { row ->
       meals.put(JSONObject().apply {
        put("id", row.metadata.id)
-       put("name", row.name ?: "Imported meal")
+       put("name", row.name?.takeIf { it.isNotBlank() } ?: "Nutrition record")
        put("time", row.startTime.toEpochMilli())
+       put("end", row.endTime.toEpochMilli())
+       put("mealType",row.mealType)
        put("source", source)
        row.energy?.let { put("calories", it.inKilocalories) }
        row.protein?.let { put("protein", it.inGrams) }
        row.totalCarbohydrate?.let { put("carbs", it.inGrams) }
        row.totalFat?.let { put("fat", it.inGrams) }
+       val extras=JSONObject()
+       row.energyFromFat?.let { extras.put("Energy from fat (kcal)",it.inKilocalories) }
+       row.dietaryFiber?.let { extras.put("Dietary fiber (g)",it.inGrams) }
+       row.sugar?.let { extras.put("Sugar (g)",it.inGrams) }
+       row.saturatedFat?.let { extras.put("Saturated fat (g)",it.inGrams) }
+       row.unsaturatedFat?.let { extras.put("Unsaturated fat (g)",it.inGrams) }
+       row.polyunsaturatedFat?.let { extras.put("Polyunsaturated fat (g)",it.inGrams) }
+       row.monounsaturatedFat?.let { extras.put("Monounsaturated fat (g)",it.inGrams) }
+       row.transFat?.let { extras.put("Trans fat (g)",it.inGrams) }
+       row.sodium?.let { extras.put("Sodium (mg)",it.inGrams*1000.0) }
+       row.potassium?.let { extras.put("Potassium (mg)",it.inGrams*1000.0) }
+       row.calcium?.let { extras.put("Calcium (mg)",it.inGrams*1000.0) }
+       row.iron?.let { extras.put("Iron (mg)",it.inGrams*1000.0) }
+       row.magnesium?.let { extras.put("Magnesium (mg)",it.inGrams*1000.0) }
+       row.cholesterol?.let { extras.put("Cholesterol (mg)",it.inGrams*1000.0) }
+       row.caffeine?.let { extras.put("Caffeine (mg)",it.inGrams*1000.0) }
+       row.vitaminA?.let { extras.put("Vitamin a (mg)",it.inGrams*1000.0) }
+       row.vitaminB12?.let { extras.put("Vitamin b12 (mg)",it.inGrams*1000.0) }
+       row.vitaminB6?.let { extras.put("Vitamin b6 (mg)",it.inGrams*1000.0) }
+       row.vitaminC?.let { extras.put("Vitamin c (mg)",it.inGrams*1000.0) }
+       row.vitaminD?.let { extras.put("Vitamin d (mg)",it.inGrams*1000.0) }
+       row.vitaminE?.let { extras.put("Vitamin e (mg)",it.inGrams*1000.0) }
+       row.vitaminK?.let { extras.put("Vitamin k (mg)",it.inGrams*1000.0) }
+       row.zinc?.let { extras.put("Zinc (mg)",it.inGrams*1000.0) }
+       row.biotin?.let { extras.put("Biotin (mg)",it.inGrams*1000.0) }
+       row.chloride?.let { extras.put("Chloride (mg)",it.inGrams*1000.0) }
+       row.chromium?.let { extras.put("Chromium (mg)",it.inGrams*1000.0) }
+       row.copper?.let { extras.put("Copper (mg)",it.inGrams*1000.0) }
+       row.folate?.let { extras.put("Folate (mg)",it.inGrams*1000.0) }
+       row.folicAcid?.let { extras.put("Folic acid (mg)",it.inGrams*1000.0) }
+       row.iodine?.let { extras.put("Iodine (mg)",it.inGrams*1000.0) }
+       row.manganese?.let { extras.put("Manganese (mg)",it.inGrams*1000.0) }
+       row.molybdenum?.let { extras.put("Molybdenum (mg)",it.inGrams*1000.0) }
+       row.niacin?.let { extras.put("Niacin (mg)",it.inGrams*1000.0) }
+       row.pantothenicAcid?.let { extras.put("Pantothenic acid (mg)",it.inGrams*1000.0) }
+       row.phosphorus?.let { extras.put("Phosphorus (mg)",it.inGrams*1000.0) }
+       row.riboflavin?.let { extras.put("Riboflavin (mg)",it.inGrams*1000.0) }
+       row.selenium?.let { extras.put("Selenium (mg)",it.inGrams*1000.0) }
+       row.thiamin?.let { extras.put("Thiamin (mg)",it.inGrams*1000.0) }
+       if(extras.length()>0)put("extras",extras)
       })
      }
-     target.put("meals", meals).put("mealsSource", source).put("mealsUpdatedAt", now.toEpochMilli())
+     d to JSONObject().apply {
+      totals.forEach { (key, amount) -> put(key,amount);put(key+"Source",source);put(key+"UpdatedAt",now.toEpochMilli()) }
+      put("meals",meals);put("mealsSource",source);put("mealsUpdatedAt",now.toEpochMilli())
+     }
     }
-    grouped.keys.count(::included)
+    // Replace only after all pages have been decoded successfully.
+    clear(NutritionImport.keys + "meals")
+    prepared.forEach { (d,payload) -> val target=day(d);payload.keys().forEach { key -> target.put(key,payload.get(key)) } }
+    nutritionOrigins=recordsByDay.map { it.metadata.dataOrigin.packageName }.toSet()
+    prepared.size
    }
 
    domain(HydrationRecord::class, "water") {
@@ -229,6 +277,10 @@ object FitTrackSync {
    }
    prefs.edit().putString("days", cache.toString()).putString("status", summary)
     .putString("availability", status.toString()).putLong("last_attempt", now.toEpochMilli()).apply {
+     nutritionOrigins?.let { origins ->
+      putStringSet("nutrition_origins",origins)
+      putLong("nutrition_read",now.toEpochMilli())
+     }
      if (successful > 0) putLong("last_sync", now.toEpochMilli())
     }.apply()
    summary
@@ -259,3 +311,37 @@ object FitTrackSyncMath {
   return completeness.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).firstOrNull()?.key
  }
 }
+
+
+/** One writer per day. A strict source filter never silently selects another writer. */
+object NutritionImport {
+ val keys = listOf("calories","protein","carbs","fat")
+ data class Item(val id:String,val origin:String,val fields:Map<String,Double?>)
+ fun select(rows:List<Item>, preferred:String?):List<Item>{
+  val writers=rows.distinctBy{it.origin to it.id}.groupBy{it.origin}
+  val chosen=preferred ?: "com.snapcalorie.alpha002".takeIf{writers.containsKey(it)} ?: FitTrackSyncMath.chooseSource(writers.mapValues { (_,items)->
+   items.sumOf { item -> keys.count{item.fields[it]!=null} }
+  },null)
+  return if(chosen==null)emptyList() else writers[chosen].orEmpty()
+ }
+ fun totals(rows:List<Item>):Map<String,Double> = keys.mapNotNull { key ->
+  val supplied=rows.mapNotNull { it.fields[key]?.takeIf { n->n.isFinite() && n>=0 } }
+  if(supplied.isNotEmpty() && supplied.size==rows.size)key to supplied.sum() else null
+ }.toMap()
+ fun displayedValue(imported:Double?,manual:Double?,hasRecords:Boolean):Double?=
+  if(hasRecords || imported!=null)imported else manual
+ fun statusLabel(status:String):String=when(status){
+  "permission missing"->"Nutrition permission needed"
+  "ok"->"Nutrition access granted"
+  "no records"->"Access granted · No matching records"
+  ""->"Nutrition access not checked"
+  else->"Read failed · Showing cached values"
+ }
+ fun sourceLabel(origin:String):String=when(origin){
+  "com.snapcalorie.alpha002"->"SnapCalorie"
+  ""->"Health Connect"
+  "Demo meals"->"Demo meals"
+  else->"Health Connect"
+ }
+}
+

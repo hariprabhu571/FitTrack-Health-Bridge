@@ -14,7 +14,11 @@ import android.text.InputType
 import java.util.Locale
 
 /** Optional, locally stored tape measurements. These are not regional fat measurements. */
-class BodyMeasurementsActivity : Activity() {
+class BodyMeasurementsActivity : Activity(), DemoSession {
+    override val demoSession by lazy { Demo.current(baseContext) }
+    override fun getSharedPreferences(name:String?,mode:Int):android.content.SharedPreferences =
+        super.getSharedPreferences(Demo.file(name,demoSession),mode)
+
  private val prefs by lazy { getSharedPreferences("fittrack_body_measurements", MODE_PRIVATE) }
  private val fields = linkedMapOf<String, EditText>()
  private lateinit var summary: TextView
@@ -94,4 +98,3 @@ class BodyMeasurementsActivity : Activity() {
   summary.text = prefix + "Waist-to-hip ratio: " + ratio + "\nThis is a measurement ratio, not a regional body-fat reading."
  }
 }
-
