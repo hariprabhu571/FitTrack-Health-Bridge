@@ -24,6 +24,7 @@ internal class MeasurementTrendChart(
     private val points:List<MeasurementPoint>,
     private val metric:String,
     private val palette:FitTrackTheme.Palette,
+    private val formatValue:(Double)->String={measurementValue(metric,it)},
     private val chosen:(Int)->Unit
 ):View(context) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -40,7 +41,7 @@ internal class MeasurementTrendChart(
     private fun updateDescription(){
         val point=points.getOrNull(selected)
         contentDescription=if(point==null)"No recorded points" else
-            "$metric chart. Selected point: ${measurementValue(metric,point.value)} · ${point.dateText}. Tap or use previous/next accessibility actions."
+            "$metric chart. Selected point: ${formatValue(point.value)} · ${point.dateText}. Tap or use previous/next accessibility actions."
     }
     fun selectPoint(index:Int){
         if(index !in points.indices)return
@@ -111,7 +112,7 @@ internal class MeasurementTrendChart(
             paint.color=palette.surface;canvas.drawCircle(x,y,dp(6),paint)
             paint.style=Paint.Style.STROKE;paint.color=palette.accent;paint.strokeWidth=dp(2);canvas.drawCircle(x,y,dp(6),paint);paint.style=Paint.Style.FILL
             paint.color=palette.text;canvas.drawCircle(x,y,dp(3),paint)
-            val point=points[selected];val tip=point.date.format(dateFmt)+" · "+measurementValue(metric,point.value)
+            val point=points[selected];val tip=point.date.format(dateFmt)+" · "+formatValue(point.value)
             paint.textSize=dp(10);paint.textAlign=Paint.Align.LEFT
             val w=paint.measureText(tip)+dp(12);val h=dp(20)
             val x1=(x-w/2).coerceIn(2*density,(width-w-dp(2)).coerceAtLeast(dp(2)))

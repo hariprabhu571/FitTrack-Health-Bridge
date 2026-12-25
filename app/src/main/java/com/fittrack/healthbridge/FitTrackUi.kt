@@ -136,6 +136,7 @@ object FitTrackUi {
                 "protein" -> {path(7f,8f,17f,8f,17f,16f,7f,16f,7f,8f);rect(3f,6f,7f,18f,1f);rect(17f,6f,21f,18f,1f)}
                 "sleep","moon" -> {val p=Path();p.moveTo(18f,3f);p.cubicTo(5f,1f,1f,16f,10f,20f);p.cubicTo(15f,23f,21f,19f,22f,13f);p.cubicTo(12f,17f,8f,8f,18f,3f);canvas.drawPath(p,pen)}
                 "water" -> {val p=Path();p.moveTo(12f,3f);p.cubicTo(9f,8f,5f,11f,5f,15f);p.cubicTo(5f,24f,19f,24f,19f,15f);p.cubicTo(19f,11f,15f,8f,12f,3f);canvas.drawPath(p,pen)}
+                "meditate" -> {circle(12f,4.5f,2.5f);path(12f,8f,8f,13f,4f,15f);path(12f,8f,16f,13f,20f,15f);path(12f,11f,12f,17f);canvas.drawOval(3f,16f,21f,21f,pen);line(8f,17f,12f,19f);line(16f,17f,12f,19f)}
                 "habitcheck" -> {rect(3.5f,3.5f,20.5f,20.5f,3f);path(7f,12f,10.6f,15.6f,17f,8.5f)}
                 "moonfill" -> {val moon=Path();moon.moveTo(17.5f,3f);moon.cubicTo(6f,1f,1.4f,12f,7.1f,19.3f);moon.cubicTo(11.6f,25f,21.4f,21f,22f,13.1f);moon.cubicTo(13.4f,17.5f,9.8f,8.1f,17.5f,3f);moon.close();pen.style=Paint.Style.FILL;canvas.drawPath(moon,pen);pen.style=Paint.Style.STROKE}
                 "check" -> path(5f,12f,10f,17f,19f,7f)

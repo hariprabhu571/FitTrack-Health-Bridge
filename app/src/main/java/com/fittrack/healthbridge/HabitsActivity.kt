@@ -24,7 +24,7 @@ class HabitsActivity : Activity(), DemoSession {
         super.getSharedPreferences(Demo.file(name,demoSession),mode)
 
     private val p get() = FitTrackTheme.palette(this)
-    private val today get() = LocalDate.now()
+    private val today get() = Demo.today(this)
     private val dateFmt = DateTimeFormatter.ofPattern("d MMM yyyy")
     private lateinit var content: LinearLayout
     private var detailId: String? = null
@@ -73,7 +73,7 @@ class HabitsActivity : Activity(), DemoSession {
         customEnd=savedInstanceState?.getString("custom_end")?.let{runCatching{LocalDate.parse(it)}.getOrNull()}
         selectedHabitDate=savedInstanceState?.getString("selected_day")?.let{runCatching{LocalDate.parse(it)}.getOrNull()}
         overviewPeriod=savedInstanceState?.getInt("overview_period",0)?.coerceIn(0,2)?:0
-        month=savedInstanceState?.getString("month")?.let{runCatching{YearMonth.parse(it)}.getOrNull()}?:YearMonth.now()
+        month=savedInstanceState?.getString("month")?.let{runCatching{YearMonth.parse(it)}.getOrNull()}?:YearMonth.from(today)
         showArchived=savedInstanceState?.getBoolean("show_archived",false)?:false
         showSelectedDay=savedInstanceState?.getBoolean("show_selected_day",false)?:false
         overviewDate=savedInstanceState?.getString("overview_date")?.let{runCatching{LocalDate.parse(it)}.getOrNull()}?:today
@@ -120,12 +120,43 @@ class HabitsActivity : Activity(), DemoSession {
         box.addView(label(subtitle,12f,secondary=true).apply{setPadding(0,0,0,0)})
         r.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{if(!back)marginStart=dp(8)});content.addView(r,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(if(back)4 else 0);bottomMargin=dp(if(back)11 else 7)})
     }
-    private fun habitIcon(h:FitTrackHabits.Habit)=when(h.mode){
+    private fun sampleManualGoal(h:FitTrackHabits.Habit)=demoSession && NutritionHabitReferenceFixture.usesManualGoalCheckIn(h)
+    private fun sampleMindfulness(h:FitTrackHabits.Habit)=demoSession && NutritionHabitReferenceFixture.isMindfulness(h)
+    private fun manualCheck(h:FitTrackHabits.Habit)=FitTrackHabits.usesManualCheckIn(this,h)
+    private fun sampleHabitSubtitle(h:FitTrackHabits.Habit,date:LocalDate,state:FitTrackHabits.Status):String? {
+        if(!demoSession)return null
+        return when {
+            h.id==NutritionHabitReferenceFixture.STEPS_ID && h.mode==FitTrackHabits.Mode.STEPS -> "Automatic · Source: App (Demo)"
+            h.id==NutritionHabitReferenceFixture.SLEEP_ID && h.mode==FitTrackHabits.Mode.SLEEP -> "Automatic · Source: Wearable (Demo)"
+            h.id==NutritionHabitReferenceFixture.PROTEIN_ID && sampleManualGoal(h) -> "Manual · "+if(state==FitTrackHabits.Status.COMPLETE)"Logged"+if(date==today)" today" else "" else stateLabel(state)
+            h.id==NutritionHabitReferenceFixture.WATER_ID && sampleManualGoal(h) -> {
+                val count=FitTrackData(this).logs().count{it.kind=="water" && it.date==date.toString()}
+                "Manual · "+if(count>0)"$count entries" else if(state==FitTrackHabits.Status.COMPLETE)"Sample check-in" else stateLabel(state)
+            }
+            sampleMindfulness(h)->"Manual · "+if(state==FitTrackHabits.Status.PENDING)"Not yet logged" else stateLabel(state)
+            else->null
+        }
+    }
+    private fun sampleHabitValue(h:FitTrackHabits.Habit,v:Double?):String? {
+        if(!demoSession)return null
+        fun integer(n:Double)=String.format(Locale.US,"%,.0f",n)
+        return when{
+            h.id==NutritionHabitReferenceFixture.STEPS_ID && h.mode==FitTrackHabits.Mode.STEPS -> (v?.let{integer(it)}?:"—")+" / "+integer(h.target)
+            h.id==NutritionHabitReferenceFixture.WATER_ID && sampleManualGoal(h) -> (v?.let{String.format(Locale.US,"%.1f",it)}?:"—")+" / "+String.format(Locale.US,"%.1f",h.target)+" L"
+            h.id==NutritionHabitReferenceFixture.SLEEP_ID && h.mode==FitTrackHabits.Mode.SLEEP -> (v?.let{val mins=(it*60).roundToInt();"${mins/60}h ${mins%60}m"}?:"—")+" / "+format(h.target)+"h"
+            sampleMindfulness(h)->(v?.let{format(it)}?:"—")+" / "+format(h.target)+" min"
+            else->null
+        }
+    }
+    private fun habitIcon(h:FitTrackHabits.Habit)=when{
+        sampleMindfulness(h)->"meditate"
+        else->when(h.mode){
         FitTrackHabits.Mode.STEPS->"shoe";FitTrackHabits.Mode.PROTEIN->"nutrition"
-        FitTrackHabits.Mode.SLEEP->"sleep";FitTrackHabits.Mode.WATER->"water"
+        FitTrackHabits.Mode.SLEEP->if(demoSession && h.id==NutritionHabitReferenceFixture.SLEEP_ID)"sleepbed" else "sleep";FitTrackHabits.Mode.WATER->"water"
         FitTrackHabits.Mode.CALORIES->"nutrition";FitTrackHabits.Mode.WEIGHT->"measure"
         FitTrackHabits.Mode.EXERCISE->"pulse"
         else->when{h.name.contains("water",true)->"water";h.name.contains("gym",true)||h.name.contains("workout",true)->"pulse";else->"check"}
+        }
     }
     private fun miniTabs():LinearLayout=row().apply{
         background=FitTrackUi.round(this@HabitsActivity,p.surface,9,p.divider)
@@ -165,7 +196,7 @@ class HabitsActivity : Activity(), DemoSession {
         if(overviewPeriod==2){
             dateRow.addView(action("‹"){month=month.minusMonths(1);render()},LinearLayout.LayoutParams(dp(35),dp(32)))
             dateRow.addView(label(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),13f,bold=true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,1f))
-            dateRow.addView(action("›"){if(month<YearMonth.now()){month=month.plusMonths(1);render()}},LinearLayout.LayoutParams(dp(35),dp(32)))
+            dateRow.addView(action("›"){if(month<YearMonth.from(today)){month=month.plusMonths(1);render()}},LinearLayout.LayoutParams(dp(35),dp(32)))
         }else{
             dateRow.addView(action("‹"){overviewDate=selected.minusDays(if(overviewPeriod==1)7 else 1);render()},LinearLayout.LayoutParams(dp(35),dp(32)))
             val dateText=if(overviewPeriod==1)"Week of "+FitTrackHabits.weekRange(selected).format(dateFmt) else selected.format(dateFmt)
@@ -176,7 +207,7 @@ class HabitsActivity : Activity(), DemoSession {
                 addView(label(dateText,13f,bold=true))
                 isClickable=true;isFocusable=true
                 setOnClickListener{
-                    android.app.DatePickerDialog(this@HabitsActivity,{_,y,m,d->overviewDate=LocalDate.of(y,m+1,d);render()},selected.year,selected.monthValue-1,selected.dayOfMonth).apply{datePicker.maxDate=System.currentTimeMillis()}.show()
+                    android.app.DatePickerDialog(this@HabitsActivity,{_,y,m,d->overviewDate=LocalDate.of(y,m+1,d);render()},selected.year,selected.monthValue-1,selected.dayOfMonth).apply{datePicker.maxDate=if(demoSession)today.atTime(23,59,59).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() else System.currentTimeMillis()}.show()
                 }
             }
             dateRow.addView(dateButton,LinearLayout.LayoutParams(0,dp(30),1f).apply{setMargins(dp(6),0,dp(6),0)})
@@ -198,18 +229,18 @@ class HabitsActivity : Activity(), DemoSession {
             val end=when(overviewPeriod){1->minOf(today,start.plusDays(6));2->minOf(today,month.atEndOfMonth());else->selected}
             val summary=FitTrackHabits.summarize(generateSequence(start){it.plusDays(1)}.takeWhile{it<=end}.map{snap.status(h,it)}.toList())
             val state=snap.status(h,selected)
-            val mode=if(h.mode==FitTrackHabits.Mode.MANUAL)"Manual" else "Automatic"
+            val mode=if(manualCheck(h))"Manual" else "Automatic"
             val source=snap.sourceOf(h,selected)
-            val subtitle=if(overviewPeriod==0)listOfNotNull(mode,if(state==FitTrackHabits.Status.COMPLETE)null else stateLabel(state),source?.let{if(demoSession){if(h.mode==FitTrackHabits.Mode.MANUAL)"Sample check-in" else "Sample records"}else it}).joinToString(" · ")
+            val subtitle=if(overviewPeriod==0)sampleHabitSubtitle(h,selected,state)?:listOfNotNull(mode,if(state==FitTrackHabits.Status.COMPLETE)null else stateLabel(state),source?.let{if(demoSession){if(manualCheck(h))"Sample check-in" else "Sample records"}else it}).joinToString(" · ")
                 else "${summary.complete} done · ${summary.missed} missed · ${summary.unknown} unknown/pending"
             labels.addView(label(subtitle,9f,secondary=true).apply{setPadding(0,0,0,0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;contentDescription=subtitle})
             r.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
             if(overviewPeriod==0){
-                if(h.mode!=FitTrackHabits.Mode.MANUAL && state!=FitTrackHabits.Status.UNSCHEDULED){
+                if((h.mode!=FitTrackHabits.Mode.MANUAL || sampleMindfulness(h)) && state!=FitTrackHabits.Status.UNSCHEDULED){
                     val value=snap.value(h,selected)
-                    r.addView(label(if(h.mode==FitTrackHabits.Mode.WEIGHT){if(value!=null)"Recorded" else "—"} else (value?.let{format(it)}?:"—")+" / "+format(h.target)+(if(h.mode==FitTrackHabits.Mode.STEPS)"" else " "+h.mode.unit),11.5f,bold=true).apply{gravity=Gravity.END})
+                    r.addView(label(sampleHabitValue(h,value)?:if(h.mode==FitTrackHabits.Mode.WEIGHT){if(value!=null)"Recorded" else "—"} else (value?.let{format(it)}?:"—")+" / "+format(h.target)+(if(h.mode==FitTrackHabits.Mode.STEPS)"" else " "+h.mode.unit),11.5f,bold=true).apply{gravity=Gravity.END})
                 }
-                if(h.mode==FitTrackHabits.Mode.MANUAL && !h.archived){
+                if(manualCheck(h) && !h.archived){
                     r.addView(CheckBox(this).apply{
                         isChecked=state==FitTrackHabits.Status.COMPLETE;minWidth=0;minimumWidth=0
                         isEnabled=state!=FitTrackHabits.Status.UNSCHEDULED && selected<=today
@@ -250,7 +281,7 @@ class HabitsActivity : Activity(), DemoSession {
                     addView(line)
                 }
                 historyRow(if(selected==today)"Today" else selected.format(dateFmt),"$completed / ${states.size}")
-                historyRow("Habit types",visible.map{if(it.mode==FitTrackHabits.Mode.MANUAL)"Manual" else "Auto"}.distinct().joinToString(" + "))
+                historyRow("Habit types",visible.map{if(manualCheck(it))"Manual" else "Auto"}.distinct().joinToString(" + "))
                 historyRow("Review","Weekly overview →"){overviewPeriod=1;render()}
             }
         }
@@ -287,7 +318,7 @@ class HabitsActivity : Activity(), DemoSession {
     }
     private fun detail(h: FitTrackHabits.Habit) {
         val snap=FitTrackHabits.Snapshot(this)
-        title("Habit Detail",h.name,true,habitIcon(h))
+        title("Habit Detail",if(sampleManualGoal(h) && h.mode==FitTrackHabits.Mode.PROTEIN)"Protein" else h.name,true,habitIcon(h))
         val current=snap.value(h,today)
         val state=snap.status(h,today)
         val progress=card().apply{setPadding(dp(11),dp(6),dp(11),dp(6))}
@@ -318,7 +349,7 @@ class HabitsActivity : Activity(), DemoSession {
         }
         metric("goal","Goal",if(h.mode==FitTrackHabits.Mode.MANUAL)"Check in" else format(h.target)+" "+h.mode.unit+" daily",HabitNutritionCharts.violet(this))
         right.addView(View(this).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(4);bottomMargin=dp(4)})
-        metric("check","Status",stateLabel(state),if(state==FitTrackHabits.Status.COMPLETE)p.success else p.secondaryText)
+        metric("check","Status",if(sampleManualGoal(h)&&state==FitTrackHabits.Status.COMPLETE)"Logged today" else stateLabel(state),if(state==FitTrackHabits.Status.COMPLETE)p.success else p.secondaryText)
         split.addView(right,LinearLayout.LayoutParams(0,-2,1f));progress.addView(split)
         if(h.description.isNotBlank())progress.addView(label(h.description,11f,true))
         if(h.reminder.isNotBlank()){
@@ -343,7 +374,7 @@ class HabitsActivity : Activity(), DemoSession {
             gravity=Gravity.CENTER;isClickable=true;isFocusable=true;contentDescription="Change habit date range · "+text
             setOnClickListener{chooseRange()}
         },LinearLayout.LayoutParams(0,-2,1f))
-        monthNav.addView(action("›"){if(detailMonth<YearMonth.now()){detailMonth=detailMonth.plusMonths(1);range=0;customEnd=null;render()}},LinearLayout.LayoutParams(dp(29),dp(25)))
+        monthNav.addView(action("›"){if(detailMonth<YearMonth.from(today)){detailMonth=detailMonth.plusMonths(1);range=0;customEnd=null;render()}},LinearLayout.LayoutParams(dp(29),dp(25)))
         c.addView(monthNav)
         val headings = row()
         listOf("Sun","Mon","Tue","Wed","Thu","Fri","Sat").forEach { title ->
@@ -379,11 +410,11 @@ class HabitsActivity : Activity(), DemoSession {
             c.addView(line)
         }
         val legend=row()
-        listOf("✓ Complete" to p.success,"× Missed" to p.missed,"○ No data" to p.secondaryText,"◐ Pending" to p.secondaryText).forEach{(t,color)->
+        listOf((if(sampleManualGoal(h))"✓ Logged" else "✓ Complete") to p.success,"× Missed" to p.missed,"○ No data" to p.secondaryText,"◐ Pending" to p.secondaryText).forEach{(t,color)->
             legend.addView(label(t,9f).apply{setTextColor(color);gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,1f))
         }
         c.addView(legend)
-        legend.contentDescription="Fixed status colors · Completed, Missed, No data, Pending. Future and unscheduled days have no marker."
+        legend.contentDescription=if(sampleManualGoal(h))"Fixed status colors · Logged check-in, Missed check-in, No data, Pending. Check-ins do not imply goal met." else "Fixed status colors · Completed, Missed, No data, Pending. Future and unscheduled days have no marker."
         val results=row()
         fun resultTile():LinearLayout=col().apply{background=FitTrackUi.gradientCard(this@HabitsActivity,11);setPadding(dp(9),dp(6),dp(9),dp(6));minimumHeight=dp(71)}
         val streak=resultTile()
@@ -500,14 +531,15 @@ class HabitsActivity : Activity(), DemoSession {
             detailRow("Recorded",when(state){FitTrackHabits.Status.COMPLETE->"Completed";FitTrackHabits.Status.MISSED->"Missed";else->"—"})
             detailRow("Target","Check in")
             detailRow("Source",snap.sourceOf(h,date)?:"—")
-            if(!h.archived && state!=FitTrackHabits.Status.UNSCHEDULED && state!=FitTrackHabits.Status.FUTURE){
+        }
+        if(manualCheck(h) && !h.archived && state!=FitTrackHabits.Status.UNSCHEDULED && state!=FitTrackHabits.Status.FUTURE){
+                if(sampleManualGoal(h))panel.addView(label("Sample manual check-in; not an assertion that the numeric goal was met.",10f,true))
                 fun mark(next:FitTrackHabits.Status){FitTrackHabits.setManual(this,h,date,next);revealSelectedDay=true;render()}
                 val controls=row()
                 controls.addView(action("Mark completed"){mark(FitTrackHabits.Status.COMPLETE)},LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(4)})
                 controls.addView(action("Mark missed"){mark(FitTrackHabits.Status.MISSED)},LinearLayout.LayoutParams(0,dp(48),1f))
                 panel.addView(controls)
                 panel.addView(action("Clear check-in"){mark(FitTrackHabits.Status.NO_DATA)},LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(4)})
-            }
         }
         return panel
     }
@@ -562,7 +594,7 @@ class HabitsActivity : Activity(), DemoSession {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val n=name.text.toString().trim()
             val m=modes[mode.selectedItemPosition.coerceIn(modes.indices)]
-            val t=if(m==FitTrackHabits.Mode.MANUAL || m==FitTrackHabits.Mode.WEIGHT)1.0 else target.text.toString().toDoubleOrNull()
+            val t=if(m==FitTrackHabits.Mode.MANUAL && existing!=null && sampleMindfulness(existing))target.text.toString().toDoubleOrNull() else if(m==FitTrackHabits.Mode.MANUAL || m==FitTrackHabits.Mode.WEIGHT)1.0 else target.text.toString().toDoubleOrNull()
             val w=weekly.text.toString().toIntOrNull()
             val r=reminder.text.toString().trim()
             when {
@@ -572,7 +604,7 @@ class HabitsActivity : Activity(), DemoSession {
                 w==null || w !in 0..selectedDays.size -> weekly.error="Choose 0 through ${selectedDays.size}"
                 r.isNotBlank() && !r.matches(Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")) -> reminder.error="Use HH:mm (24-hour)"
                 else -> {
-                    val h=(existing?:FitTrackHabits.Habit(name=n)).copy(name=n,description=desc.text.toString().trim(),
+                    val h=(existing?:FitTrackHabits.Habit(name=n,created=today)).copy(name=n,description=desc.text.toString().trim(),
                         icon=icon.text.toString().trim().ifBlank{"✓"}.take(8),mode=m,target=t,weeklyTarget=w,weekdays=selectedDays.toSet(),reminder=r)
                     FitTrackHabits.save(this,h);syncReminder(h);dialog.dismiss();render()
                 }

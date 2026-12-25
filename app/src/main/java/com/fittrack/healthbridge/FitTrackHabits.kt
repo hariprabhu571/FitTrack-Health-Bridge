@@ -80,8 +80,11 @@ object FitTrackHabits {
         log.remove(id)
         prefs(c).edit().putString(LOGS, log.toString()).apply()
     }
+    /** Seeded demo goals model a manual logging check independently of numeric progress. */
+    fun usesManualCheckIn(c:Context,h:Habit):Boolean = h.mode==Mode.MANUAL ||
+        (Demo.enabled(c) && NutritionHabitReferenceFixture.usesManualGoalCheckIn(h))
     fun setManual(c: Context, h: Habit, date: LocalDate, status: Status) {
-        require(h.mode == Mode.MANUAL && !date.isAfter(LocalDate.now()) && !date.isBefore(h.created) && date.dayOfWeek.value in h.weekdays)
+        require(usesManualCheckIn(c,h) && !date.isAfter(Demo.today(c)) && !date.isBefore(h.created) && date.dayOfWeek.value in h.weekdays)
         val all = obj(prefs(c).getString(LOGS, null))
         val log = all.optJSONObject(h.id) ?: JSONObject()
         when (status) {
@@ -94,6 +97,7 @@ object FitTrackHabits {
     /** Reads a snapshot once; calendar rendering never repeatedly parses preferences per day. */
     class Snapshot(c: Context) {
         private val sampleSession=Demo.enabled(c)
+        private val logicalToday=Demo.today(c)
         private val logs = obj(prefs(c).getString(LOGS, null))
         private val syncPrefs = c.getSharedPreferences("fittrack_sync", Context.MODE_PRIVATE)
         private val synced = obj(syncPrefs.getString("days", null))
@@ -114,7 +118,7 @@ object FitTrackHabits {
                 Mode.WATER -> "water"
                 Mode.EXERCISE -> "exerciseMinutes"
                 Mode.WEIGHT -> return if ((localWeights[date] ?: 0) > 0 || (day?.optDouble("weight", Double.NaN)?.takeIf { it.isFinite() && it > 0 } != null) || manualLogs[date.toString()].orEmpty().any { it.values["manualWeight"]?.let { v -> v.isFinite() && v > 0 } == true }) 1.0 else null
-                Mode.MANUAL -> return null
+                Mode.MANUAL -> return if(sampleSession && NutritionHabitReferenceFixture.isMindfulness(h) && date==logicalToday)0.0 else null
             }
             if(key in NutritionImport.keys) {
                 val imported=NutritionImport.cachedValue(day,key,nutritionPreference)
@@ -127,6 +131,11 @@ object FitTrackHabits {
         /** Source of the available observation, not a claim of a successful fresh sync. */
         fun sourceOf(h:Habit,date:LocalDate):String? {
             val day=synced.optJSONObject(date.toString())
+            if(sampleSession && NutritionHabitReferenceFixture.usesManualGoalCheckIn(h)){
+                val marker=logs.optJSONObject(h.id)?.optString(date.toString())
+                val marked=marker==Status.COMPLETE.name || marker==Status.MISSED.name
+                return if(value(h,date)!=null && marked)"Sample records · Manual check-in" else if(value(h,date)!=null)"Sample records" else if(marked)"Sample check-in" else null
+            }
             if(h.mode==Mode.MANUAL){
                 val marker=logs.optJSONObject(h.id)?.optString(date.toString())
                 val marked=marker==Status.COMPLETE.name || marker==Status.MISSED.name
@@ -161,7 +170,9 @@ object FitTrackHabits {
             }
             return "Manual entry"
         }
-        fun status(h: Habit, date: LocalDate, today: LocalDate = LocalDate.now()): Status {
+        fun status(h: Habit, date: LocalDate, today: LocalDate = logicalToday): Status {
+            if(sampleSession && NutritionHabitReferenceFixture.usesManualGoalCheckIn(h))
+                return evaluate(date,today,h.created,h.weekdays,Mode.MANUAL,h.target,logs.optJSONObject(h.id)?.optString(date.toString()),null)
             var observed = value(h, date)
             // A partial historical day cached before midnight cannot establish failure.
             // Manual meal/exercise logs likewise may be incomplete, so only completed targets count.
@@ -213,7 +224,7 @@ object FitTrackHabits {
             states.count { it == Status.NO_DATA || it == Status.PENDING }, current, best)
     }
     fun todayItems(c: Context): List<DailyItem> {
-        val today = LocalDate.now()
+        val today = Demo.today(c)
         val s = Snapshot(c)
         return list(c).filter { !it.archived && today.dayOfWeek.value in it.weekdays && !today.isBefore(it.created) }
             .map { DailyItem(it.id, it.name, s.status(it, today), it.mode) }
@@ -223,8 +234,8 @@ object FitTrackHabits {
         return if (items.isEmpty()) "No habits scheduled today" else "${items.count { it.status == Status.COMPLETE }} / ${items.size} completed"
     }
     fun toggleToday(c: Context, id: String) {
-        val h = list(c).firstOrNull { it.id == id && !it.archived && it.mode == Mode.MANUAL } ?: return
-        val today = LocalDate.now()
+        val h = list(c).firstOrNull { it.id == id && !it.archived && usesManualCheckIn(c,it) } ?: return
+        val today = Demo.today(c)
         if (today.dayOfWeek.value !in h.weekdays || today.isBefore(h.created)) return
         val status = Snapshot(c).status(h, today)
         setManual(c, h, today, if (status == Status.COMPLETE) Status.PENDING else Status.COMPLETE)

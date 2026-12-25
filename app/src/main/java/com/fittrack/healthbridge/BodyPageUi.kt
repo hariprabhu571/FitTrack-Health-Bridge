@@ -49,7 +49,7 @@ internal class BodyPageUi(private val a:Activity) {
             typeface=FitTrackUi.editorial(a);includeFontPadding=false
             setPadding(dp(5),0,dp(5),0)
         })
-        add(parent,text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),12f,true).apply{
+        add(parent,text(Demo.today(a).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),12f,true).apply{
             setPadding(dp(5),0,dp(5),0)
         },2)
         add(parent,text(subtitle,if(a.resources.configuration.fontScale>1.15f)12f else 10.5f,true).apply{
@@ -69,6 +69,8 @@ internal class BodyPageUi(private val a:Activity) {
     }
     fun date(ms:Long)=if(ms>0L)Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("MMM d, yyyy",Locale.getDefault())) else "Not recorded"
+    fun dateWithWeekday(ms:Long)=if(ms>0L)Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())) else "Not recorded"
     fun time(ms:Long)=if(ms>0L)Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("h:mm a",Locale.getDefault()))else "Time unavailable"
     fun ratio(values:Map<String,Float>):Float?{

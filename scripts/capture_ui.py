@@ -308,7 +308,10 @@ def tap_demo_weight_point(root,index):
     x1,y1,x2,y2=map(int,re.findall(r"\d+",chart.get("bounds")))
     width,height=x2-x1,y2-y1
     assert width>300 and height>120,"Invalid weight chart viewport"
-    values=[round(90.35+i*.103+math.sin(i*.8)*.32,2) if i not in (0,1) else (90.0 if i==0 else 90.4) for i in range(6,-1,-1)]
+    # Page-specific Dec 19–25 sample scale scenario; seven actual plotted
+    # observations, not values parsed from the selected tooltip.
+    values=[90.85,90.6,90.72,90.3,90.1,90.0,89.6]
+    expected_labels=["90.85 kg","90.6 kg","90.72 kg","90.3 kg","90.1 kg","90.0 kg","89.6 kg"]
     padding=max((max(values)-min(values))*.12,abs(min(values))*.006,.1)
     span=max(values)-min(values)+padding*2
     unit=.2 if span<1 else .5 if span<2.5 else 1.0
@@ -316,14 +319,16 @@ def tap_demo_weight_point(root,index):
     high=max(low+unit,math.ceil((max(values)+padding)/unit)*unit)
     density=440/160
     left=35*density
-    right=width-5*density
-    top=12*density
-    bottom=height-20*density
+    right=width*(1-.036)
+    top=height*.034
+    bottom=height*(1-.132)
     x=left+index/6*(right-left)
     y=bottom-(values[index]-low)/(high-low)*(bottom-top)
     shell("input tap %d %d"%(x1+int(x),y1+int(y)))
     root=wait_ui()
-    expected="Selected point: %.2f kg"%values[index]
+    selected_date=DEMO_SCALE_DATE-datetime.timedelta(days=6-index)
+    date_label=f"{selected_date.day} {selected_date.strftime('%b %Y')}"
+    expected="Selected point: "+expected_labels[index]+" · "+date_label
     assert any(expected in (n.get("content-desc") or "") for n in root.iter("node")), expected
     return root
 
@@ -334,6 +339,8 @@ def installed_version():
     assert match is not None,"FitTrack package version missing"
     return int(match.group(1))
 
+DEMO_DATE=datetime.date(2025,1,23)
+DEMO_SCALE_DATE=datetime.date(2025,12,25)
 SECTIONS=("measure","body","quick","habits","analytics","profile","sync","home")
 
 def tour(root,theme,section="full"):
@@ -368,35 +375,35 @@ def tour(root,theme,section="full"):
         capture("measure","Latest saved")
         root=scroll_until(root,"Latest saved")
         capture("measure-saved","Latest saved")
-        root=scroll_until(root,"↓ −0.40 kg")
-        require(root,"↓ −0.40 kg")
-        root=scroll_until(root,"↓ −0.1")
-        require(root,"↓ −0.1")
+        root=scroll_until(root,"↓ 0.4 kg")
+        require(root,"↓ 0.4 kg")
+        root=scroll_until(root,"BMI")
+        require(root,"27.8");require(root,"↓ 0.2")
         go("Trends & History")
         root=scroll_until(root,"Weight · 7 days")
         capture("measure-weight-7-days","Weight · 7 days")
         root=scroll_until(root,"Sample scale readings · 7 of 7 recorded days")
         capture("measure-weight-7-days-coverage","Sample scale readings · 7 of 7 recorded days")
         root=scroll_until(root,"Weight chart. Selected point:",up=True)
-        require(root,"Selected point: 90.00 kg")
-        root=tap_demo_weight_point(root,5);capture("measure-previous-point","Selected point: 90.40 kg")
-        root=tap_demo_weight_point(root,0);capture("measure-first-point","Selected point: 90.65 kg")
-        root=tap_demo_weight_point(root,6);require(root,"Selected point: 90.00 kg")
+        require(root,"Selected point: 89.6 kg")
+        root=tap_demo_weight_point(root,5);capture("measure-previous-point","Selected point: 90.0 kg")
+        root=tap_demo_weight_point(root,0);capture("measure-first-point","Selected point: 90.85 kg")
+        root=tap_demo_weight_point(root,6);require(root,"Selected point: 89.6 kg")
         go("Show full history")
         root=scroll_until(root,"Collapse history");capture("measure-expanded-history","Collapse history")
         go("Collapse history");root=scroll_until(root,"Show full history");require(root,"Show full history")
         go("Measure")
         go("Measure now")
         capture("live","Ready to measure")
-        require(root,"90.00 kg")
-        go("Preview measurement");capture("live-preview","90.00 kg")
+        require(root,"89.60 kg")
+        go("Preview measurement");capture("live-preview","89.60 kg")
         # Import/export remains on the existing Settings route.
         root=open_history(root)
         capture("history","Export history")
         require(root,"Sample weight measurements")
         require(root,"Exit demo to import or export history")
         root=assert_history_controls(root,demo=True)
-        require(root,"90.00 kg")
+        require(root,"89.60 kg")
     if contains_section("body"):
         go("Profile")
         go("3D body view")
@@ -424,9 +431,9 @@ def tour(root,theme,section="full"):
         if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
         root=wait_ui()
         capture("body-edit-preview","Preview · 96.0 cm")
-        go("Cancel");require(root,"Saved circumference: 94.0 cm")
+        go("Cancel");require(root,"Saved circumference: 86.0 cm")
         if theme=="light":
-            go("History");capture("body-tape-history","Waist · Tape history");back()
+            go("History");capture("body-tape-history","Waist · Tape history");require(root,"86.0");require(root,"88.0");back()
         go("Clear selection")
         root,_=wait_body_model(root);require(root,"Rotate by dragging")
         capture("body-metrics","Waist")
@@ -441,7 +448,7 @@ def tour(root,theme,section="full"):
             back();root,_=wait_body_model(root)
             capture("body-current-after-tape","96.0 cm")
             go("Previous inputs");root,_=wait_body_model(root)
-            capture("body-previous","94.0 cm")
+            capture("body-previous","86.0 cm")
             require(root,"Previous measurements")
             go("Reference form");root,_=wait_body_model(root)
             require(root,"Generic reference form")
@@ -450,7 +457,7 @@ def tour(root,theme,section="full"):
             # Historical rows must reflect the successful tape edit (not the cancelled preview).
             go("Select region");go("Waist")
             go("History");capture("body-tape-history","Waist · Tape history")
-            require(root,"96.0");require(root,"94.0");back()
+            require(root,"96.0");require(root,"86.0");require(root,"88.0");back()
             go("Clear selection")
             root,_=wait_body_model(root)
         go("Zoom in");capture("zoom","Zoom out");go("Reset")
@@ -458,8 +465,9 @@ def tour(root,theme,section="full"):
         go("Back");capture("rear","Zoom in")
         go("Front")
         previous=next((n for n in root.iter("node") if n.get("content-desc")=="Previous inputs" and n.get("enabled")=="true"),None)
-        if previous is not None:
-            go("Previous inputs");root,_=wait_body_model(root)
+        assert previous is not None,"Seeded actual sample tape history missing Previous inputs"
+        go("Previous inputs");root,_=wait_body_model(root)
+        require(root,"Previous measurements");require(root,"86.0 cm" if theme=="dark" else "88.0 cm")
         go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Your inputs")
         go("Select region");capture("regions","Anatomical region")
         go("Waist");capture("selected","Waist")
@@ -476,7 +484,7 @@ def tour(root,theme,section="full"):
             go("Quick add");go(title)
             if title=="Meal":
                 capture("meal-import","Energy")
-                root=scroll_until(root,"Greek yogurt & berries");require(root,"Greek yogurt & berries")
+                root=scroll_until(root,"Breakfast");require(root,"Breakfast")
                 go("Add meal · Enter manually");go("Nutrition sources");capture("writers","Sample records only");back()
                 go("Add meal · Enter manually");go("Enter manually")
                 root=scroll_until(root,"Save entry");capture(slug,"Save entry");back();back()
@@ -491,13 +499,14 @@ def tour(root,theme,section="full"):
         go("Measure");go("Add manual weight");capture("manual-weight","Manual Weight Entry")
         root=scroll_until(root,"Save entry");require(root,"Save entry")
         root=scroll_until(root,"Weight (kg)",up=True);tap(root,"Weight (kg)")
-        shell("input text 88.8")
+        require(root,"89.2")
+        shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 88.8")
         if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
         root=wait_ui();root=scroll_until(root,"Save entry");go("Save entry")
-        require(root,"90.00 kg")
+        require(root,"89.60 kg")
         go("Trends & History");go("Weight · 7 days · Select metric or source");go("Manual weight")
-        root=scroll_until(root,"88.80 kg");capture("manual-weight-saved","88.80 kg");require(root,"Sample manual entries")
-        go("Measure");require(root,"90.00 kg")
+        root=scroll_until(root,"88.8 kg");capture("manual-weight-saved","88.8 kg");require(root,"Sample manual entries")
+        go("Measure");require(root,"89.60 kg")
         go("Quick add");go("Measure")
         if not any("Ready to measure" in (n.get("text") or "") for n in root.iter("node")):
             require(root,"Latest saved")
@@ -508,22 +517,23 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"+ Add habit");go("+ Add habit");capture("habit-new","Create habit");go("Cancel")
         root=scroll_until(root,"Weekly",up=True)
         go("Weekly");capture("habits-week","Weekly");go("Monthly");capture("habits-month","Monthly");go("Daily")
-        go("Details 10,000 steps");capture("habit-detail","Habit Detail")
-        month_label=datetime.date.today().strftime("%B %Y")
+        go("Details Move 8,000+ steps");capture("habit-detail","Habit Detail")
+        month_label=DEMO_DATE.strftime("%B %Y")
         go("Change habit date range · "+month_label);go("Custom");capture("habit-range","Custom date range");go("Cancel")
         go("Change habit date range · "+month_label);go("30 days")
-        chosen=datetime.date.today()-datetime.timedelta(days=1)
+        chosen=DEMO_DATE-datetime.timedelta(days=1)
         day_label=f"{chosen.day} {chosen.strftime('%b %Y')}"
-        go(day_label+" · Completed")
+        go(day_label+" · Missed")
         root=scroll_until(root,"Selected day")
         capture("habit-selected-day","Selected day");require(root,day_label)
         for detail in ("Recorded","Target","Source"):
             root=scroll_until(root,detail);require(root,detail)
+        require(root,"7518 steps");require(root,"8000 steps")
         root=scroll_until(root,"Fixed status colors",up=True)
         capture("habit-colors","Fixed status colors")
         go("Edit habit");capture("habit-edit","Edit habit");go("Cancel")
         back()
-        go("Details 100 g protein");capture("habit-detail-reference","100 g protein")
+        go("Details Hit protein goal (130 g)");capture("habit-detail-reference","130 g")
     if contains_section("analytics"):
         go("Measure");go("Trends & History")
         root=scroll_until(root,"Weight · 7 days")
@@ -537,7 +547,7 @@ def tour(root,theme,section="full"):
         require(root,"Sample manual entries")
         go("Scale weight");scroll_selected("Scale weight");selected("Scale weight")
         go("Body fat");require(root,"Body fat · 30 days");scroll_selected("Body fat")
-        require(root,"35.0 %")
+        require(root,"24.8 %")
         go("Scale weight");scroll_selected("Scale weight");selected("Scale weight")
         # Generic Analytics still exists as a child of Home's non-scale metric tiles.
         go("Home")
@@ -548,7 +558,7 @@ def tour(root,theme,section="full"):
         go("Insights");capture("insights","Weight trend");back()
         go("Goals & plan");capture("goals","Weight target")
         root=scroll_until(root,"Distance reduced")
-        capture("goals-weight-progress","Distance reduced");require(root,"25 percent")
+        capture("goals-weight-progress","Distance reduced");require(root,"28 percent")
         root=scroll_until(root,"Set target")
         go("Set target");capture("target","Save");back();back()
     if contains_section("profile"):
@@ -557,8 +567,8 @@ def tour(root,theme,section="full"):
             root=scroll_until(root,label);require(root,label)
         require(root,"Age, height and sex are used for future scale estimates")
         capture("scale-profile","Save profile")
-        go("Save profile");capture("profile-saved","Alex Morgan")
-        root=scroll_until(root,"90.0 kg");require(root,"90.0 kg")
+        go("Save profile");capture("profile-saved","FitTrack User")
+        root=scroll_until(root,"89.6 kg");require(root,"89.6 kg")
         go("Settings");capture("settings","Appearance")
         root=scroll_until(root,"Restore scale");capture("privacy","Restore scale")
         go("Advanced scale diagnostics");capture("advanced","Scan 12 seconds");back()
@@ -575,7 +585,8 @@ def tour(root,theme,section="full"):
         require(root,"Target 130.0 g")
         root=scroll_until(root,"Monthly",up=True)
         go("Monthly");capture("nutrition-monthly","days with records")
-        today=datetime.date.today()
+        require(root,"20 / 23 Days with records")
+        today=DEMO_DATE
         # A different recorded date, not a redundant tap on the already selected day.
         historical=today-datetime.timedelta(days=1)
         if historical.month!=today.month:
@@ -586,10 +597,12 @@ def tour(root,theme,section="full"):
         require(root,historical_label)
         root=scroll_until(root,"Daily",up=True);go("Daily")
         go("Add meal · Enter manually");go("More nutrients");capture("nutrition-daily-nutrients","More nutrients");go("Close")
-        root=scroll_until(root,"Greek yogurt & berries",up=True)
-        go("Greek yogurt & berries");capture("nutrition-meal-detail","Meal detail");go("Close")
-        root=scroll_until(root,"Chicken & rice bowl")
-        go("Chicken & rice bowl");capture("nutrition-meal-detail-reference","Meal detail");require(root,"Lunch");go("Close")
+        root=scroll_until(root,"Breakfast",up=True)
+        go("Breakfast");capture("nutrition-meal-detail","Meal detail");go("Close")
+        root=scroll_until(root,historical_label,up=True);go("›")
+        require(root,f"{today.strftime('%a')}, {today.day} {today.strftime('%b %Y')}")
+        root=scroll_until(root,"Lunch")
+        go("Lunch");capture("nutrition-meal-detail-reference","Meal detail");require(root,"Lunch");require(root,"410 kcal");go("Close")
     if contains_section("home"):
         go("Home")
         root=scroll_until(root,"7h 20m")
@@ -597,16 +610,24 @@ def tour(root,theme,section="full"):
         tap_node(tile);root=wait_ui();capture("sleep","Last 7 nights")
         root=scroll_until(root,"Saved Sleep Logs");capture("sleep-history","Saved Sleep Logs")
         go("Home");go("Daily timeline");capture("timeline","Timeline")
+        root=scroll_until(root,"5 events");require(root,"5 events")
         root=choose_timeline_source(root,"Scale")
         root=scroll_until(root,"HB-411",up=True);capture("timeline-scale-filter","HB-411")
         root=scroll_until(root,"Source filter");require(root,"Scale")
         root=choose_timeline_source(root,"Manual")
-        require(root,"No events recorded on this day")
-        assert not any("Greek yogurt & berries" in (n.get("text") or "") for n in root.iter("node")), "Imported meals leaked into Manual filter"
+        # The approved sample day has seeded manual entries; verify actual
+        # positive Manual events and exclude the distinct sync-only wearable row.
+        observed=set()
+        for _ in range(6):
+            observed.update(((n.get("text") or "")+" "+(n.get("content-desc") or "")).strip() for n in root.iter("node"))
+            if any("Source filter" in v for v in observed):break
+            shell("input swipe 510 1770 510 530 390");root=wait_ui()
+        assert all(any(label in v for v in observed) for label in ("Weight","Breakfast","Workout","Water")), "Missing manual sample event"
+        assert not any("Wearable (Demo)" in v for v in observed), "Sync wearable event leaked into Manual filter"
         root=scroll_until(root,"Source filter");require(root,"Manual")
         root=choose_timeline_source(root,"All sources")
         root=scroll_until(root,"Nutrition",up=True)
-        go("Nutrition");capture("timeline-nutrition-filter","Greek yogurt & berries")
+        go("Nutrition");capture("timeline-nutrition-filter","Breakfast")
     return root
 
 def candidate_input():
@@ -654,13 +675,13 @@ def enter_demo(root):
 
 def assert_demo_home_profile(root,theme):
     shot("home-"+theme,root);require(root,"Daily habit consistency")
-    root=scroll_until(root,"10,420");require(root,"10,420")
+    root=scroll_until(root,"8,420");require(root,"8,420")
     root=scroll_until(root,"7h 20m");require(root,"7h 20m")
     root=scroll_until(root,"Today's habits");require(root,"Today's habits")
-    root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"Alex Morgan")
-    root=scroll_until(root,"90.0 kg");require(root,"90.0 kg")
+    root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"FitTrack User")
+    root=scroll_until(root,"89.6 kg");require(root,"89.6 kg")
     root=scroll_until(root,"My progress");require(root,"My progress")
-    root=scroll_until(root,"-3.4 kg");require(root,"-3.4 kg")
+    root=scroll_until(root,"-3.8 kg");require(root,"-3.8 kg")
     root=choose(root,"Home");require(root,"Daily habit consistency")
     return root
 
@@ -728,15 +749,16 @@ def upgrade_history_suite(apk,version):
     print("Signed upgrade preserved original water and scale history",flush=True)
 
     root=enter_demo(root)
-    root=save_water(root,"0.5");require(root,"0.50 L");shot("water-saved-dark",root)
+    root=save_water(root,"0.65");require(root,"0.65 L");shot("water-saved-dark",root)
+    assert sum(n.get("text")=="0.65 L" for n in root.iter("node"))==1,"New demo water entry missing or duplicated"
     assert not any(n.get("text")=="0.75 L" for n in root.iter("node")),"Actual water mixed into demo"
     root=open_history(root);require(root,"Sample weight measurements")
-    root=assert_history_controls(root,demo=True);require(root,"90.00 kg")
+    root=assert_history_controls(root,demo=True);require(root,"89.60 kg")
     assert not any(n.get("text") in ("83.25 kg","83.75 kg") for n in root.iter("node"))
     shot("history-demo-isolated-dark",root)
     root=choose(root,"Exit demo");root=open_manual_entries(root)
     root=scroll_until(root,"0.75 L");require(root,"0.75 L");shot("personal-after",root)
-    assert not any("0.50 L" in n.get("text","") for n in root.iter("node"))
+    assert not any("0.65 L" in n.get("text","") for n in root.iter("node"))
     root=open_history(root);require(root,"83.25 kg")
     root=assert_history_controls(root,demo=False);shot("history-real-after-demo",root)
     export_history_fixture(root,expected)

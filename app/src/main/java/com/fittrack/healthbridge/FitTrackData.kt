@@ -30,7 +30,7 @@ object ScaleHistory {
 }
 
 data class LocalLog(val id: String, val date: String, val timestamp: Long, val kind: String, val title: String, val values: Map<String, Double>)
-class FitTrackData(context: Context) {
+class FitTrackData(private val context: Context) {
     private val prefs = context.getSharedPreferences("fittrack_local_v3", Context.MODE_PRIVATE)
     private var cached:String?=null
     private var entries=listOf<LocalLog>()
@@ -46,7 +46,7 @@ class FitTrackData(context: Context) {
         cached=raw
         return entries
     }
-    fun saveLog(kind: String, title: String, values: Map<String, Double>, date: LocalDate = LocalDate.now(), timestamp:Long=System.currentTimeMillis()):String {
+    fun saveLog(kind: String, title: String, values: Map<String, Double>, date: LocalDate = Demo.today(context), timestamp:Long=Demo.timestampForDate(context,date)):String {
         require(title.isNotBlank() && values.isNotEmpty() && values.values.all { it.isFinite() && it >= 0 } && timestamp>0)
         val id=UUID.randomUUID().toString()
         write(logs() + LocalLog(id, date.toString(), timestamp, kind, title, values))

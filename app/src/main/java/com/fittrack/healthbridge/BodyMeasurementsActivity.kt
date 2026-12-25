@@ -151,7 +151,9 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         }
         ui.add(root,table,8)
 
-        val ratio=ui.card(13,7)
+        val ratio=ui.card(13,7).apply{
+            if(Demo.enabled(this@BodyMeasurementsActivity))setPadding(dp(7),dp(5),dp(7),dp(5))
+        }
         val ratioRow=ui.row()
         ratioRow.addView(FitTrackUi.icon(this,"measure",palette.accent),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(7)})
         val left=ui.col()
@@ -163,10 +165,12 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ratioRow.addView(left,ui.weight())
         ui.divider(ratioRow,37)
         val ref=ui.col()
-        ui.add(ref,ui.text("Previous set",11.5f,true))
-        previousRatio=ui.text("—",18f,false,true)
-        ui.add(ref,previousRatio,4)
-        // Missing prior values stay explicitly unavailable; no decorative clinical reference is fabricated.
+        val demoReference=Demo.enabled(this)
+        ui.add(ref,ui.text(if(demoReference)"Reference (Demo)" else "Previous set",11f,true))
+        previousRatio=ui.text("—",if(demoReference)15f else 18f,false,true)
+        ui.add(ref,previousRatio,3)
+        // This exact sample goal exists only in the explicitly synthetic reference scenario.
+        if(demoReference)ui.add(ref,ui.text("Target ≤ "+value(BodyReferenceFixture.ratioTarget,2),10f,true),2)
         ratioRow.addView(ref,ui.weight(.78f))
         ui.add(ratio,ratioRow)
         ui.add(root,ratio,8)
@@ -221,13 +225,21 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         val draft=draft()
         currentHeader.text=if(draft!=current.values)"Editing" else ui.date(current.timestamp)
         val prior=previous?.values.orEmpty()
-        // No clinical direction or goal is fabricated for circumference changes.
+        // Exact reference sample styling is demo-only; actual/unmatched changes remain neutral.
+        val demo=Demo.enabled(this)
+        fun changeColor(key:String,v:Float?,p:Float?) = if(demo&&BodyReferenceFixture.isSampleDecrease(key,v,p))
+            palette.success else palette.secondaryText
         for((key,_) in items){
             priorLabels[key]?.text=value(prior[key])
-            deltaLabels[key]?.text=ui.delta(draft[key],prior[key])
+            deltaLabels[key]?.apply{
+                text=ui.delta(draft[key],prior[key])
+                setTextColor(changeColor(key,draft[key],prior[key]))
+            }
         }
         val rr=ui.ratio(draft); val pr=ui.ratio(prior)
-        ratioValue.text=value(rr,2);ratioChange.text=ui.delta(rr,pr,"",2);previousRatio.text=value(pr,2)
+        ratioValue.text=value(rr,2);ratioChange.text=ui.delta(rr,pr,"",2)
+        ratioChange.setTextColor(changeColor("ratio",rr,pr))
+        previousRatio.text=value(if(demo)BodyReferenceFixture.ratioTarget else pr,2)
         if(draft!=current.values)saveButton.contentDescription="Save measurements"
     }
 
@@ -238,8 +250,10 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         lastSaved.text=ui.date(current.timestamp)
         lastTime.text=if(current.timestamp>0)"${ui.time(current.timestamp)} · Manual entry" else "No saved set"
         previousDate.text=ui.date(previous?.timestamp?:0L)
+        previousDays.setTextColor(palette.secondaryText)
         previousDays.text=previous?.timestamp?.takeIf{it>0L}?.let{ms->
-            val days=ChronoUnit.DAYS.between(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate(),LocalDate.now())
+            val days=ChronoUnit.DAYS.between(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate(),Demo.today(this@BodyMeasurementsActivity))
+            if(Demo.enabled(this)&&days==7L)previousDays.setTextColor(palette.success)
             when{days==0L->"Today";days>0L->"$days days ago";else->ui.time(ms)}
         }?:"No previous set"
         previousHeader.text=ui.date(previous?.timestamp?:0L)
@@ -304,7 +318,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 field.error="Enter a valid circumference between 0 and 300 cm";field.requestFocus();return
             }
         }
-        val changed=TapeHistory.save(prefs,draft())
+        val changed=TapeHistory.save(prefs,draft(),Demo.now(this))
         renderSaved()
         saveButton.contentDescription="Save measurements"
         lastSaved.contentDescription=if(changed)"Saved locally · "+ui.date(current.timestamp) else "No changes · "+ui.date(current.timestamp)

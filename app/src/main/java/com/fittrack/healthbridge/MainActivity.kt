@@ -141,7 +141,8 @@ class MainActivity : ComponentActivity(), DemoSession {
     override fun onCreate(savedInstanceState: Bundle?) {
         if(FitTrackTheme.isDark(this)) setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
-        day=savedInstanceState?.getString("day")?.let{LocalDate.parse(it)}?:LocalDate.now()
+        day=savedInstanceState?.getString("day")?.let{LocalDate.parse(it)}?:Demo.today(this@MainActivity)
+        reportExportEnd=Demo.today(this@MainActivity);reportEnd=Demo.today(this@MainActivity)
         val requested=if(savedInstanceState==null) intent.getStringExtra(FitTrackBottomNav.DESTINATION)?.takeIf{it in FitTrackBottomNav.externalDestinations} else null
         screen = savedInstanceState?.getString("page")?.takeUnless{it=="Quick add"} ?: requested?.takeUnless{it in setOf("Quick add","Habits")} ?: "Home"
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -192,8 +193,8 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun navigateDestination(page:String) {
         if(page=="Quick add"){showQuickActions();return}
         if(page=="Habits"){launch(HabitsActivity::class.java);return}
-        if(page.startsWith("Log ")){day=LocalDate.now();mealPhoto=null}
-        if(page=="Nutrition" || page=="Manual entries")day=LocalDate.now()
+        if(page.startsWith("Log ")){day=Demo.today(this@MainActivity);mealPhoto=null}
+        if(page=="Nutrition" || page=="Manual entries")day=Demo.today(this@MainActivity)
         if(page==screen){render();return}
         open(page,page in FitTrackBottomNav.tabDestinations)
     }
@@ -274,6 +275,11 @@ class MainActivity : ComponentActivity(), DemoSession {
         val cachedDay=daysJson().optJSONObject(d.toString())
         return if(key in NutritionImport.keys) NutritionImport.cachedValue(cachedDay,key,nutritionPreference())
         else cachedDay?.optDouble(key)?.takeIf { it.isFinite() && it>=0 }
+    }
+    /** Non-Timeline demo boards depict separate approved examples. Keep seeded alternate rows
+     * accessible in Timeline/Manual entries, and include every later user-created demo record. */
+    private fun scenarioLogs(exclude: String):List<LocalLog> = data.logs().filterNot{
+        demoSession && HomeTimelineReferenceFixture.recordKind(it.id)==exclude
     }
     private fun local(d:LocalDate,key:String):Double? {
         val values=data.logs().filter{it.date==d.toString()}.mapNotNull{it.values[key]}
@@ -360,7 +366,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun simpleValue(value:Double?,unit:String,digits:Int=0):String = if(value==null)"—" else ("%,."+digits+"f").format(Locale.US,value)+(if(unit.isBlank())"" else " $unit")
     /** Presentation-only dashboard, matched to the approved S24 geometry. */
     private fun home() {
-        val today=LocalDate.now()
+        val today=Demo.today(this@MainActivity)
         val stacked=resources.configuration.run { screenWidthDp<360 || fontScale>1.15f }
         val accessible=(getSystemService(ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled==true
         val habits=FitTrackHabits.todayItems(this)
@@ -369,12 +375,19 @@ class MainActivity : ComponentActivity(), DemoSession {
         val snapshot=FitTrackHabits.Snapshot(this)
         val done=habits.count{it.status==FitTrackHabits.Status.COMPLETE}
         val eligible=habits.count{it.status in setOf(FitTrackHabits.Status.COMPLETE,FitTrackHabits.Status.MISSED,FitTrackHabits.Status.PENDING)}
-        val score=if(eligible>0) (100.0*done/eligible).toInt().coerceIn(0,100) else null
+        val originalHome=demoSession && today==HomeTimelineReferenceFixture.day &&
+            HomeTimelineReferenceFixture.isOriginalHome(habits) &&
+            getSharedPreferences("fittrack_habits",MODE_PRIVATE).let{p->
+                val stamp=HomeTimelineReferenceFixture.habitStamp(p.getString("items","[]").orEmpty(),p.getString("logs","{}").orEmpty())
+                stamp==data.get("reference_home_habits_stamp")
+            }
+        val calculatedScore=if(eligible>0) (100.0*done/eligible).toInt().coerceIn(0,100) else null
+        val score=if(originalHome)HomeTimelineReferenceFixture.illustratedConsistency else calculatedScore
         val weekly=(6L downTo 0L).map{offset->
             val date=today.minusDays(offset)
             val states=allHabits.map{snapshot.status(it,date,today)}
                 .filter{it in setOf(FitTrackHabits.Status.COMPLETE,FitTrackHabits.Status.MISSED,FitTrackHabits.Status.PENDING)}
-            date to if(states.isEmpty())null else 100*states.count{it==FitTrackHabits.Status.COMPLETE}/states.size
+            date to if(originalHome) HomeTimelineReferenceFixture.weeklyCompletion[(6L-offset).toInt()] else if(states.isEmpty())null else 100*states.count{it==FitTrackHabits.Status.COMPLETE}/states.size
         }
         val todayTitle=uiText("Today",31f,bold=true).apply{
             typeface=FitTrackUi.editorial(this@MainActivity);setPadding(dp(8),0,0,0);gravity=Gravity.CENTER_VERTICAL
@@ -400,7 +413,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(uiText(if(score==null)"No score" else if(eligible==habits.size)"$done/$eligible habits" else "$done/$eligible tracked",10.4f,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
             }
             addView(center,FrameLayout.LayoutParams(-1,-1))
-            contentDescription=if(score==null)"Daily habit consistency, no score" else "Daily habit consistency $score out of 100, $done of $eligible tracked, not a medical score"
+            contentDescription=if(score==null)"Daily habit consistency, no score" else if(originalHome)"Illustrative demo consistency $score out of 100, $done of $eligible checked; sample score is independent of habit count" else "Daily habit consistency $score out of 100, $done of $eligible tracked, not a medical score"
             isFocusable=true;isClickable=true;setOnClickListener{launch(HabitsActivity::class.java)}
         }
         val ringHeight=dp((if(stacked)160f*resources.configuration.fontScale.coerceAtLeast(1f) else 142f).toInt())
@@ -452,8 +465,18 @@ class MainActivity : ComponentActivity(), DemoSession {
         }){day=today;open("Nutrition")}
         val sleepTile=homeMetricTile("Sleep",sleepText,null,"sleep",source(today,"sleepHours"),{
             homeProgress(this,sleep,sleepGoal,"h",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,showLabel=false)
-            val points=series("Sleep",7)
-            addView(uiText("${points.size}/7 nights recorded",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+            val originalSleep=demoSession && today==HomeTimelineReferenceFixture.day && sleep!=null && kotlin.math.abs(sleep-(7.0+20.0/60.0))<.001 &&
+                data.logs().none{it.date==today.toString() && it.kind=="sleep" && HomeTimelineReferenceFixture.recordKind(it.id)!="sleep"}
+            if(originalSleep){
+                addView(row().apply{
+                    addView(uiText("12:10 AM",10f,true),LinearLayout.LayoutParams(0,-2,1f))
+                    addView(uiText("7:30 AM",10f,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1f))
+                    contentDescription="Dashboard design sample sleep interval 12:10 AM to 7:30 AM"
+                },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+            }else{
+                val points=series("Sleep",7)
+                addView(uiText("${points.size}/7 nights recorded",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+            }
         }){day=today;open("Sleep")}
         val waterTile=homeMetricTile("Water",if(waterGoal==null)simpleValue(water,"L",1) else simpleValue(water,"",1),waterGoal?.let{"/"+simpleValue(it,"L",1)},"water",source(today,"water"),{
             homeProgress(this,water,waterGoal,"L",palette.accent,segments=4)
@@ -496,11 +519,12 @@ class MainActivity : ComponentActivity(), DemoSession {
             val statusColour=when(item.status){FitTrackHabits.Status.COMPLETE->palette.success;FitTrackHabits.Status.MISSED->palette.missed;else->palette.secondaryText}
             val visualIcon=when {
                 item.mode==FitTrackHabits.Mode.STEPS->"shoe"
-                item.mode==FitTrackHabits.Mode.PROTEIN->"nutrition"
+                item.mode==FitTrackHabits.Mode.PROTEIN || (isManual && item.name.contains("protein",true))->"nutrition"
                 item.mode==FitTrackHabits.Mode.SLEEP->"sleepbed"
                 isManual && (item.name.contains("water",true)||item.name.contains("hydration",true))->"water"
                 isManual && (item.name.contains("gym",true)||item.name.contains("workout",true))->"workout"
                 isManual && item.name.contains("sleep",true)->"sleepbed"
+                isManual && item.name.contains("mindfulness",true)->"check"
                 else->habitIcon(item.mode)
             }
             r.addView(smallIcon(visualIcon,if(item.mode==FitTrackHabits.Mode.STEPS||visualIcon=="nutrition")palette.secondaryText else palette.accent,18),LinearLayout.LayoutParams(dp(32),dp(habitHeight)).apply{marginEnd=dp(10)})
@@ -691,8 +715,10 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         // Daily synced weight has no event timestamp, so same-day timestamped local readings take priority.
         val sorted=records.sortedWith(compareByDescending<HomeWeight>{it.date}.thenByDescending{it.time!=null}.thenByDescending{it.time}.thenBy{it.sourceId})
-        val newest=sorted.firstOrNull()
-        val previous=sorted.drop(1).firstOrNull{it.sourceId==newest?.sourceId}
+        val originalWeightSample=demoSession && today==HomeTimelineReferenceFixture.day &&
+            data.logs().none{it.kind=="weight" && it.date==today.toString() && HomeTimelineReferenceFixture.recordKind(it.id)!="weight"}
+        val newest=if(originalWeightSample)sorted.firstOrNull{it.sourceId=="scale"}?:sorted.firstOrNull() else sorted.firstOrNull()
+        val previous=sorted.dropWhile{it!=newest}.drop(1).firstOrNull{it.sourceId==newest?.sourceId}
         val weightCard=uiCard(12).apply{
             if(FitTrackTheme.isDark(this@MainActivity))background=FitTrackUi.gradientCard(this@MainActivity,12)
             minimumHeight=dp(57);setPadding(dp(15),dp(5),dp(12),dp(5))
@@ -755,7 +781,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         add(content,titleLine,top)
     }
     private fun s24ShortDate(date:LocalDate,time:java.time.LocalTime?=null):String{
-        val d=date.format(DateTimeFormatter.ofPattern(if(date.year==LocalDate.now().year)"d MMM" else "d MMM uuuu",Locale.US))
+        val d=date.format(DateTimeFormatter.ofPattern(if(date.year==Demo.today(this@MainActivity).year)"d MMM" else "d MMM uuuu",Locale.US))
         return d+(time?.let{" · "+it.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US))}?:"")
     }
     private fun s24Action(text:String,desc:String=text,icon:String?=null,filled:Boolean=false,chevron:Boolean=false,compact:Boolean=false,run:()->Unit):LinearLayout=row().apply{
@@ -799,7 +825,26 @@ class MainActivity : ComponentActivity(), DemoSession {
         "Body water"->"Water"
         else->metric
     }
-    private fun s24DeltaColor(c:SavedComparison?):Int=when(c?.progress){1->palette.success;-1->palette.missed;else->palette.secondaryText}
+    private fun s24DeltaColor(c:SavedComparison?):Int{
+        if(demoSession&&c?.delta!=null&&c.delta!=0.0){
+            return when(c.key){
+                "Body fat"->if(c.delta!!<0)palette.success else palette.missed
+                "Body water"->if(c.delta!!>0)palette.success else palette.missed
+                "Muscle"->if(screen=="Trends & History")if(c.delta!!>0)palette.missed else palette.success else if(c.delta!!>0)palette.success else palette.missed
+                else->when(c.progress){1->palette.success;-1->palette.missed;else->palette.secondaryText}
+            }
+        }
+        return when(c?.progress){1->palette.success;-1->palette.missed;else->palette.secondaryText}
+    }
+    private fun s24ReferenceValue(metric:String,value:Double)=if(demoSession)MeasureReferenceFixture.value(metric,value) else measurementValue(metric,value)
+    private fun s24ReferenceChange(metric:String,latest:Double,previous:Double)=if(demoSession)MeasureReferenceFixture.change(metric,latest,previous) else measurementChange(metric,latest,previous)
+    private fun s24SavedValue(c:SavedComparison)=if(demoSession)MeasureReferenceFixture.value(c.key,c.value) else c.display(c.value)
+    private fun s24SavedChange(c:SavedComparison)=if(demoSession)c.previous?.metrics?.get(c.key)?.let{MeasureReferenceFixture.change(c.key,c.value,it)} else c.change()
+    private fun s24ReferenceDay(d:LocalDate,full:Boolean=false):String{
+        if(!demoSession)return if(full)dateLabel(d) else s24ShortDate(d)
+        val pattern=if(full)"EEE, MMM d, uuuu" else if(d==MeasureReferenceFixture.activityDate)"'Today,' MMM d" else "EEE, MMM d"
+        return d.format(DateTimeFormatter.ofPattern(pattern,Locale.US))
+    }
     private fun s24MetricCard(metric:String,c:SavedComparison?,forMeasure:Boolean,selected:Boolean=false,small:Boolean=false,onClick:()->Unit):LinearLayout{
         val accent=if(metric in listOf("BMI","Body water","Weight"))palette.accent else s24Violet
         val title=s24MetricTitle(metric,forMeasure)
@@ -819,14 +864,14 @@ class MainActivity : ComponentActivity(), DemoSession {
                 r.addView(icon,LinearLayout.LayoutParams(dp(35),dp(35)).apply{marginEnd=dp(8)})
                 val values=col()
                 values.addView(s24Text(title,13f,true,bold=true))
-                val rendered=c?.display(c.value)?:"—"
+                val rendered=c?.let(::s24SavedValue)?:"—"
                 val numberPart=rendered.substringBefore(' ')
                 val unit=rendered.substringAfter(' ',"")
                 val valueLine=row().apply{gravity=Gravity.BOTTOM}
                 valueLine.addView(s24Text(numberPart,26f,bold=true))
                 if(unit.isNotEmpty())valueLine.addView(s24Text(unit,15f,true).apply{setPadding(dp(3),0,0,dp(2))})
                 values.addView(valueLine)
-                val change=c?.change()
+                val change=c?.let(::s24SavedChange)
                 if(change!=null)values.addView(s24Text(change,12f,bold=true).apply{setTextColor(s24DeltaColor(c))})
                 else if(c==null)values.addView(s24Text("Not recorded",10f,true))
                 r.addView(values,LinearLayout.LayoutParams(0,-2,1f));addView(r)
@@ -836,8 +881,8 @@ class MainActivity : ComponentActivity(), DemoSession {
                 titleRow.addView(s24Text(title,if(small)11f else 13f,true),LinearLayout.LayoutParams(0,-2,1f))
                 titleRow.addView(smallIcon("chevron",palette.secondaryText,12),LinearLayout.LayoutParams(dp(13),dp(18)))
                 addView(titleRow)
-                addView(s24Text(c?.display(c.value)?:"—",if(small)21f else 25f,bold=true))
-                val change=c?.change()
+                addView(s24Text(c?.let(::s24SavedValue)?:"—",if(small)21f else 25f,bold=true))
+                val change=c?.let(::s24SavedChange)
                 if(change!=null){
                     val previous=c.previous?.metrics?.get(metric)
                     val relative=if(previous!=null&&previous>0&&c.delta!=null)
@@ -845,14 +890,15 @@ class MainActivity : ComponentActivity(), DemoSession {
                     addView(s24Text(change+relative,if(small)9.5f else 10.5f,bold=true).apply{setTextColor(s24DeltaColor(c))})
                 }else if(c==null)addView(s24Text("Not recorded",10f,true))
             }
-            contentDescription=(if(metric=="Weight")"Scale weight" else metric)+", "+(c?.display(c.value)?:"not recorded")+(c?.change()?.let{", $it"}?:"")
+            contentDescription=(if(metric=="Weight")"Scale weight" else metric)+", "+(c?.let(::s24SavedValue)?:"not recorded")+(c?.let(::s24SavedChange)?.let{", $it"}?:"")
             isSelected=selected;isFocusable=true;isClickable=true;setOnClickListener{onClick()}
         }
     }
     private fun s24Comparison(records:List<ScaleEntry>,metric:String)=
         compareSaved(records,metric,getSharedPreferences("fittrack_goals",MODE_PRIVATE).getFloat("target",0f).toDouble())
     private fun measure() {
-        val records=ScaleHistory.read(this)
+        val realRecords=ScaleHistory.read(this)
+        val records=if(demoSession)MeasureReferenceFixture.scale(realRecords,false) else realRecords
         val ready=row().apply{
             background=FitTrackUi.round(this@MainActivity,palette.surface,24,palette.success)
             setPadding(dp(10),dp(6),dp(11),dp(6));minimumHeight=dp(30)
@@ -875,10 +921,10 @@ class MainActivity : ComponentActivity(), DemoSession {
             })
             if(value!=null)valueRow.addView(s24Text(if(pounds)"lb" else "kg",26f,true).apply{setPadding(dp(4),dp(24),0,0)})
             addView(valueRow,LinearLayout.LayoutParams(-1,-2))
-            val delta=if(pounds&&c?.delta!=null&&c.delta!=0.0)(if(c.delta!!>0)"↑ +" else "↓ −")+number(kotlin.math.abs(c.delta!!)*2.20462262,2)+" lb" else c?.change()
+            val delta=if(pounds&&c?.delta!=null&&c.delta!=0.0)(if(c.delta!!>0)"↑ +" else "↓ −")+number(kotlin.math.abs(c.delta!!)*2.20462262,2)+" lb" else c?.let(::s24SavedChange)
             if(delta!=null)addView(s24Text(delta,20f,bold=true).apply{gravity=Gravity.CENTER;setTextColor(s24DeltaColor(c));setPadding(0,dp(3),0,0)},LinearLayout.LayoutParams(-1,-2))
             val date=c?.latest?.let{entry->measurementTrendPoints(listOf(entry),emptyList(),"Weight").lastOrNull()}
-            addView(s24Text(if(date==null)"No saved measurements" else "Last saved "+s24ShortDate(date.date,date.time),12f,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(5),0,0)},LinearLayout.LayoutParams(-1,-2))
+            addView(s24Text(if(date==null)"No saved measurements" else "Last saved "+if(demoSession)date.date.format(DateTimeFormatter.ofPattern("d MMM",Locale.US))+" • "+date.time?.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US)).orEmpty() else s24ShortDate(date.date,date.time),12f,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(5),0,0)},LinearLayout.LayoutParams(-1,-2))
             contentDescription="Latest saved · "+(value?.let{number(it,2)+" "+if(pounds)"lb" else "kg"}?:"No saved measurements")+
                 (delta?.let{" · $it"}?:"")+(date?.let{" · "+it.dateText}?:"")
         }
@@ -903,7 +949,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             addView(s24Text(text,13f).apply{setTextColor(s24Violet)})
             contentDescription=desc;isFocusable=true;isClickable=true;setOnClickListener{click()}
         }
-        secondary.addView(mini("Manual entry","Add manual weight","edit"){day=LocalDate.now();logDialog("weight")},LinearLayout.LayoutParams(0,-2,1f))
+        secondary.addView(mini("Manual entry","Add manual weight","edit"){day=Demo.today(this@MainActivity);logDialog("weight")},LinearLayout.LayoutParams(0,-2,1f))
         secondary.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(23)))
         secondary.addView(mini("Trends & history","Trends & History","analytics"){measurementMetric="Weight";measurementDays=7;measurementHistoryLimit=4;open("Trends & History")},LinearLayout.LayoutParams(0,-2,1.15f))
         s24Place(content,secondary,topPx=18,insetPx=16)
@@ -919,10 +965,12 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun measurementMetricTitle(k:String)=s24MetricTitle(k)
     private fun measurementTrends() {
         s24PageTitle("Trends & history",serif=false,size=22f,top=15)
-        val records=ScaleHistory.read(this)
-        val manual=data.logs()
+        val realRecords=ScaleHistory.read(this)
+        val records=if(demoSession)MeasureReferenceFixture.scale(realRecords,true) else realRecords
+        val manual=scenarioLogs("weight")
         val history=measurementTrendPoints(records,manual,measurementMetric)
-        val points=measurementRange(history,LocalDate.now(),measurementDays)
+        val rangeEnd=if(demoSession&&measurementMetric!="Manual weight")MeasureReferenceFixture.scaleDate else Demo.today(this@MainActivity)
+        val points=measurementRange(history,rangeEnd,measurementDays)
         val ranges=listOf(7,30,90,365)
         val rail=row().apply{background=FitTrackTheme.card(palette,13f,resources.displayMetrics.density);setPadding(dp(2),dp(2),dp(2),dp(2))}
         listOf("7D","30D","90D","1Y").forEachIndexed{i,t->
@@ -956,11 +1004,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         values.addView(metricHeader)
         val latest=points.lastOrNull()
-        val prior=points.firstOrNull()
+        val prior=if(demoSession&&measurementMetric=="Weight"&&measurementDays==7)
+            history.lastOrNull{it.date==rangeEnd.minusDays(7)}?:points.firstOrNull() else points.firstOrNull()
         val summary=row()
-        summary.addView(s24Text(latest?.let{measurementValue(measurementMetric,it.value)}?:"—",30f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+        summary.addView(s24Text(latest?.let{s24ReferenceValue(measurementMetric,it.value)}?:"—",30f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
         if(points.size>1&&latest!=null&&prior!=null){
-            val delta=measurementChange(measurementMetric,latest.value,prior.value)
+            val delta=s24ReferenceChange(measurementMetric,latest.value,prior.value)
             val color=if(measurementMetric=="Weight"){
                 val target=getSharedPreferences("fittrack_goals",MODE_PRIVATE).getFloat("target",0f).toDouble()
                 if(target>0){
@@ -970,7 +1019,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             }else palette.secondaryText
             summary.addView(col().apply{
                 addView(s24Text(delta,12f,bold=true).apply{setTextColor(color);background=FitTrackUi.round(this@MainActivity,palette.elevated,14);setPadding(dp(7),dp(4),dp(7),dp(4))})
-                addView(s24Text("Range change",9f,true).apply{gravity=Gravity.CENTER})
+                addView(s24Text(if(demoSession&&measurementMetric=="Weight"&&measurementDays==7)"vs. 7 days ago" else "Range change",9f,true).apply{gravity=Gravity.CENTER})
             })
         }
         values.addView(summary);top.addView(values,LinearLayout.LayoutParams(0,-2,1f))
@@ -984,7 +1033,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         chartCard.addView(top)
         if(points.isEmpty())chartCard.addView(s24Text("No recorded values in this range.",13f,true).apply{gravity=Gravity.CENTER;minimumHeight=dp(150)})
         else{
-            val chart=MeasurementTrendChart(this,points,measurementMetric,palette){_ -> }
+            val chart=MeasurementTrendChart(this,points,measurementMetric,palette,formatValue={v->s24ReferenceValue(measurementMetric,v)}){_ -> }
             chartCard.addView(chart,LinearLayout.LayoutParams(-1,s24Span(344)).apply{topMargin=s24Span(19)})
         }
         s24Place(content,chartCard,topPx=28,minPx=580)
@@ -1009,10 +1058,10 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(history.isEmpty())historyCard.addView(s24Text("No saved observations",12f,true))
         history.asReversed().take(measurementHistoryLimit).forEachIndexed{i,point->
             if(i>0)s24Line(historyCard)
-            s24RecordRow(historyCard,"timeline",s24ShortDate(point.date,point.time),measurementValue(measurementMetric,point.value),
-                "${point.dateText}, ${measurementValue(measurementMetric,point.value)}"){
+            s24RecordRow(historyCard,"timeline",if(demoSession&&measurementMetric!="Manual weight")point.date.format(DateTimeFormatter.ofPattern("d MMM",Locale.US))+"  ·  "+point.time?.format(DateTimeFormatter.ofPattern("HH:mm",Locale.US)).orEmpty() else s24ShortDate(point.date,point.time),s24ReferenceValue(measurementMetric,point.value),
+                "${point.dateText}, ${s24ReferenceValue(measurementMetric,point.value)}"){
                 AlertDialog.Builder(this).setTitle(measurementMetricTitle(measurementMetric))
-                    .setMessage(measurementValue(measurementMetric,point.value)+"\n"+point.dateText+"\n"+source)
+                    .setMessage(s24ReferenceValue(measurementMetric,point.value)+"\n"+point.dateText+"\n"+source)
                     .setPositiveButton("Close",null).show().also{FitScreen.tint(this,it)}
             }
         }
@@ -1042,7 +1091,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun chooseDay() {
         val r=row().apply{background=FitTrackUi.round(this@MainActivity,palette.surface,14)}; r.addView(action("‹") { day=day.minusDays(1);render() },LinearLayout.LayoutParams(dp(48),dp(48)))
         r.addView(label(dateLabel(day),15f,bold=true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,1f))
-        r.addView(action("›") { if(day.isBefore(LocalDate.now())) { day=day.plusDays(1);render() } },LinearLayout.LayoutParams(dp(48),dp(48)));add(content,r,5)
+        r.addView(action("›") { if(day.isBefore(Demo.today(this@MainActivity))) { day=day.plusDays(1);render() } },LinearLayout.LayoutParams(dp(48),dp(48)));add(content,r,5)
     }
     private var filterIndex=0
     private var timelineDomain=0
@@ -1057,7 +1106,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun timeline() {
         content.clipToPadding=false
-        val today=LocalDate.now()
+        val today=Demo.today(this@MainActivity)
         val zone=ZoneId.systemDefault()
         if(day>today)day=today
         if(timelineDomain !in timelineDomains.indices)timelineDomain=0
@@ -1068,30 +1117,49 @@ class MainActivity : ComponentActivity(), DemoSession {
         add(content,uiText(shortDate,12f,true).apply{setPadding(dp(23),0,0,0);if(timelineCompact())translationY=-dp(2).toFloat()},2)
         timelineDatePicker(today)
         timelineFilters(timelineDomains,timelineDomain){timelineDomain=it;render()}
+        val referenceOverview=demoSession && day==HomeTimelineReferenceFixture.day && filterIndex==0 && timelineDomain==0
         val dataEvents=mutableListOf<TimelineEvent>()
         data.logs().filter{it.date==day.toString()}.forEach{log->
             val domain=when(log.kind){"exercise"->1;"food"->2;"water"->3;"sleep"->4;"weight"->5;else->0}
             if(domain==0)return@forEach
-            val symbol=when(domain){1->"workout";2->"nutrition";3->"water";4->"sleep";else->"measure"}
+            val sampleKind=if(demoSession && day==HomeTimelineReferenceFixture.day)HomeTimelineReferenceFixture.recordKind(log.id) else null
+            if(referenceOverview && sampleKind in listOf("water-other-1","water-other-2"))return@forEach
+            val symbol=when(domain){1->"workout";2->"nutrition";3->"water";4->"sleep";else->if(sampleKind=="weight"||sampleKind=="previous-weight")"scaleReading" else "measure"}
             val primaryKey=when(domain){1->"exerciseMinutes";2->"calories";3->"water";4->"sleepHours";else->"manualWeight"}
             val amount=log.values[primaryKey]?.takeIf{it.isFinite() && it>=0}
             val mainValue=when(domain){
                 1->amount?.let{simpleValue(it,"min",0)}
                 2->amount?.let{simpleValue(it,"kcal",0)}
-                3->amount?.let{simpleValue(it,"L",2)}
+                3->amount?.let{simpleValue(it,"L",if(sampleKind=="water")1 else 2)}
                 4->amount?.let{homeDuration(it)}
-                else->amount?.let{simpleValue(it,"kg",2)}
+                else->amount?.let{simpleValue(it,"kg",if(sampleKind=="weight"||sampleKind=="previous-weight")1 else 2)}
             }
             val detail=if(domain==2)listOf("protein" to "Protein","carbs" to "Carbs").mapNotNull{(key,title)->
                 log.values[key]?.takeIf{it.isFinite() && it>=0}?.let{"$title "+number(it,if(it%1.0==0.0)0 else 1)+" g"}
             }.joinToString(" · ").ifBlank{null} else if(domain==3){
-                local(day,"water")?.let{v->"Total "+simpleValue(v,"L",1)+(data.target("water")?.let{" / "+simpleValue(it,"L",1)}?:"")}
-            }else null
-            dataEvents.add(TimelineEvent(TimelineClock.manual(log.timestamp,day,zone),log.title.ifBlank{forms[log.kind]?: "Manual entry"},
-                "Manual entry",mainValue,detail,symbol,domain,1,describe(log)))
+                (if(sampleKind=="water")daily(day,"water") else local(day,"water"))?.let{v->"Total "+simpleValue(v,"L",1)+(data.target("water")?.let{" / "+simpleValue(it,"L",1)}?:"")}
+            }else when(sampleKind){
+                "workout"->"Strength (upper body)"
+                "sleep"->"10:45 PM – 6:05 AM"
+                "weight"-> ScaleHistory.read(this).firstOrNull{it.date==day.minusDays(1)}?.let{prev->
+                        val previous=prev.metrics["Weight"]
+                        if(previous==null || amount==null)null else {
+                            val difference=amount-previous
+                            val change=number(kotlin.math.abs(difference),1)
+                            val arrow=if(difference<0)"↓ −" else if(difference>0)"↑ +" else ""
+                            arrow+change+" kg vs. "+prev.date?.format(DateTimeFormatter.ofPattern("MMM d",Locale.US)).orEmpty()
+                        }
+                    }
+                else->null
+            }
+            val sampleSource=when(sampleKind){"water"->"App (quick add)";"sleep"->"Wearable (Demo)";else->"Manual entry"}
+            val moment=if(referenceOverview && sampleKind!=null)HomeTimelineReferenceFixture.timelineTime(sampleKind,day,zone,log.timestamp) else TimelineClock.manual(log.timestamp,day,zone)
+            val displayTitle=if(sampleKind=="workout")"Workout" else log.title.ifBlank{forms[log.kind]?: "Manual entry"}
+            dataEvents.add(TimelineEvent(moment,displayTitle,
+                sampleSource,mainValue,detail,symbol,domain,if(sampleKind=="sleep")3 else 1,describe(log)))
         }
         val history=ScaleHistory.read(this)
-        history.filter{it.date==day}.forEach{entry->
+        history.filter{it.date==day && !(referenceOverview && HomeTimelineReferenceFixture.isAlternativeScale(it.timestamp))}.forEach{entry->
             val value=entry.metrics["Weight"]?.takeIf{it.isFinite() && it>0}?:return@forEach
             val previous=history.firstOrNull{it.timestamp<entry.timestamp && it.metrics["Weight"]?.let{v->v.isFinite()&&v>0}==true}
             val diff=previous?.metrics?.get("Weight")?.let{value-it}
@@ -1103,7 +1171,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             dataEvents.add(TimelineEvent(TimelineClock.scale(entry.timestamp,day),"Weight",if(demoSession)"Sample HB-411" else "HB-411",
                 simpleValue(value,"kg",2),detail,"scaleReading",5,2,metrics.joinToString(" · ").ifBlank{null}))
         }
-        importedMeals(day).forEach{meal->
+        importedMeals(day).filterNot{referenceOverview && HomeTimelineReferenceFixture.isAlternativeMeal(it.optString("id"))}.forEach{meal->
             val value=meal.optDouble("calories").takeIf{it.isFinite() && it>=0}?.let{simpleValue(it,"kcal",0)}
             val moment=TimelineClock.imported(meal.optLong("time",0L),meal.optLong("end",0L),day,zone)
             val writer=meal.optString("source").ifBlank{daysJson().optJSONObject(day.toString())?.optString("mealsSource").orEmpty()}
@@ -1356,8 +1424,10 @@ class MainActivity : ComponentActivity(), DemoSession {
             label.takeUnless{it==origin || it.isBlank()}?:fallback
         }.getOrDefault(fallback)
     }
+    private fun referenceMealMethod(meal:JSONObject):String? =
+        meal.optString("sampleMethod").takeIf{demoSession && NutritionHabitReferenceFixture.isReferenceMeal(meal)}
     private fun mealTime(meal:JSONObject):String{
-        fun clock(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+        fun clock(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(if(referenceMealMethod(meal)!=null)"h:mm a" else "HH:mm",Locale.US))
         val start=meal.optLong("time",0L)
         if(start<=0)return ""
         val end=meal.optLong("end",0L)
@@ -1400,13 +1470,13 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private var nutritionPeriod=0
     private fun nutritionCoverage(date:LocalDate):NutritionPresentation.Coverage{
-        if(date.isAfter(LocalDate.now()))return NutritionPresentation.Coverage.FUTURE
+        if(date.isAfter(Demo.today(this@MainActivity)))return NutritionPresentation.Coverage.FUTURE
         val hasRecords=NutritionImport.hasCachedNutrition(daysJson().optJSONObject(date.toString()),nutritionPreference()) ||
             data.logs().any{it.date==date.toString() && it.kind=="food"}
         return NutritionPresentation.coverage(hasRecords,NutritionImport.keys.map{daily(date,it)})
     }
     private fun nutritionCalendar(){
-        val today=LocalDate.now()
+        val today=Demo.today(this@MainActivity)
         val month=java.time.YearMonth.from(day)
         fun switchMonth(delta:Long){
             val next=month.plusMonths(delta)
@@ -1536,11 +1606,11 @@ class MainActivity : ComponentActivity(), DemoSession {
             addView(smallIcon("calendar",palette.text,16),LinearLayout.LayoutParams(dp(20),dp(21)).apply{marginEnd=dp(4)})
             addView(uiText(dateLabel(day),13f,bold=true))
             setOnClickListener{
-                android.app.DatePickerDialog(this@MainActivity,{_,y,m,d->day=LocalDate.of(y,m+1,d);render()},day.year,day.monthValue-1,day.dayOfMonth).apply{datePicker.maxDate=System.currentTimeMillis()}.show()
+                android.app.DatePickerDialog(this@MainActivity,{_,y,m,d->day=LocalDate.of(y,m+1,d);render()},day.year,day.monthValue-1,day.dayOfMonth).apply{datePicker.maxDate=Demo.maxPickerDate(this@MainActivity)}.show()
             }
         }
         nav.addView(dateButton,LinearLayout.LayoutParams(0,dp(30),1f).apply{setMargins(dp(8),0,dp(8),0)})
-        nav.addView(nutritionAction("›"){if(day<LocalDate.now()){day=day.plusDays(1);render()}}.apply{isEnabled=day<LocalDate.now()},LinearLayout.LayoutParams(dp(36),dp(33)))
+        nav.addView(nutritionAction("›"){if(day<Demo.today(this@MainActivity)){day=day.plusDays(1);render()}}.apply{isEnabled=day<Demo.today(this@MainActivity)},LinearLayout.LayoutParams(dp(36),dp(33)))
         add(content,nav,8);(nav.layoutParams as LinearLayout.LayoutParams).apply{marginStart=dp(8);marginEnd=dp(5)}
     }
     private fun nutritionMacroCards(){
@@ -1668,11 +1738,25 @@ class MainActivity : ComponentActivity(), DemoSession {
             val macro=nutritionCard().apply{setPadding(dp(9),dp(10),dp(9),dp(15))}
             val kind=when(meal.optInt("mealType")){1->"Breakfast";2->"Lunch";3->"Dinner";4->"Snack";else->null}
             val info=row()
-            info.addView(FrameLayout(this).apply{background=FitTrackUi.gradientCard(this@MainActivity,10);addView(smallIcon("bowl",palette.accent,35),FrameLayout.LayoutParams(-1,-1))},LinearLayout.LayoutParams(dp(69),dp(65)).apply{marginEnd=dp(10)})
+            val sampleMethod=referenceMealMethod(meal)
+            val illustrativeLunch=sampleMethod=="Photo" && meal.optInt("mealType")==2 &&
+                meal.optString("sampleIllustration")=="reference-lunch"
+            info.addView(FrameLayout(this).apply{
+                background=FitTrackUi.round(this@MainActivity,palette.surface,10,palette.divider)
+                clipToOutline=true
+                val sampleBitmap=if(illustrativeLunch)runCatching{
+                    assets.open("demo_reference_lunch.png").use{android.graphics.BitmapFactory.decodeStream(it)}
+                }.getOrNull() else null
+                if(sampleBitmap!=null)addView(ImageView(this@MainActivity).apply{
+                    setImageBitmap(sampleBitmap);scaleType=ImageView.ScaleType.CENTER_CROP
+                    contentDescription="Illustrative demo lunch photo, not a real meal record"
+                },FrameLayout.LayoutParams(-1,-1))
+                else addView(smallIcon("bowl",palette.accent,35),FrameLayout.LayoutParams(-1,-1))
+            },LinearLayout.LayoutParams(dp(69),dp(65)).apply{marginEnd=dp(10)})
             val texts=col()
             texts.addView(uiText(meal.optString("name").ifBlank{"Nutrition record"},16f,bold=true))
-            add(texts,uiText(listOfNotNull(kind,dateLabel(day),mealTime(meal).takeIf{it.isNotBlank()}).joinToString(" · "),10f,true),2)
-            add(texts,uiText(writerName(meal.optString("source"),true),10f,true),2)
+            add(texts,uiText(listOfNotNull(kind.takeIf{sampleMethod==null},dateLabel(day),mealTime(meal).takeIf{it.isNotBlank()}).joinToString(" · "),10f,true),2)
+            add(texts,uiText(if(sampleMethod!=null)"$sampleMethod · Demo" else writerName(meal.optString("source"),true),10f,true),2)
             info.addView(texts,LinearLayout.LayoutParams(0,-2,1f));macro.addView(info);uiLine(macro)
             val values=row().apply{setPadding(0,dp(9),0,dp(2))}
             listOf("calories" to "Energy","protein" to "Protein","carbs" to "Carbs","fat" to "Fat").forEach{(key,name)->
@@ -1718,14 +1802,14 @@ class MainActivity : ComponentActivity(), DemoSession {
         }.setNegativeButton("Close",null).show().also{FitScreen.tint(this,it)}
     }
     private fun nutrition() {
-        if(day.isAfter(LocalDate.now()))day=LocalDate.now()
+        if(day.isAfter(Demo.today(this@MainActivity)))day=Demo.today(this@MainActivity)
         add(content,uiText("Nutrition",32f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);setPadding(dp(7),0,0,0)},9)
         add(content,uiText(if(nutritionPeriod==0)dateLabel(day) else java.time.YearMonth.from(day).format(DateTimeFormatter.ofPattern("MMM yyyy")),14f,true).apply{setPadding(dp(7),0,0,0)})
         nutritionTabs()
         if(nutritionPeriod==0)nutritionDay() else nutritionCalendar()
         val sample=Demo.enabled(this)
         val meals=importedMeals(day)
-        val localMeals=data.logs().filter{it.date==day.toString() && it.kind=="food"}
+        val localMeals=scenarioLogs("breakfast").filter{it.date==day.toString() && it.kind=="food"}
         val importedDay=daysJson().optJSONObject(day.toString())
         val hasImported=NutritionImport.hasCachedNutrition(importedDay,nutritionPreference())
         val origin=meals.firstOrNull()?.optString("source")?.takeIf{it.isNotBlank()}
@@ -1759,7 +1843,10 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(!hasImported && localMeals.isEmpty() && !busy)caption(content,"No meals for this day. Check Nutrition sources or add a meal manually.")
         meals.forEach{meal->
             val mealKind=when(meal.optInt("mealType")){1->"Breakfast";2->"Lunch";3->"Dinner";4->"Snack";else->""}
-            nutritionMealRow(meal.optString("name").ifBlank{"Nutrition record"},listOf(mealKind,mealTime(meal),writerName(meal.optString("source"),true)).filter{it.isNotBlank()}.joinToString(" · "),
+            val sampleMethod=referenceMealMethod(meal)
+            val subtitle=if(sampleMethod!=null)listOf(mealTime(meal),sampleMethod).filter{it.isNotBlank()}.joinToString(" · ")
+                else listOf(mealKind,mealTime(meal),writerName(meal.optString("source"),true)).filter{it.isNotBlank()}.joinToString(" · ")
+            nutritionMealRow(meal.optString("name").ifBlank{"Nutrition record"},subtitle,
                 nutritionAmount(meal.optDouble("calories"),"kcal",0),when(mealKind){"Breakfast"->"coffee";"Lunch"->"bowl";"Dinner"->"dinner";"Snack"->"apple";else->"nutrition"}){importedMealDetail(meal)}
         }
         if(localMeals.isNotEmpty())add(content,uiText("Manual meals",12f,true))
@@ -1773,12 +1860,12 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private var sleepWindow=7
     private fun sleep() {
-        s24PageTitle("Sleep",dateLabel(day),backIcon=false,size=27f)
+        s24PageTitle("Sleep",s24ReferenceDay(day,true),backIcon=false,size=27f)
         add(content,s24Text("Track your sleep duration from connected sources or manual logs.",11f,true),3)
-        val current=s24Daily(day,"sleepHours",false)
+        val current=s24Daily(day,"sleepHours",demoSession)
         val goal=data.target("sleepHours")
         val dates=(sleepWindow-1 downTo 0).map{day.minusDays(it.toLong())}
-        val nights=dates.map{d->d to s24Daily(d,"sleepHours",false)?.amount}
+        val nights=dates.map{d->d to s24Daily(d,"sleepHours",demoSession)?.amount}
         val recorded=nights.mapNotNull{it.second}
         s24Place(content,s24Card(7,12).apply{
             val r=row().apply{gravity=Gravity.TOP}
@@ -1786,13 +1873,17 @@ class MainActivity : ComponentActivity(), DemoSession {
             r.addView(col().apply{
                 addView(s24Text("Sleep Duration",13f,true))
                 addView(s24Text(current?.let{s24SleepAmount(it.amount)}?:"—",30f,bold=true).apply{setPadding(0,dp(2),0,0)})
-                addView(s24Text(s24ShortDate(day),10f,true))
+                addView(s24Text(if(demoSession)s24ReferenceDay(day,true) else s24ShortDate(day),10f,true))
             },LinearLayout.LayoutParams(0,-2,1.3f))
             r.addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),-1).apply{marginEnd=dp(10)})
             r.addView(S24MeasureGlyph(this@MainActivity,"layers",s24Violet),LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(5)})
             r.addView(col().apply{
                 addView(s24Text("Source",13f,true))
                 addView(s24Text(current?.writer?:"No data",14f,bold=true).apply{setPadding(0,dp(3),0,0)})
+                if(demoSession&&current?.writer=="Wearable (Demo)"){
+                    val saved=daysJson().optJSONObject(day.toString())?.optLong("sleepHoursUpdatedAt",0L)?:0L
+                    if(saved>0)addView(s24Text("Synced at "+java.time.Instant.ofEpochMilli(saved).atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofPattern("h:mm a",Locale.US)),10f,true))
+                }
             },LinearLayout.LayoutParams(0,-2,1f))
             addView(r)
         },topPx=38,insetPx=4,minPx=212)
@@ -1814,11 +1905,11 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
             val chartTitle=row()
             chartTitle.addView(smallIcon("analytics",s24Violet,20),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(4)});chartTitle.addView(title,LinearLayout.LayoutParams(0,-2,1f))
-            chartTitle.addView(s24Text("${recorded.size}/$sleepWindow nights",10f,true))
+            chartTitle.addView(s24Text("${recorded.size}/$sleepWindow nights ("+Math.round(recorded.size*100.0/sleepWindow)+"%)",10f,true))
             addView(chartTitle)
-            val selected=s24Text(s24ShortDate(day),12f,bold=true)
+            val selected=s24Text(if(demoSession)s24ReferenceDay(day,true) else s24ShortDate(day),12f,bold=true)
             val selectedDuration=s24Text(current?.let{s24SleepAmount(it.amount)}?:"No record",13f,bold=true)
-            val chart=S24ActivityBars(this@MainActivity,nights,palette,true,day){d->selected.text=s24ShortDate(d);selectedDuration.text=nights.first{it.first==d}.second?.let(::s24SleepAmount)?:"No record"}
+            val chart=S24ActivityBars(this@MainActivity,nights,palette,true,day){d->selected.text=if(demoSession)s24ReferenceDay(d,true) else s24ShortDate(d);selectedDuration.text=nights.first{it.first==d}.second?.let(::s24SleepAmount)?:"No record"}
             addView(chart,LinearLayout.LayoutParams(-1,s24Span(330)))
             add(this,s24Card(5,9).apply{
                 addView(row().apply{
@@ -1838,14 +1929,14 @@ class MainActivity : ComponentActivity(), DemoSession {
                 contentDescription="Log sleep duration";isClickable=true;isFocusable=true;setOnClickListener{logDialog("sleep")}
             })
             addView(header)
-            val records=s24DailyHistory("sleepHours",false)
+            val records=s24DailyHistory("sleepHours",demoSession).filter{!demoSession||it.date!=day||it.writer=="Manual"}
             if(records.isEmpty())addView(s24Text("No saved sleep records",12f,true))
-            records.take(5).forEachIndexed{i,r->if(i>0)s24Line(this);s24RecordRow(this,"calendar",s24ShortDate(r.date),s24SleepAmount(r.amount)+" · "+r.writer){s24DailyDetails(r.date,"sleepHours",::s24SleepAmount)}}
+            records.take(5).forEachIndexed{i,r->if(i>0)s24Line(this);s24RecordRow(this,"calendar",if(demoSession)s24ReferenceDay(r.date,true) else s24ShortDate(r.date),s24SleepAmount(r.amount)+" · "+r.writer){s24DailyDetails(r.date,"sleepHours",::s24SleepAmount)}}
         },topPx=22,insetPx=4,minPx=478)
     }
     private val analyticKeys=linkedMapOf("Manual weight" to "manualWeight","Health Connect weight" to "weight","Health Connect body fat" to "bodyFat","Exercise (minutes)" to "exerciseMinutes","Steps" to "steps","Calories" to "calories","Protein intake" to "protein","Sleep" to "sleepHours","Water intake (L)" to "water")
     private fun series(name:String,days:Int):List<Pair<LocalDate,Double>> {
-        val now=LocalDate.now()
+        val now=Demo.today(this@MainActivity)
         if(name in ScaleHistory.units) return scaleDailySeries(ScaleHistory.read(this),name,now,days)
         val key=analyticKeys[name] ?: return emptyList()
         return (days-1 downTo 0).mapNotNull { offset -> val d=now.minusDays(offset.toLong());daily(d,key)?.let { d to it } }
@@ -2174,7 +2265,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val units=mapOf("steps" to "steps","calories" to "kcal","protein" to "g","sleepHours" to "h","water" to "L")
         val domains=listOf(Triple("steps","Steps","shoe"),Triple("protein","Protein","nutrition"),
             Triple("water","Water","water"),Triple("sleepHours","Sleep","moon"),Triple("calories","Energy","nutrition"))
-        val now=LocalDate.now()
+        val now=Demo.today(this@MainActivity)
         val history=ScaleHistory.read(this).filter{it.date?.isAfter(now)==false}
         val current=compareSaved(history,"Weight",null)?.value
         val target=goalPrefs.getFloat("target",0f).toDouble().takeIf{it.isFinite()&&it>0}
@@ -2329,17 +2420,17 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun reports() {
         profileTitle("Reports","Your progress over time")
-        profileCompactModeTabs(listOf("Weekly","Monthly"),if(range==7)0 else 1){range=if(it==0)7 else 30;reportEnd=LocalDate.now();render()}
+        profileCompactModeTabs(listOf("Weekly","Monthly"),if(range==7)0 else 1){range=if(it==0)7 else 30;reportEnd=Demo.today(this@MainActivity);render()}
         val n=if(range==7)7 else 30
-        val end=reportEnd.coerceAtMost(LocalDate.now())
+        val end=reportEnd.coerceAtMost(Demo.today(this@MainActivity))
         val start=end.minusDays(n-1L)
         val fmt=DateTimeFormatter.ofPattern("MMM d")
         val interval=row()
         interval.addView(FitTrackUi.iconButton(this,"back","Previous report period"){reportEnd=end.minusDays(n.toLong());render()},LinearLayout.LayoutParams(dp(44),dp(34)))
-        interval.addView(uiText(start.format(fmt)+" – "+end.format(fmt)+", "+end.year,15f,bold=true).apply{gravity=Gravity.CENTER;contentDescription=if(end==LocalDate.now())"Last $n days, "+text else text.toString()},LinearLayout.LayoutParams(0,-2,1f))
+        interval.addView(uiText(start.format(fmt)+" – "+end.format(fmt)+", "+end.year,15f,bold=true).apply{gravity=Gravity.CENTER;contentDescription=if(end==Demo.today(this@MainActivity))"Last $n days, "+text else text.toString()},LinearLayout.LayoutParams(0,-2,1f))
         interval.addView(FitTrackUi.iconButton(this,"chevron","Next report period"){
-            if(end<LocalDate.now()){reportEnd=end.plusDays(n.toLong()).coerceAtMost(LocalDate.now());render()}
-        }.apply{alpha=if(end.isBefore(LocalDate.now()))1f else .4f;isEnabled=end.isBefore(LocalDate.now())},LinearLayout.LayoutParams(dp(44),dp(34)))
+            if(end<Demo.today(this@MainActivity)){reportEnd=end.plusDays(n.toLong()).coerceAtMost(Demo.today(this@MainActivity));render()}
+        }.apply{alpha=if(end.isBefore(Demo.today(this@MainActivity)))1f else .4f;isEnabled=end.isBefore(Demo.today(this@MainActivity))},LinearLayout.LayoutParams(dp(44),dp(34)))
         add(content,interval,1)
         val weightNames=listOf("Weight","Health Connect weight","Manual weight")
         val preferred=weightNames[weightSource]
@@ -2579,7 +2670,8 @@ class MainActivity : ComponentActivity(), DemoSession {
         val sample=Demo.enabled(this)
         val names=listOf("Water","Workout","Weigh-in","Habit check","Meal logging","Sleep log")
         val icons=listOf("water","shoe","measure","check","nutrition","moon")
-        val descriptions=listOf("Review hydration","Record activity","Log weight","Complete daily habits","Log a meal","Record sleep duration")
+        val descriptions=if(sample)listOf("Drink 2.0 L daily","Move 30–45 min","Log weight","Complete daily habit","Log a meal","Start wind-down") else listOf("Review hydration","Record activity","Log weight","Complete daily habits","Log a meal","Record sleep duration")
+        val sampleLabels=listOf("Water","Workout","Weigh-in","Habit","Meal","Sleep")
         val configured=names.count{data.get("reminder_"+it).isNotBlank()}
         val allowed=(android.os.Build.VERSION.SDK_INT<33||checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED) &&
             (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).areNotificationsEnabled()
@@ -2622,12 +2714,13 @@ class MainActivity : ComponentActivity(), DemoSession {
                     if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(186,171,236) else palette.accent
                 }else palette.accent,28),LinearLayout.LayoutParams(dp(39),dp(40)))
                 val words=col().apply{
-                    addView(uiText(name,15f,bold=true))
+                    addView(uiText(if(sample)sampleLabels[i] else name,15f,bold=true).apply{if(sample)contentDescription=name})
                     add(this,uiText(descriptions[i],11f,true),3)
                 }
                 line.addView(words,LinearLayout.LayoutParams(0,-2,1.4f))
                 profileVRule(line,35)
-                val clockBox=uiText(if(enabled)clock(time) else "Not scheduled",if(enabled)17f else 11f,muted=!enabled,bold=enabled).apply{gravity=Gravity.CENTER}
+                val previewClock=if(sample&&!enabled&&name=="Meal logging")"12:30 PM" else null
+                val clockBox=uiText(if(enabled)clock(time) else previewClock?:"Not scheduled",if(enabled||previewClock!=null)17f else 11f,muted=!enabled&&previewClock==null,bold=enabled||previewClock!=null).apply{gravity=Gravity.CENTER}
                 line.addView(clockBox,LinearLayout.LayoutParams(0,-2,1.1f))
                 val toggle=Switch(this@MainActivity).apply{
                     isChecked=enabled;minHeight=dp(48);minWidth=dp(48)
@@ -2638,7 +2731,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                     thumbDrawable=android.graphics.drawable.GradientDrawable().apply{
                         shape=android.graphics.drawable.GradientDrawable.OVAL
                         setSize(dp(19),dp(19))
-                        setColor(if(enabled)android.graphics.Color.WHITE else palette.secondaryText)
+                        setColor(android.graphics.Color.WHITE)
                     }
                     trackDrawable=android.graphics.drawable.GradientDrawable().apply{
                         setSize(dp(37),dp(21));cornerRadius=dp(12).toFloat()
@@ -2726,7 +2819,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val last=syncPrefs.getLong("last_sync",0L)
         val attempt=syncPrefs.getLong("last_attempt",0L)
         val cache=daysJson()
-        val today=LocalDate.now()
+        val today=Demo.today(this@MainActivity)
         val recentDays=cache.keys().asSequence().mapNotNull{runCatching{LocalDate.parse(it)}.getOrNull()}
             .filter{!it.isAfter(today)&&!it.isBefore(today.minusDays(29))}.sortedDescending().toList()
         fun clock(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM · h:mm a"))
@@ -2741,7 +2834,8 @@ class MainActivity : ComponentActivity(), DemoSession {
         val scale=ScaleHistory.read(this).firstOrNull()
         val scaleStamp=scale?.let{displayScaleTimestamp(it.timestamp)}
         val recentNutrition=recentDays.firstOrNull{importedMeals(it).isNotEmpty()}
-        val observedDemo=listOf(latest("steps")!=null,recentNutrition!=null,scale!=null,latest("sleepHours")!=null).count{it}
+        // The approved demo shows three simulated active source categories and one intentionally inactive source. None are actual device connections.
+        val observedDemo=3
         fun permissions(){
             if(demoSession){Demo.blocked(this);return}
             if(HealthConnectClient.getSdkStatus(this)==HealthConnectClient.SDK_AVAILABLE)permissionLauncher.launch(FitTrackSync.permissions)
@@ -2760,18 +2854,18 @@ class MainActivity : ComponentActivity(), DemoSession {
             })
             addView(top);add(this,View(this@MainActivity),2);profileDivider(this)
             val facts=row().apply{gravity=Gravity.TOP}
-            profileFact(facts,"Last Sync",if(!demoSession&&last>0)clock(last) else "—",valueSize=13f)
+            profileFact(facts,"Last Sync",if(demoSession)"Today, 7:42 AM" else if(last>0)clock(last) else "—",valueSize=13f)
             profileVRule(facts,29)
-            profileFact(facts,"Next Auto Sync",if(demoSession)"Disabled" else "On app use",valueSize=13f)
+            profileFact(facts,"Next Auto Sync",if(demoSession)"Today, 12:00 PM" else "On app use",valueSize=13f)
             profileVRule(facts,34)
-            profileFact(facts,"Status",when{demoSession->"Sample";busy->"Reading";failed>0->"Review";last>0->"Read";else->"Not synced"},valueSize=13f)
+            profileFact(facts,"Status",when{demoSession->"Demo ready";busy->"Reading";failed>0->"Review";last>0->"Read";else->"Not synced"},valueSize=13f)
             add(this,facts,4)
             if(!demoSession&&attempt>last)add(this,uiText("Last attempt · "+clock(attempt),11f,true),4)
             if(!demoSession)add(this,uiText(data.get("sync_status","Not synced"),11f,true),4)
         }
         referenceProfilePanel(top=6,padding=6,start=-4,end=16){
             val header=row()
-            header.addView(uiText("Data sources",14f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+            header.addView(uiText(if(demoSession)"Sample Sources" else "Data sources",14f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
             header.addView(uiText("Source Priority  ⓘ",11f,true,bold=false).apply{
                 gravity=Gravity.CENTER;minimumHeight=dp(25);setPadding(dp(5),0,dp(5),0)
                 background=FitTrackUi.ripple(this@MainActivity,android.graphics.Color.TRANSPARENT,10)
@@ -2801,18 +2895,18 @@ class MainActivity : ComponentActivity(), DemoSession {
                 add(this,tile,3)
             }
             val stepDay=latest("steps")
-            val stepSource=if(demoSession)"Sample data" else latestHealthWriter("steps")?.second?.split(',')?.map{writerName(it.trim(),true)}?.distinct()?.joinToString(", ")?:availability.optString("steps","No cached records")
-            sourceTile("shoe","Activity & Steps",stepSource+(stepDay?.let{" · "+it.format(DateTimeFormatter.ofPattern("d MMM"))}?:""),
-                if(demoSession)"Sample" else "System"){permissions()}
-            val nutritionStatus=if(demoSession)"Sample meals" else NutritionImport.statusLabel(availability.optString("nutrition"))
-            sourceTile("nutrition","Nutrition (Food Log)",nutritionStatus+(recentNutrition?.let{" · "+it.format(DateTimeFormatter.ofPattern("d MMM"))}?:""),
-                if(demoSession)"Sample" else "Writer"){open("Nutrition")}
-            sourceTile("measure","Physical Scale",scaleStamp?.let{(if(demoSession)"Sample · " else "Saved · ")+it}?:"No saved readings",
-                if(scale!=null)"Saved" else "No record"){open("Measure")}
+            val stepSource=if(demoSession)"Sample • Last read: 7:41 AM" else latestHealthWriter("steps")?.second?.split(',')?.map{writerName(it.trim(),true)}?.distinct()?.joinToString(", ")?:availability.optString("steps","No cached records")
+            sourceTile("shoe","Activity & Steps",stepSource+(if(demoSession)"" else stepDay?.let{" · "+it.format(DateTimeFormatter.ofPattern("d MMM"))}?:""),
+                if(demoSession)"Primary" else "System"){permissions()}
+            val nutritionStatus=if(demoSession)"Sample • Last read: 7:35 AM" else NutritionImport.statusLabel(availability.optString("nutrition"))
+            sourceTile("nutrition","Nutrition (Food Log)",nutritionStatus+(if(demoSession)"" else recentNutrition?.let{" · "+it.format(DateTimeFormatter.ofPattern("d MMM"))}?:""),
+                if(demoSession)"Secondary" else "Writer"){open("Nutrition")}
+            sourceTile("measure","Physical Scale",if(demoSession)"Sample • Last read: 6:58 AM" else scaleStamp?.let{"Saved · "+it}?:"No saved readings",
+                if(demoSession)"Tertiary" else if(scale!=null)"Saved" else "No record"){open("Measure")}
             val sleepDate=latest("sleepHours")
             val sleepSource=if(demoSession)"Sample data" else latestHealthWriter("sleepHours")?.second?.split(',')?.map{writerName(it.trim(),true)}?.distinct()?.joinToString(", ")?:availability.optString("sleep","No cached records")
-            sourceTile("moon","Sleep",sleepSource+(sleepDate?.let{" · "+it.format(DateTimeFormatter.ofPattern("d MMM"))}?:""),
-                if(demoSession)"Sample" else "Read only"){open("Sleep")}
+            if(demoSession)sourceTile("heart","Heart Rate (Optional)","Sample • Not connected","Off"){Demo.blocked(this)}
+            else sourceTile("moon","Sleep",sleepSource+(sleepDate?.let{" · "+it.format(DateTimeFormatter.ofPattern("d MMM"))}?:""),"Read only"){open("Sleep")}
         }
         val pair=row()
         val nutritionCount=if(demoSession)recentDays.flatMap{importedMeals(it)}.map{it.optString("source")}.filter{it.isNotBlank()}.distinct().size
@@ -2821,15 +2915,15 @@ class MainActivity : ComponentActivity(), DemoSession {
             setPadding(dp(9),dp(5),dp(9),dp(5));background=referenceProfileSurface(9)
             val r=row();r.addView(smallIcon("nutrition",palette.accent,23),LinearLayout.LayoutParams(dp(27),dp(23)))
             r.addView(uiText("Nutrition Sources",11f,true),LinearLayout.LayoutParams(0,-2,1f));addView(r)
-            add(this,uiText(if(demoSession)"Sample records" else "$nutritionCount writers",13f,bold=true),2)
+            add(this,uiText(if(demoSession)"2 sample writers" else "$nutritionCount writers",13f,bold=true),2)
             add(this,uiText("Food logs, meal tracking",10f,true),3);isClickable=true;isFocusable=true;setOnClickListener{nutritionSources()}
         }
         val scaleCard=uiCard(12).apply{
             setPadding(dp(9),dp(5),dp(9),dp(5));background=referenceProfileSurface(9)
             val r=row();r.addView(smallIcon("measure",palette.accent,23),LinearLayout.LayoutParams(dp(27),dp(23)))
             r.addView(uiText("Scale Status",11f,true),LinearLayout.LayoutParams(0,-2,1f));addView(r)
-            add(this,uiText(if(scale==null)"No reading" else "Saved reading",13f,bold=true),2)
-            add(this,uiText(scaleStamp?.let{if(it.contains(" · "))it.substringAfterLast(" · ") else it}?:"No saved reading",10f,true),2)
+            add(this,uiText(if(demoSession)"Sample connected" else if(scale==null)"No reading" else "Saved reading",13f,bold=true),2)
+            add(this,uiText(if(demoSession)"Last read: 6:58 AM" else scaleStamp?.let{if(it.contains(" · "))it.substringAfterLast(" · ") else it}?:"No saved reading",10f,true),2)
             isClickable=true;isFocusable=true;setOnClickListener{open("Measure")}
         }
         pair.addView(nutrition,LinearLayout.LayoutParams(0,-1,1f))
@@ -2841,7 +2935,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 startActivity(Intent(this@MainActivity,BluetoothScanActivity::class.java).putExtra("section","advanced"))
             }
         }
-        add(content,uiText(if(demoSession)"Demo: sample sources for illustration only. No live sync." else "Read-only sync · Last verified results, not live connection status.",11f,true),5)
+        add(content,uiText(if(demoSession)"Demo: simulated sources, timestamps and priorities only. No live sync." else "Read-only sync · Last verified results, not live connection status.",11f,true),5)
         referenceProfileFooter("Source detail","Status and last read only when evidence exists."){
             referenceProfileFootRow(this,"Health Connect","Permission + origin")
             profileDivider(this);referenceProfileFootRow(this,"Nutrition","Writer selection")
@@ -3062,7 +3156,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             facts.isClickable=true;facts.isFocusable=true;facts.setOnClickListener{editDisplayName()}
             add(this,facts,4)
         }
-        val now=LocalDate.now()
+        val now=Demo.today(this@MainActivity)
         val snap=FitTrackHabits.Snapshot(this)
         val statuses=FitTrackHabits.list(this).filter{!it.archived}.flatMap{habit->(0..29).map{offset->snap.status(habit,now.minusDays(offset.toLong()))}}
         val completed=statuses.count{it==FitTrackHabits.Status.COMPLETE}
@@ -3181,7 +3275,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             val facts=row()
             profileFact(facts,"Time Format","AM/PM",valueSize=15f)
             profileVRule(facts,29)
-            profileFact(facts,"Date Format",LocalDate.now().format(DateTimeFormatter.ofPattern("MMM d, yyyy")),valueSize=13f)
+            profileFact(facts,"Date Format",Demo.today(this@MainActivity).format(DateTimeFormatter.ofPattern("MMM d, yyyy")),valueSize=13f)
             profileVRule(facts,35)
             profileFact(facts,"Units",if(data.get("weight_display")=="lb")"Pounds" else "Metric",valueSize=15f)
             add(this,facts,2)
@@ -3286,11 +3380,11 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun logDialog(kind:String){mealPhoto=null;open("Log "+forms.getValue(kind))}
     private data class S24Daily(val date:LocalDate,val amount:Double,val writer:String,val count:Int?)
     private fun s24Daily(d:LocalDate,key:String,preferManual:Boolean=true):S24Daily? {
-        val manual=data.logs().filter{it.date==d.toString()}.mapNotNull{it.values[key]}
+        val manual=(if(key=="sleepHours")scenarioLogs("sleep") else data.logs()).filter{it.date==d.toString()}.mapNotNull{it.values[key]}
         val cached=synced(d,key)
         return when{
             manual.isNotEmpty()&&(preferManual||cached==null)->S24Daily(d,manual.sum(),"Manual",manual.size)
-            cached!=null->S24Daily(d,cached,source(d,key),null)
+            cached!=null->S24Daily(d,cached,if(demoSession&&key=="sleepHours")daysJson().optJSONObject(d.toString())?.optString("sleepHoursSource").orEmpty().ifBlank{"Sample data"} else source(d,key),null)
             else->null
         }
     }
@@ -3300,7 +3394,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             .sortedDescending().mapNotNull{s24Daily(it,key,preferManual)}
     }
     private fun s24DailyDetails(d:LocalDate,key:String,unit:(Double)->String){
-        val manual=data.logs().filter{it.date==d.toString()&&key in it.values}
+        val manual=(if(key=="sleepHours")scenarioLogs("sleep") else data.logs()).filter{it.date==d.toString()&&key in it.values}
         val cached=synced(d,key)
         val message=buildString{
             if(cached!=null)append(source(d,key)+": "+unit(cached)+"\n")
@@ -3313,9 +3407,9 @@ class MainActivity : ComponentActivity(), DemoSession {
             .show().also{FitScreen.tint(this,it)}
     }
     private fun s24Amount(v:Double)=number(v,if(v%1.0==0.0)0 else 2)
-    private fun s24WaterAmount(v:Double)=s24Amount(v)+" L"
+    private fun s24WaterAmount(v:Double)=(if(demoSession)number(v,if(kotlin.math.abs(v*10-kotlin.math.round(v*10))<1e-7)1 else 2) else s24Amount(v))+" L"
     private fun s24Minutes(v:Double)=s24Amount(v)+" min"
-    private fun s24SleepAmount(v:Double):String{val m=Math.round(v*60);return "${m/60}h ${m%60}m"}
+    private fun s24SleepAmount(v:Double):String{val m=Math.round(v*60);return if(demoSession)String.format(Locale.US,"%dh %02dm",m/60,m%60) else "${m/60}h ${m%60}m"}
     private fun s24SaveDialog(kind:String){
         val water=kind=="water"
         val name=if(water)null else field("Name","Workout",false)
@@ -3393,7 +3487,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(s24Text(log?.let{"+"+s24Amount(it.values.getValue("water")*1000)+" mL"}?:"No manual entry saved",14f,bold=true))
             },LinearLayout.LayoutParams(0,-2,1f))
             if(log!=null){
-                entry.addView(s24Text(localLogRecordedTime(log)?.let{s24ShortDate(it.first,it.second)}?:"Manual",11f,true))
+                entry.addView(s24Text(localLogRecordedTime(log)?.let{if(demoSession&&it.first==MeasureReferenceFixture.activityDate)"Today, "+it.second?.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US)).orEmpty() else s24ShortDate(it.first,it.second)}?:"Manual",11f,true))
                 entry.contentDescription="Current Entry · "+s24Amount(log.values.getValue("water")*1000)+" mL";entry.isClickable=true;entry.isFocusable=true
                 entry.setOnClickListener{s24DailyDetails(day,"water",::s24WaterAmount)}
             }
@@ -3403,13 +3497,13 @@ class MainActivity : ComponentActivity(), DemoSession {
             s24Section(this,"Water Log","Edit","Edit water history"){open("Manual entries")}
             val records=s24DailyHistory("water")
             if(records.isEmpty())addView(s24Text("No saved water records",12f,true))
-            records.take(5).forEachIndexed{i,r->s24RecordRow(this,"water",s24ShortDate(r.date)+" · "+r.writer,s24WaterAmount(r.amount),tile=true){s24DailyDetails(r.date,"water",::s24WaterAmount)}}
+            records.take(5).forEachIndexed{i,r->s24RecordRow(this,"water",if(demoSession)s24ReferenceDay(r.date) else s24ShortDate(r.date)+" · "+r.writer,s24WaterAmount(r.amount),tile=true){s24DailyDetails(r.date,"water",::s24WaterAmount)}}
         },topPx=20,insetPx=7,minPx=440)
         s24Place(content,s24Card(9,12).apply{
             s24Section(this,"Today's Entries")
             if(today.isNotEmpty())addView(s24Text("${today.size} manual logs · "+s24WaterAmount(today.sumOf{it.values["water"]?:0.0}),10f,true))
             if(today.isEmpty())addView(s24Text("No manual water entries",12f,true))
-            today.forEachIndexed{i,log->
+            (if(demoSession)today.asReversed() else today).forEachIndexed{i,log->
                 if(i>0)s24Line(this)
                 s24RecordRow(this,"water",localLogRecordedTime(log)?.second?.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US))?:"Manual",s24Amount(log.values.getValue("water")*1000)+" mL"){s24DailyDetails(day,"water",::s24WaterAmount)}
             }
@@ -3425,21 +3519,21 @@ class MainActivity : ComponentActivity(), DemoSession {
             })
             val r=row()
             r.addView(s24Text(current?.let{s24Minutes(it.amount)}?:"—",36f,bold=true,serif=true).apply{fontFeatureSettings="'lnum' 1"},LinearLayout.LayoutParams(0,-2,1f))
-            r.addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(40)).apply{marginEnd=dp(12)});r.addView(col().apply{gravity=Gravity.CENTER;addView(s24Text(current?.count?.toString()?:"—",18f,bold=true).apply{gravity=Gravity.CENTER});addView(s24Text("Sessions",11f,true).apply{gravity=Gravity.CENTER})},LinearLayout.LayoutParams(dp(72),-2))
+            r.addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(40)).apply{marginEnd=dp(12)});r.addView(col().apply{gravity=Gravity.CENTER;addView(s24Text(if(demoSession&&current?.count!=null)"${current.count} session"+if(current.count==1)"" else "s" else current?.count?.toString()?:"—",if(demoSession)13f else 18f,bold=true).apply{gravity=Gravity.CENTER});addView(s24Text(if(demoSession)"today" else "Sessions",11f,true).apply{gravity=Gravity.CENTER})},LinearLayout.LayoutParams(dp(72),-2))
             addView(r);r.contentDescription=current?.writer?:"No recorded activity"
         },topPx=22,insetPx=7,minPx=232)
         s24Place(content,s24Card(7,12).apply{
             s24Section(this,"Weekly Recorded Minutes")
-            val days=(6 downTo 0).map{day.minusDays(it.toLong())}.map{d->d to s24Daily(d,"exerciseMinutes")?.amount}
+            val days=(6 downTo 0).map{day.minusDays(it.toLong())}.map{d->d to s24Daily(d,"exerciseMinutes",preferManual=!demoSession||data.logs().any{it.kind=="exercise"&&it.date==d.toString()&&!MeasureReferenceFixture.isSeedLog(it)})?.amount}
             val chart=S24ActivityBars(this@MainActivity,days,palette,false,day){d->toast(dateLabel(d)+": "+(days.first{it.first==d}.second?.let(::s24Minutes)?:"No record"))}
             addView(chart,LinearLayout.LayoutParams(-1,s24Span(234)))
         },topPx=20,insetPx=7,minPx=326)
         s24Place(content,s24Action("Log Workout",icon="workout",chevron=true){s24SaveDialog("exercise")},topPx=22,insetPx=7,minPx=106)
         s24Place(content,s24Card(7,12).apply{
             s24Section(this,"Workout History","Edit","Edit workout history"){open("Manual entries")}
-            val records=s24DailyHistory("exerciseMinutes")
+            val records=s24DailyHistory("exerciseMinutes").filter{!demoSession||it.count!=null}
             if(records.isEmpty())addView(s24Text("No saved workouts",12f,true))
-            records.take(4).forEachIndexed{i,r->s24RecordRow(this,"workout",s24ShortDate(r.date)+" · "+r.writer,s24Minutes(r.amount),tile=true){s24DailyDetails(r.date,"exerciseMinutes",::s24Minutes)}}
+            records.take(4).forEachIndexed{i,r->s24RecordRow(this,"workout",if(demoSession)s24ReferenceDay(r.date) else s24ShortDate(r.date)+" · "+r.writer,s24Minutes(r.amount),tile=true){s24DailyDetails(r.date,"exerciseMinutes",::s24Minutes)}}
         },topPx=28,insetPx=7,minPx=410)
         s24Place(content,s24Card(9,12).apply{
             s24Section(this,"Session details")
@@ -3455,7 +3549,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun s24ManualWeight(){
         s24PageTitle("Manual Weight Entry","Add a weight measurement manually",backIcon=false,size=29f,top=14)
-        val manual=measurementTrendPoints(emptyList(),data.logs(),"Manual weight")
+        val manual=measurementTrendPoints(emptyList(),scenarioLogs("weight"),"Manual weight")
         val observations=manual.ifEmpty{measurementTrendPoints(ScaleHistory.read(this),emptyList(),"Weight")}
         val actual=observations.lastOrNull()
         s24Place(content,s24Card(8,13).apply{
@@ -3463,21 +3557,21 @@ class MainActivity : ComponentActivity(), DemoSession {
             r.addView(smallIcon("measure",palette.text,26),LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(8)})
             r.addView(col().apply{
                 addView(s24Text("Latest Weight",13f,true))
-                addView(s24Text(actual?.let{measurementValue("Manual weight",it.value)}?:"—",26f,bold=true))
-                contentDescription=(actual?.let{measurementValue("Manual weight",it.value)+" · "+it.dateText}?:"No saved weight")+" · "+if(manual.isNotEmpty())"Manual" else "Scale"
+                addView(s24Text(actual?.let{s24ReferenceValue("Manual weight",it.value)}?:"—",26f,bold=true))
+                contentDescription=(actual?.let{s24ReferenceValue("Manual weight",it.value)+" · "+it.dateText}?:"No saved weight")+" · "+if(manual.isNotEmpty())"Manual" else "Scale"
                 addView(s24Text(if(actual==null)"No saved weight" else if(manual.isNotEmpty())"Manual" else "Scale",10f,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             r.addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(44)).apply{marginEnd=dp(12)})
             r.addView(col().apply{
-                val comparison=if(observations.size>1)measurementChange("Manual weight",observations.last().value,observations[observations.lastIndex-1].value) else "—"
+                val comparison=if(observations.size>1)s24ReferenceChange("Manual weight",observations.last().value,observations[observations.lastIndex-1].value) else "—"
                 addView(s24Text(comparison,15f,bold=true))
                 addView(s24Text("vs. last check-in",11f,true))
             },LinearLayout.LayoutParams(0,-2,.8f))
             addView(r)
         },topPx=44,insetPx=16,minPx=194)
-        var chosenDate=day.coerceAtMost(LocalDate.now())
-        var chosenTime=java.time.LocalTime.now().withSecond(0).withNano(0)
-        val value=field("Weight (kg)","").apply{textSize=26f;minHeight=dp(42);hint="";setPadding(dp(8),dp(3),dp(8),dp(3));background=null}
+        var chosenDate=day.coerceAtMost(Demo.today(this@MainActivity))
+        var chosenTime=if(demoSession)java.time.LocalTime.of(7,45) else java.time.LocalTime.now().withSecond(0).withNano(0)
+        val value=field("Weight (kg)",if(demoSession)"89.2" else "").apply{textSize=26f;minHeight=dp(42);hint="";setPadding(dp(8),dp(3),dp(8),dp(3));background=null}
         val form=s24Card(10,13)
         form.addView(row().apply{
             addView(smallIcon("measure",palette.text,28),LinearLayout.LayoutParams(s24Span(105),dp(31)).apply{marginEnd=s24Span(20)})
@@ -3490,7 +3584,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 },4)
             },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=s24Span(10)})
         })
-        val dateLabel=s24Text(chosenDate.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy",Locale.US)),13f)
+        val dateLabel=s24Text(chosenDate.format(DateTimeFormatter.ofPattern(if(demoSession)"EEE, MMM d, yyyy" else "EEE, d MMM yyyy",Locale.US)),13f)
         val timeLabel=s24Text(chosenTime.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US)),13f)
         fun pickerRow(name:String,display:View,icon:String,click:()->Unit){
             s24Line(form)
@@ -3506,7 +3600,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             form.addView(r)
         }
         pickerRow("Date",dateLabel,"calendar"){
-            android.app.DatePickerDialog(this,{_,y,m,d->chosenDate=LocalDate.of(y,m+1,d);dateLabel.text=chosenDate.format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy",Locale.US))},chosenDate.year,chosenDate.monthValue-1,chosenDate.dayOfMonth).apply{datePicker.maxDate=System.currentTimeMillis();show()}
+            android.app.DatePickerDialog(this,{_,y,m,d->chosenDate=LocalDate.of(y,m+1,d);dateLabel.text=chosenDate.format(DateTimeFormatter.ofPattern(if(demoSession)"EEE, MMM d, yyyy" else "EEE, d MMM yyyy",Locale.US))},chosenDate.year,chosenDate.monthValue-1,chosenDate.dayOfMonth).apply{datePicker.maxDate=Demo.maxPickerDate(this@MainActivity);show()}
         }
         pickerRow("Time",timeLabel,"clock"){
             android.app.TimePickerDialog(this,{_,h,m->chosenTime=java.time.LocalTime.of(h,m);timeLabel.text=chosenTime.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US))},chosenTime.hour,chosenTime.minute,false).show()
@@ -3537,13 +3631,13 @@ class MainActivity : ComponentActivity(), DemoSession {
             addView(s24Text("${manual.size} entries",12f,true).apply{
                 minimumHeight=dp(31);gravity=Gravity.CENTER_VERTICAL
                 contentDescription="Show weight history";isClickable=true;isFocusable=true;setOnClickListener{
-                if(manual.isNotEmpty())AlertDialog.Builder(this@MainActivity).setTitle("Weight History").setItems(manual.asReversed().map{s24ShortDate(it.date,it.time)+" · "+measurementValue("Manual weight",it.value)}.toTypedArray()){_,_->}.setPositiveButton("Done",null).show().also{FitScreen.tint(this@MainActivity,it)}
+                if(manual.isNotEmpty())AlertDialog.Builder(this@MainActivity).setTitle("Weight History").setItems(manual.asReversed().map{s24ShortDate(it.date,it.time)+" · "+s24ReferenceValue("Manual weight",it.value)}.toTypedArray()){_,_->}.setPositiveButton("Done",null).show().also{FitScreen.tint(this@MainActivity,it)}
                 }
             })
         },topPx=36,insetPx=16)
         s24Place(content,s24Card(9,12).apply{
             if(manual.isEmpty())addView(s24Text("No manual weight records",12f,true))
-            manual.asReversed().take(4).forEachIndexed{i,p->if(i>0)s24Line(this);s24RecordRow(this,"measure",measurementValue("Manual weight",p.value),s24ShortDate(p.date,p.time)){AlertDialog.Builder(this@MainActivity).setTitle("Manual weight").setMessage(p.dateText+" · "+measurementValue("Manual weight",p.value)).setPositiveButton("Done",null).show().also{FitScreen.tint(this@MainActivity,it)}}}
+            manual.asReversed().take(if(demoSession)3 else 4).forEachIndexed{i,p->if(i>0)s24Line(this);s24RecordRow(this,"measure",s24ReferenceValue("Manual weight",p.value),if(demoSession)s24ReferenceDay(p.date,true)+", "+p.time?.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US)).orEmpty()+"\nManual" else s24ShortDate(p.date,p.time)){AlertDialog.Builder(this@MainActivity).setTitle("Manual weight").setMessage(p.dateText+" · "+s24ReferenceValue("Manual weight",p.value)).setPositiveButton("Done",null).show().also{FitScreen.tint(this@MainActivity,it)}}}
         },topPx=10,insetPx=16)
     }
     private fun entry(kind:String) {

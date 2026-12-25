@@ -63,15 +63,15 @@ def capture_page(page, manifest):
     if page=="01":
         expected=["Daily habit consistency","Today's habits"]
     elif page=="02":
-        go("Measure");expected=["Latest saved","90.00 kg"]
+        go("Measure");expected=["Latest saved","89.60 kg"]
     elif page=="03":
-        go("Measure");go("Trends & History");expected=["Weight · 7 days","Sample scale readings · 7 of 7 recorded days","Selected point: 90.00 kg"]
+        go("Measure");go("Trends & History");expected=["Weight · 7 days","Sample scale readings · 7 of 7 recorded days","Selected point: 89.6 kg"]
     elif page=="04":
-        go("Daily timeline");expected=["Timeline","HB-411"]
+        go("Daily timeline");expected=["Timeline","Weight","Breakfast","Workout","Wearable (Demo)"]
     elif page=="05":
         quick("Habit");expected=["Daily Habits","4/5"]
     elif page=="06":
-        quick("Habit");go("Details 100 g protein");expected=["Habit Detail","100 g protein","Fixed status colors"]
+        quick("Habit");go("Details Hit protein goal (130 g)");expected=["Habit Detail","130 g","Fixed status colors"]
     elif page=="07":
         go("Quick add");expected=["Close quick add","Measure","Meal","Water","Workout","Sleep","Habit"]
     elif page=="08":
@@ -83,7 +83,7 @@ def capture_page(page, manifest):
     elif page=="11":
         quick("Meal");go("Monthly");expected=["Monthly overview","Days with records"]
     elif page=="12":
-        quick("Meal");go("Chicken & rice bowl");expected=["Meal detail","Chicken & rice bowl","Lunch"]
+        quick("Meal");go("Lunch");expected=["Meal detail","Lunch","410 kcal"]
     elif page=="13":
         profile("3D body view");root,_=ui.wait_body_model(root);time.sleep(.5);root,_=ui.wait_body_model(ui.wait_ui())
         expected=["Key Measurements","Waist","Interactive body model. Rotate by dragging"]
@@ -92,13 +92,13 @@ def capture_page(page, manifest):
     elif page=="15":
         home_tile("Sleep");expected=["Last 7 nights","Saved Sleep Logs"]
     elif page=="16":
-        profile("Goals & plan");expected=["Weight target","25 percent"]
+        profile("Goals & plan");expected=["Weight target","28 percent"]
     elif page=="17":
         profile("Reports");go("Weekly");expected=["Weekly highlights","Last 7 days"]
     elif page=="18":
         home_tile("Steps");go("Insights");expected=["Your insights","Weight trend"]
     elif page=="19":
-        go("Profile");expected=["Alex Morgan","Edit profile"]
+        go("Profile");expected=["FitTrack User","Edit profile"]
     elif page=="20":
         profile("Settings");expected=["Appearance","Time, Date & Units"]
     elif page=="21":
@@ -108,7 +108,7 @@ def capture_page(page, manifest):
     elif page=="23":
         profile("Edit profile");expected=["Edit profile","Display name","Age (years)","Height (cm)","Sex","Save profile"]
     elif page=="24":
-        go("Measure");go("Add manual weight");expected=["Manual Weight Entry","Weight (kg)","Save entry"]
+        go("Measure");go("Add manual weight");expected=["Manual Weight Entry","Weight (kg)","89.2","Save entry"]
     else:
         raise ValueError(page)
     # Capture the first actual target viewport before scrolling. If semantic

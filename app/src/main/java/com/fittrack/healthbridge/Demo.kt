@@ -11,7 +11,6 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
-import java.util.UUID
 import kotlin.math.sin
 
 /** Bound once per activity. An outstanding callback cannot switch storage when the task changes. */
@@ -28,6 +27,12 @@ object Demo {
     fun current(base:Context)=base.getSharedPreferences(CONTROL,0).getBoolean("enabled",false)
     fun enabled(context:Context)=(context as? DemoSession)?.demoSession==true
     fun file(name:String?,active:Boolean):String?=if(active && name in stores) PREFIX+name else name
+    // Reference preview has its own logical calendar. Physical data and OS time are never changed.
+    val referenceDate:LocalDate=LocalDate.of(2025,1,23)
+    fun today(context:Context):LocalDate=if(enabled(context))referenceDate else LocalDate.now()
+    fun now(context:Context):Long=if(enabled(context))referenceDate.atTime(java.time.LocalTime.now()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() else System.currentTimeMillis()
+    fun timestampForDate(context:Context,date:LocalDate):Long=if(enabled(context))date.atTime(java.time.LocalTime.now()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() else System.currentTimeMillis()
+    fun maxPickerDate(context:Context):Long=if(enabled(context))referenceDate.atTime(23,59,59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() else System.currentTimeMillis()
 
     fun blocked(context:Context) {
         Toast.makeText(context,"Exit demo to use this feature with your own data.",Toast.LENGTH_SHORT).show()
@@ -62,26 +67,15 @@ object Demo {
 
     private fun seed(app:Context) {
         fun edit(name:String)=app.getSharedPreferences(PREFIX+name,0).edit().clear()
-        val today=LocalDate.now()
+        val today=referenceDate
         val zone=ZoneId.systemDefault()
-        val stamp=System.currentTimeMillis()
+        val stamp=today.atTime(7,42).atZone(zone).toInstant().toEpochMilli()
         val days=JSONObject()
         val manual=JSONArray()
         val history=mutableListOf<String>()
         val habits=JSONArray()
         val checks=JSONObject()
-        val origin="Demo meals"
-        fun item(id:String,title:String,mode:String,target:Int) {
-            habits.put(JSONObject().put("id",id).put("name",title).put("mode",mode)
-                .put("target",target).put("created",today.minusDays(90).toString())
-                .put("weekdays",JSONArray(listOf(1,2,3,4,5,6,7))))
-            if(mode=="MANUAL")checks.put(id,JSONObject())
-        }
-        item("steps","10,000 steps","STEPS",10000)
-        item("protein","100 g protein","PROTEIN",100)
-        item("water","Drink water","MANUAL",1)
-        item("smoke","No smoking","MANUAL",1)
-        item("gym","Gym / workout","MANUAL",1)
+        NutritionHabitReferenceFixture.seedHabits(habits,checks,today)
         for(i in 0..90){
             val date=today.minusDays(i.toLong())
             val day=date.toString()
@@ -90,61 +84,35 @@ object Demo {
             fun record(key:String,value:Number,source:String="Demo activity"){
                 row.put(key,value).put(key+"Source",source).put(key+"UpdatedAt",stamp)
             }
-            record("steps",if(i==0)10420 else 11300+(2050*sin(i*1.93)).toInt())
+            record("steps",when(i){0->8420;1->7518;else->8100+(1700*sin(i*1.93)).toInt()})
             record("sleepHours",if(i==0) 7+20.0/60 else 7.3+1.1*sin(i*1.74),"Demo sleep")
             record("exerciseMinutes",30+(i*13)%45)
             record("water",2.0+(i*7%12)*.1)
-            val kg=when(i){0->90.0;1->90.4;20,29->93.4;else->90.35+minOf(i,29)*.103+sin(i*.8)*.32+(i-29).coerceAtLeast(0)*.03}
-            val bmi=kg/(1.73*1.73)
-            val fat=35+(kg-90)*.52
-            val muscle=31.8-(kg-90)*.32
-            history.add(String.format(Locale.US,"%s 06:30:00 | %.2f kg | BMI %.1f | Fat %.1f%% | Muscle %.1f%% | Water %.1f%% | Protein 16.9%% | Bone 3.1 kg | BMR %d | Visceral 11 | Subcutaneous 23.4%% | Body age 28",day,kg,bmi,fat,muscle,54.2-(kg-90)*.4,1720+i%20))
-            val meals=JSONArray()
-            fun meal(title:String,h:Int,m:Int,type:Int,kcal:Int,protein:Int,carbs:Int,fatGrams:Int,fiber:Int,sugar:Int){
-                meals.put(JSONObject().put("id","sample-$day-$type").put("name",title).put("source",origin)
-                    .put("time",at(h,m)).put("mealType",type).put("calories",kcal).put("protein",protein)
-                    .put("carbs",carbs).put("fat",fatGrams).put("extras",JSONObject()
-                    .put("Dietary fiber (g)",fiber).put("Sugar (g)",sugar)))
-            }
-            val variation=if(i==0)0 else 4+i*5%23
-            meal("Greek yogurt & berries",7,15,1,220,24,22,4,3,11)
-            meal("Chicken & rice bowl",13,0,2,420,46,41,8,4,3)
-            meal("Protein shake",16,30,4,280,32,15,11,2,8)
-            if(i>0)meal("Salmon & vegetables",19,30,3,500+variation*4,30+variation,50,20,8,6)
-            record("calories",if(i==0)920 else 1420+variation*4,origin)
-            record("protein",if(i==0)102 else 132+variation,origin)
-            record("carbs",if(i==0)78 else 128,origin)
-            record("fat",if(i==0)23 else 43,origin)
-            row.put("meals",meals).put("mealsSource",origin).put("mealsUpdatedAt",stamp)
+            val kg=when(i){0->89.6;1->90.0;2->90.1;3->90.3;4->90.72;5->90.6;6->90.85;7->90.0;20,29->93.4;else->90.0+minOf(i,29)*.117+sin(i*.8)*.32+(i-29).coerceAtLeast(0)*.03}
+            val bmi=when(i){0->27.8;1->28.0;else->kg/(1.79*1.79)}
+            val fat=when(i){0->27.1;1->27.7;else->27.1+(kg-89.6)*.52}
+            val muscle=31.8-(kg-89.6)*.32
+            history.add(String.format(Locale.US,"%s 06:30:00 | %.2f kg | BMI %.1f | Fat %.1f%% | Muscle %.1f%% | Water %.1f%% | Protein 16.9%% | Bone 3.1 kg | BMR %d | Visceral 11 | Subcutaneous 23.4%% | Body age 28",day,kg,bmi,fat,muscle,53.9-(kg-89.6)*.4,1720+i%20))
+            NutritionHabitReferenceFixture.seedNutritionDay(row,date,today,stamp,zone)
+            NutritionHabitReferenceFixture.seedHabitDay(checks,date,today)
+            MeasureReferenceFixture.applyDay(date,today,row,manual)
             days.put(day,row)
-            for((key,period) in listOf("water" to 5,"smoke" to 11,"gym" to 3)){
-                if(i==0 && key=="gym")continue
-                checks.getJSONObject(key).put(day,if(i%period==1)"MISSED" else "COMPLETE")
-            }
-            if(i>0){
-                fun log(kind:String,title:String,hour:Int,key:String,value:Number){
-                    manual.put(JSONObject().put("id",UUID.randomUUID().toString()).put("date",day)
-                        .put("timestamp",at(hour,0)).put("kind",kind).put("title",title)
-                        .put("values",JSONObject().put(key,value)))
-                }
-                log("water","Water",15,"water",.5)
-                log("exercise","Evening walk",18,"exerciseMinutes",30)
-            }
         }
+        HomeTimelineReferenceFixture.appendTimelineRecords(manual,zone)
         edit("fittrack_appearance").putString("theme_mode",app.getSharedPreferences("fittrack_appearance",0).getString("theme_mode","system")).apply()
         edit("fittrack_goals").putFloat("target",80f).putFloat("start",93.4f).apply()
-        edit("hb411_profile").putInt("age",28).putInt("height",173).putInt("sex",0).apply()
-        edit("fittrack_body_measurements").putFloat("waist",94f).putFloat("chest",102f).putFloat("hip",103f)
-            .putFloat("neck",38f).putFloat("upper_arm",32f).putFloat("wrist",17f).putFloat("thigh",58f)
-            .putFloat("calf",37f).putLong("updated_at",stamp).apply()
+        edit("hb411_profile").putInt("age",32).putInt("height",178).putInt("sex",0).apply()
+        BodyReferenceFixture.seed(app,today,zone)
         edit("hb411_history").putString("records",history.joinToString("\n")).apply()
         edit("fittrack_sync").putString("days",days.toString()).putLong("last_attempt",stamp)
             .putString("availability",JSONObject().put("nutrition","Sample records only").toString()).apply()
         edit("fittrack_habits").putString("items",habits.toString()).putString("logs",checks.toString()).apply()
-        edit("fittrack_local_v3").putString("name","Alex Morgan").putString("logs",manual.toString())
-            .putString("goal_steps","10000").putString("goal_calories","1600").putString("goal_protein","130")
-            .putString("goal_sleepHours","8").putString("goal_water","3")
-            .putString("reminder_Weigh-in","06:30").putString("reminder_Meal logging","12:45")
-            .putString("reminder_Sleep log","22:15").putString("sync_status","Sample records · live sync disabled").apply()
+        edit("fittrack_local_v3").putString("name","FitTrack User").putString("logs",manual.toString())
+            .putString("reference_home_habits_stamp",HomeTimelineReferenceFixture.habitStamp(habits.toString(),checks.toString()))
+            .putString("goal_steps","8000").putString("goal_calories","2000").putString("goal_protein","130")
+            .putString("goal_sleepHours","7.5").putString("goal_water","2")
+            .putString("reminder_Weigh-in","07:30").putString("reminder_Meal logging","")
+            .putString("reminder_Water","09:00").putString("reminder_Workout","18:30")
+            .putString("reminder_Habit check","20:00").putString("reminder_Sleep log","22:30").putString("sync_status","Sample records · live sync disabled").apply()
     }
 }

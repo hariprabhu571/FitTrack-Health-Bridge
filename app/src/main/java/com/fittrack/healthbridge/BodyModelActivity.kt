@@ -182,7 +182,11 @@ class BodyModelActivity : Activity(), DemoSession {
         ui.add(detailCard,label("No regional fat measurement",11f,true),8)
         ui.add(detailCard,action("Done","Clear selection"){select(null)},5)
         ui.add(right,detailCard)
-        ratioCard=ui.card(12,12).apply{setPadding(dp(12),dp(16),dp(12),dp(16))}
+        ratioCard=ui.card(12,12).apply{
+            // The approved demo's extra sample target caption fits the same reference panel.
+            val vertical=if(Demo.enabled(this@BodyModelActivity))12 else 16
+            setPadding(dp(12),dp(vertical),dp(12),dp(vertical))
+        }
         ui.add(right,ratioCard,8)
         composition.addView(right,LinearLayout.LayoutParams(0,-2,.61f).apply{topMargin=dp(11)})
         ui.add(root,composition,8)
@@ -360,7 +364,11 @@ class BodyModelActivity : Activity(), DemoSession {
                 text=SpannableString(measurement).apply{if(measurement.endsWith(" cm"))setSpan(RelativeSizeSpan(.76f),measurement.length-3,measurement.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
                 typeface=FitTrackUi.sans(this@BodyModelActivity,true);gravity=Gravity.END
             },LinearLayout.LayoutParams(0,-2,1.10f))
-            row.addView(label(ui.delta(v,prior[key]),10f,true).apply{gravity=Gravity.END;setPadding(dp(2),0,0,0)},LinearLayout.LayoutParams(0,-2,.88f))
+            row.addView(label(ui.delta(v,prior[key]),10f,true).apply{
+                gravity=Gravity.END;setPadding(dp(2),0,0,0)
+                if(Demo.enabled(this@BodyModelActivity)&&BodyReferenceFixture.isSampleDecrease(key,v,prior[key]))
+                    setTextColor(palette.success)
+            },LinearLayout.LayoutParams(0,-2,.88f))
             ui.add(keyMeasurements,row)
         }
         ratioCard.removeAllViews()
@@ -372,13 +380,19 @@ class BodyModelActivity : Activity(), DemoSession {
         })
         val score=ui.row()
         score.addView(label(ui.number(ratio,2),21f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)})
-        score.addView(label(ui.delta(ratio,earlierRatio,"",2),11f,true).apply{setPadding(dp(5),0,0,0)})
+        score.addView(label(ui.delta(ratio,earlierRatio,"",2),11f,true).apply{
+            setPadding(dp(5),0,0,0)
+            if(Demo.enabled(this@BodyModelActivity)&&BodyReferenceFixture.isSampleDecrease("ratio",ratio,earlierRatio))
+                setTextColor(palette.success)
+        })
         ui.add(leftRatio,score,3)
         ratioRow.addView(leftRatio,ui.weight(1.20f))
         ui.divider(ratioRow,34)
         val priorRatio=ui.col()
-        ui.add(priorRatio,label(if(reference)"Reference form" else "Previous set",11f,true))
-        ui.add(priorRatio,label(ui.number(earlierRatio,2),16f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)},3)
+        val demo=Demo.enabled(this)
+        ui.add(priorRatio,label(if(demo)"Reference (Demo)" else if(reference)"Reference form" else "Previous set",10.6f,true))
+        ui.add(priorRatio,label(ui.number(if(demo)BodyReferenceFixture.ratioTarget else earlierRatio,2),15f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)},3)
+        if(demo)ui.add(priorRatio,label("Target ≤ "+ui.number(BodyReferenceFixture.ratioTarget,2),10f,true),2)
         ratioRow.addView(priorRatio,ui.weight(.82f));ui.add(ratioCard,ratioRow)
         datesCard.removeAllViews()
         val dateRow=ui.row()
@@ -389,9 +403,9 @@ class BodyModelActivity : Activity(), DemoSession {
             ui.add(col,label(value,13f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)},3)
             addView(col,LinearLayout.LayoutParams(0,-2,1f))
         }
-        dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.date(selectedSnapshot.timestamp),"timeline"),ui.weight())
+        dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.dateWithWeekday(selectedSnapshot.timestamp),"timeline"),ui.weight())
         ui.divider(dateRow,38)
-        dateRow.addView(dateCell("vs. Previous",earlier?.let{ui.date(it.timestamp)}?:"Not recorded","sync"),ui.weight())
+        dateRow.addView(dateCell("vs. Previous",earlier?.let{ui.dateWithWeekday(it.timestamp)}?:"Not recorded","sync"),ui.weight())
         ui.add(datesCard,dateRow)
     }
 
@@ -577,7 +591,7 @@ class BodyModelActivity : Activity(), DemoSession {
         if(selected?.key==null || previous || reference)return
         val value=editValue()
         if(value==null){editor.error="Use a value between 0 and 300 cm";return}
-        val saved=TapeHistory.save(tapePrefs,editedValues(value))
+        val saved=TapeHistory.save(tapePrefs,editedValues(value),Demo.now(this))
         closeEditor()
         updateComparisonButton()
         refreshModel()
