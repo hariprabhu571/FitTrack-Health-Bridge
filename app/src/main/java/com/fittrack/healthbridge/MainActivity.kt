@@ -3246,7 +3246,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             buttons.add(control);seg.addView(control,LinearLayout.LayoutParams(0,-2,1f))
         }
         restyle();sexRow.addView(seg,LinearLayout.LayoutParams(0,-2,2.4f));body.addView(sexRow)
-        add(body,uiText("For future scale estimates. Saved readings stay unchanged.",10f,true),2)
+        add(body,uiText("Age, height and sex are used for future scale estimates. Saved readings stay unchanged.",10f,true),2)
         val scroll=object:ScrollView(this){
             override fun onMeasure(widthSpec:Int,heightSpec:Int){
                 val desired=(resources.displayMetrics.heightPixels*.42f).toInt()
