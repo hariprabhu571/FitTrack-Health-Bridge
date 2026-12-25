@@ -26,22 +26,24 @@ internal class S24SavedWeightArc(
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
     init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
     override fun onDraw(canvas:Canvas){
-        val radius=minOf(width*.388f,height*.55f)
+        val radius=minOf(width*.385f,height*.626f)
         if(radius<=0)return
-        val cx=width/2f;val cy=radius+9*d
+        val cx=width/2f;val cy=radius+8*d
         val r=RectF(cx-radius,cy-radius,cx+radius,cy+radius)
-        paint.strokeWidth=10*d
-        paint.color=palette.divider;paint.shader=null
-        canvas.drawArc(r,140f,260f,false,paint)
+        val dark=Color.red(palette.background)<100
+        paint.strokeWidth=10*d;paint.color=if(dark)0xff343943.toInt() else palette.divider;paint.shader=null
+        canvas.drawArc(r,150f,240f,false,paint)
         if(present){
-            val lavender=if(Color.red(palette.background)<100)Color.rgb(187,165,240) else Color.rgb(126,109,178)
-            paint.shader=LinearGradient(r.left,r.top,r.right,r.bottom,
-                intArrayOf(palette.accent,palette.accent,lavender),floatArrayOf(0f,.35f,1f),Shader.TileMode.CLAMP)
-            if(Color.red(palette.background)<100){
-                // Subtle native halo behind the illuminated portion.
-                paint.strokeWidth=15*d;paint.alpha=36;canvas.drawArc(r,140f,230f,false,paint);paint.alpha=255;paint.strokeWidth=10*d
-            }
-            canvas.drawArc(r,140f,230f,false,paint);paint.shader=null
+            if(dark){
+                // Native angular gradient; low-opacity first arc segment blends into graphite.
+                val colors=intArrayOf(0xffc6b5f5.toInt(),0x0090d6ed,0x3390d6ed,0xff88d7ee.toInt(),0xff9bcdf4.toInt(),0xffb6baf5.toInt(),0xffc6b5f5.toInt())
+                val stops=floatArrayOf(0f,.40f,.417f,.50f,.67f,.83f,1f)
+                paint.shader=android.graphics.SweepGradient(cx,cy,colors,stops)
+                paint.strokeWidth=25*d;paint.alpha=13;canvas.drawArc(r,150f,210f,false,paint)
+                paint.strokeWidth=17*d;paint.alpha=23;canvas.drawArc(r,150f,210f,false,paint)
+                paint.alpha=255;paint.strokeWidth=10*d
+            }else paint.shader=LinearGradient(r.left,r.top,r.right,r.bottom,palette.accent,Color.rgb(126,109,178),Shader.TileMode.CLAMP)
+            canvas.drawArc(r,150f,210f,false,paint);paint.shader=null
         }
     }
 }
@@ -76,7 +78,7 @@ internal class S24ActivityBars(
     private val dayFmt=DateTimeFormatter.ofPattern("EEE",Locale.US)
     private val dateFmt=DateTimeFormatter.ofPattern("MMM d",Locale.US)
     init{isClickable=true;isFocusable=true;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES;describe()}
-    private fun duration(v:Double):String=if(sleep){val m=Math.round(v*60);"${m/60}h ${m%60}m"}else "${Math.round(v)} min"
+    private fun duration(v:Double):String=if(sleep){val m=Math.round(v*60);String.format(Locale.US,"%dh %02dm",m/60,m%60)}else "${Math.round(v)} min"
     private fun describe(){contentDescription=(if(sleep)"Recorded sleep durations. " else "Weekly recorded minutes. ")+values.joinToString{(date,v)->"$date: "+(v?.let(::duration)?:"Not recorded")}+". Selected $selectedDate."}
     fun selectDate(date:LocalDate){if(values.none{it.first==date})return;selectedDate=date;describe();invalidate();chosen(date)}
     override fun onDraw(c:Canvas){
@@ -84,8 +86,8 @@ internal class S24ActivityBars(
         val vals=values.mapNotNull{it.second}
         val low=if(sleep)minOf(5.0,floor(vals.minOrNull()?:5.0)) else 0.0
         val high=if(sleep)maxOf(9.0,ceil(vals.maxOrNull()?:9.0)) else maxOf(60.0,ceil((vals.maxOrNull()?:0.0)/15)*15.0)
-        left=29*d;right=width-3*d
-        val top=if(sleep)5*d else 10*d;val bottom=height-(if(sleep)27 else 17)*d
+        left=(if(sleep)35 else 42)*d;right=width-3*d
+        val top=if(sleep)5*d else 8*d;val bottom=height-(if(sleep)27 else 17)*d
         if(bottom<=top||right<=left)return
         p.pathEffect=android.graphics.DashPathEffect(floatArrayOf(3*d,3*d),0f);p.strokeWidth=d*.6f;p.textSize=9*d
         val steps=4
@@ -97,14 +99,16 @@ internal class S24ActivityBars(
         }
         p.pathEffect=null
         val step=(right-left)/values.size
-        val bar=step*.68f
+        val bar=step*(if(sleep).72f else .68f)
         val violet=if(Color.red(palette.background)<100)Color.rgb(148,137,187) else Color.rgb(130,111,184)
         values.forEachIndexed{i,(date,value)->
             val x=left+step*(i+.5f);val color=if(date==selectedDate)palette.accent else violet
             if(value!=null){
                 val y=bottom-((value-low)/(high-low)).toFloat().coerceIn(0f,1f)*(bottom-top)
-                p.shader=LinearGradient(x,y,x,bottom,color,blend(color,palette.surface,.28f),Shader.TileMode.CLAMP)
+                p.shader=LinearGradient(x,y,x,bottom,color,blend(color,palette.surface,.38f),Shader.TileMode.CLAMP)
                 c.drawRoundRect(x-bar/2,y.coerceAtMost(bottom-d),x+bar/2,bottom,3*d,3*d,p);p.shader=null
+                p.color=blend(color,palette.text,.18f);p.strokeWidth=.45f*d;p.style=Paint.Style.STROKE
+                c.drawRoundRect(x-bar/2,y.coerceAtMost(bottom-d),x+bar/2,bottom,3*d,3*d,p);p.style=Paint.Style.FILL
                 if(sleep&&values.size<=7){p.color=palette.text;p.textAlign=Paint.Align.CENTER;p.textSize=8*d;c.drawText(duration(value),x,(y-4*d).coerceAtLeast(9*d),p)}
             }else{p.color=palette.secondaryText;p.strokeWidth=d;c.drawLine(x-2*d,bottom-1*d,x+2*d,bottom-1*d,p)}
             if(values.size<=7||i%5==0||i==values.lastIndex){

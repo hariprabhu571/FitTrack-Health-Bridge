@@ -196,12 +196,18 @@ class BodyModelActivity : Activity(), DemoSession {
             background=FitTrackUi.round(this@BodyModelActivity,palette.surface,14,palette.divider)
             setPadding(dp(6),dp(3),dp(6),dp(3))
         }
+        val compactOrientation=resources.configuration.screenWidthDp>=360 &&
+            resources.configuration.fontScale<=1.12f &&
+            !(getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
         fun orientationButton(value:String,angle:Float){
             val control=action(value){modelView?.setAngle(angle);showAngle(angle)}
             control.textSize=11.5f;control.compoundDrawablePadding=dp(3)
-            control.setPadding(dp(6),0,dp(3),0)
+            control.setPadding(dp(if(compactOrientation)12 else 6),0,dp(3),0)
             angleButtons[angle]=control;renderControls.add(control)
-            orientation.addView(control,weighted().apply{height=dp(48);weight=1.20f})
+            orientation.addView(control,weighted().apply{
+                height=dp(48)
+                weight=if(!compactOrientation)1.20f else if(angle==0f)1.48f else 1.35f
+            })
         }
         orientationButton("Front",0f);orientationButton("Side",90f);orientationButton("Back",180f)
         orientation.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(30)).apply{marginStart=dp(3);marginEnd=dp(3)})
@@ -214,7 +220,9 @@ class BodyModelActivity : Activity(), DemoSession {
         zoomLabel.background=FitTrackUi.ripple(this,Color.TRANSPARENT,10)
         listOf(minus,zoomLabel,plus).forEachIndexed{index,v->
             v.setPadding(0,0,0,0);renderControls.add(v)
-            orientation.addView(v,weighted().apply{height=dp(48);weight=if(index==1).91f else .72f})
+            orientation.addView(v,weighted().apply{
+                height=dp(48);weight=if(index==1){if(compactOrientation).85f else .91f}else{if(compactOrientation).67f else .72f}
+            })
         }
         ui.add(root,orientation,8)
         datesCard=ui.card(14,9).apply{
@@ -338,12 +346,15 @@ class BodyModelActivity : Activity(), DemoSession {
         val earlier=if(reference)null else previousSnapshotFor(selectedSnapshot)
         val prior=earlier?.values.orEmpty()
         keyMeasurements.removeAllViews()
+        val compactHeader=resources.configuration.screenWidthDp>=360 && resources.configuration.fontScale<=1.12f &&
+            !(getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
         val header=ui.row().apply{
+            if(compactHeader)gravity=Gravity.TOP
             minimumHeight=dp(if(resources.configuration.fontScale>1.15f)46 else 42);contentDescription="Whole body data";isClickable=true;isFocusable=true
             setOnClickListener{showWholeBodyData()}
         }
-        header.addView(ui.referenceIcon("tape_reel",if(FitTrackTheme.isDark(this))Color.rgb(177,158,245) else Color.rgb(116,94,177)),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(13)})
-        val heading=ui.col()
+        header.addView(ui.referenceIcon("tape_reel",if(FitTrackTheme.isDark(this))Color.rgb(177,158,245) else Color.rgb(116,94,177)),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(13);if(compactHeader)topMargin=dp(3)})
+        val heading=ui.col().apply{if(compactHeader)setPadding(0,dp(1),0,0)}
         ui.add(heading,label("Key Measurements",12.7f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)})
         ui.add(heading,label(when{reference->"Generic reference form";previous->"Previous measurements · vs. prior";else->"Circumference · Current vs. Previous"},9f,true).apply{
             if(resources.configuration.fontScale<=1.15f){
@@ -367,6 +378,7 @@ class BodyModelActivity : Activity(), DemoSession {
                 val measurement=v?.let{formatCm(it)}?:"—"
                 text=SpannableString(measurement).apply{if(measurement.endsWith(" cm"))setSpan(RelativeSizeSpan(.76f),measurement.length-3,measurement.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
                 typeface=FitTrackUi.sans(this@BodyModelActivity,true);gravity=Gravity.END
+                if(compactHeader)textScaleX=.96f
             },LinearLayout.LayoutParams(0,-2,1.04f))
             row.addView(label(ui.delta(v,prior[key]),10f,true).apply{
                 gravity=Gravity.END;setPadding(dp(2),0,0,0)

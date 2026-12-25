@@ -66,13 +66,15 @@ internal class MeasurementTrendChart(
         val low=(floor((min-padding)/unit)*unit).coerceAtLeast(0.0)
         val high=maxOf(low+unit,ceil((max+padding)/unit)*unit)
         val steps=((high-low)/unit).toInt().coerceIn(2,7)
-        paint.style=Paint.Style.FILL;paint.textSize=dp(9);paint.textAlign=Paint.Align.RIGHT
+        paint.style=Paint.Style.FILL;paint.textSize=dp(9);paint.typeface=android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.NORMAL);paint.textAlign=Paint.Align.RIGHT
         val tickLabels=(0..steps).map{i->val v=high-(high-low)*i/steps;String.format(Locale.US,if(unit<1)"%.1f" else "%.0f",v)}
         val left=dp(5)+tickLabels.maxOf{paint.measureText(it)}+dp(8)
-        val right=(width-width*.036f).coerceAtLeast(left+dp(2))
+        val right=(width-dp(1)).coerceAtLeast(left+dp(2))
         val top=height*.034f;val bottom=(height-height*.132f).coerceAtLeast(top+dp(2))
         val start=points.first().axis;val end=points.last().axis
-        xs=FloatArray(points.size){i->if(end-start<1e-9)(left+right)/2 else left+((points[i].axis-start)/(end-start)).toFloat()*(right-left)}
+        val insetStart=(left+dp(16)).coerceAtMost(right)
+        val insetEnd=(right-dp(13)).coerceAtLeast(insetStart)
+        xs=FloatArray(points.size){i->if(end-start<1e-9)(insetStart+insetEnd)/2 else insetStart+((points[i].axis-start)/(end-start)).toFloat()*(insetEnd-insetStart)}
         ys=FloatArray(points.size){i->bottom-((points[i].value-low)/(high-low)).toFloat()*(bottom-top)}
         val dash=DashPathEffect(floatArrayOf(dp(2),dp(3)),0f)
         paint.strokeWidth=dp(1)
@@ -97,14 +99,14 @@ internal class MeasurementTrendChart(
                 if(closed){lineTo(xs.last(),bottom);lineTo(xs.first(),bottom);close()}
             }
             paint.shader=LinearGradient(0f,top,0f,bottom,
-                Color.argb(105,Color.red(palette.accent),Color.green(palette.accent),Color.blue(palette.accent)),
+                Color.argb(78,Color.red(palette.accent),Color.green(palette.accent),Color.blue(palette.accent)),
                 Color.argb(0,Color.red(palette.accent),Color.green(palette.accent),Color.blue(palette.accent)),Shader.TileMode.CLAMP)
             canvas.drawPath(buildLine(true),paint);paint.shader=null
-            paint.style=Paint.Style.STROKE;paint.strokeWidth=density*1.8f
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=density*1.15f
             paint.strokeJoin=Paint.Join.ROUND;paint.strokeCap=Paint.Cap.ROUND;paint.color=palette.accent
             canvas.drawPath(buildLine(false),paint);paint.style=Paint.Style.FILL
         }
-        for(i in points.indices){paint.color=palette.accent;canvas.drawCircle(xs[i],ys[i],dp(if(points.size>60)1 else 3),paint);if(points.size<=60){paint.color=palette.text;canvas.drawCircle(xs[i],ys[i],dp(1),paint)}}
+        for(i in points.indices){paint.color=palette.accent;canvas.drawCircle(xs[i],ys[i],dp(if(points.size>60)1 else 2),paint);if(points.size<=60){paint.color=palette.text;canvas.drawCircle(xs[i],ys[i],dp(1),paint)}}
         if(selected in points.indices){
             val x=xs[selected];val y=ys[selected]
             paint.color=palette.secondaryText;paint.pathEffect=dash;paint.strokeWidth=dp(1)
@@ -116,7 +118,8 @@ internal class MeasurementTrendChart(
             paint.textSize=dp(10);paint.textAlign=Paint.Align.LEFT
             val w=paint.measureText(tip)+dp(12);val h=dp(20)
             val x1=(x-w/2).coerceIn(2*density,(width-w-dp(2)).coerceAtLeast(dp(2)))
-            val y1=(y-h-dp(10)).coerceAtLeast(0f)
+            val y1=(y-h-dp(18)).coerceAtLeast(0f)
+            paint.color=palette.secondaryText;paint.strokeWidth=density*.5f;canvas.drawLine(x,y1+h,x,y-dp(5),paint)
             paint.color=palette.elevated;canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint)
             paint.style=Paint.Style.STROKE;paint.color=palette.secondaryText;paint.strokeWidth=dp(1);canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint);paint.style=Paint.Style.FILL
             paint.color=palette.text;canvas.drawText(tip,x1+dp(6),y1+dp(13),paint)

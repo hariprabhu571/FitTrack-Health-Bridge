@@ -110,10 +110,12 @@ object FitTrackTheme {
                 ribbon.lineTo(w,h*.036f);ribbon.close()
             }else if(page){
                 // Other concept pages have a low-contrast crest behind the upper right card.
-                ribbon.moveTo(w*.53f,h*.16f)
-                ribbon.cubicTo(w*.72f,h*.118f,w*.94f,h*.075f,w*.97f,h*.13f)
-                ribbon.lineTo(w*.97f,h*.205f)
-                ribbon.cubicTo(w*.83f,h*.20f,w*.68f,h*.19f,w*.53f,h*.16f);ribbon.close()
+                // Match the shallow, softly lit crest on the approved dark reference.
+                ribbon.moveTo(w*.68f,h*.14f)
+                ribbon.cubicTo(w*.77f,h*.123f,w*.866f,h*.108f,w*.928f,h*.1125f)
+                ribbon.cubicTo(w*.963f,h*.112f,w*.974f,h*.125f,w*.974f,h*.149f)
+                ribbon.lineTo(w*.974f,h*.205f)
+                ribbon.cubicTo(w*.83f,h*.20f,w*.69f,h*.181f,w*.68f,h*.14f);ribbon.close()
             }else if(accentCard){
                 ribbon.moveTo(w,h*.18f)
                 ribbon.cubicTo(w*.84f,h*.72f,w*.70f,h*.91f,w*.38f,h)
@@ -128,8 +130,16 @@ object FitTrackTheme {
                 else Color.argb(if(page)10 else if(accentCard)6 else 0,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
             val endRibbon=if(dark)Color.argb(if(page)4 else if(accentCard)20 else 0,Color.red(tint),Color.green(tint),Color.blue(tint))
                 else Color.argb(if(page||accentCard)4 else 0,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
-            ink.shader=LinearGradient(0f,0f,w,h,topRibbon,endRibbon,Shader.TileMode.CLAMP)
+            ink.shader=if(page&&pageStyle=="Measure"&&dark) android.graphics.RadialGradient(w*.48f,h*.16f,w*.66f,
+                intArrayOf(Color.argb(128,43,58,75),Color.argb(90,29,39,50),Color.argb(0,22,30,41)),floatArrayOf(0f,.46f,1f),Shader.TileMode.CLAMP)
+                else if(page&&dark)LinearGradient(0f,h*.112f,0f,h*.166f,
+                intArrayOf(Color.argb(105,72,76,82),Color.argb(46,55,62,70),Color.argb(0,45,52,61)),floatArrayOf(0f,.32f,1f),Shader.TileMode.CLAMP)
+                else LinearGradient(0f,0f,w,h,topRibbon,endRibbon,Shader.TileMode.CLAMP)
             canvas.drawPath(ribbon,ink);ink.shader=null
+            if(page&&pageStyle!="Measure"&&dark){
+                val lip=Path().apply{moveTo(w*.68f,h*.14f);cubicTo(w*.77f,h*.123f,w*.866f,h*.108f,w*.928f,h*.1125f);cubicTo(w*.963f,h*.112f,w*.974f,h*.125f,w*.974f,h*.149f)}
+                ink.style=Paint.Style.STROKE;ink.strokeWidth=(w/1080f)*1.7f;ink.color=Color.argb(100,67,72,76);canvas.drawPath(lip,ink);ink.style=Paint.Style.FILL
+            }
             canvas.restore()
             if(stroke>0f){
                 canvas.save();canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())

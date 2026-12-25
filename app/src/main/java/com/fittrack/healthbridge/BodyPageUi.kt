@@ -50,16 +50,20 @@ internal class BodyPageUi(private val a:Activity) {
                 putExtra(FitTrackBottomNav.DESTINATION,"Reminders");addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             })
         })
+        val compact=a.resources.configuration.screenWidthDp>=360 && a.resources.configuration.fontScale<=1.12f &&
+            !(a.getSystemService(Activity.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
         add(parent,text(title,30f,false,true).apply{
             typeface=FitTrackUi.editorial(a);includeFontPadding=false
             textScaleX=if(title=="Body View")1.075f else .96f
             setPadding(dp(8),0,dp(5),0)
-        })
+        },if(compact)2 else 0)
         add(parent,text(Demo.today(a).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),12f,true).apply{
             setPadding(dp(11),0,dp(5),0)
-        },4)
+            if(compact)textScaleX=.89f
+        },if(compact)2 else 4)
         add(parent,text(subtitle,if(a.resources.configuration.fontScale>1.15f)12f else 10.5f,true).apply{
             setPadding(dp(11),0,dp(3),0)
+            if(compact)textScaleX=.96f
         },4)
     }
     /** Original editable line vectors matching the reference's icon families. */

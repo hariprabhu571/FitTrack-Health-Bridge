@@ -318,8 +318,15 @@ def tap_demo_weight_point(root,index):
     low=max(0,math.floor((min(values)-padding)/unit)*unit)
     high=max(low+unit,math.ceil((max(values)+padding)/unit)*unit)
     density=440/160
-    left=35*density
-    right=width*(1-.036)
+    # Chart grid starts after its 9dp tick labels plus 13dp padding;
+    # plotted markers are inset a further 16dp on the left and 13dp
+    # from the grid right (1dp from the viewport edge).
+    # For the fixed 90.x kg labels, 9dp Roboto uses approximately
+    # 3*5.1dp digit advances + 2.25dp period. Assert the actual selected
+    # value/date below; the native nearest-point handler is not mocked.
+    tick_label_width=(3*5.1+2.25)*density
+    left=(13+16)*density+tick_label_width
+    right=width-14*density
     top=height*.034
     bottom=height*(1-.132)
     x=left+index/6*(right-left)

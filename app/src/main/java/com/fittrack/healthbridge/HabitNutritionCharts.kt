@@ -22,19 +22,38 @@ internal object HabitNutritionCharts {
         }else setColor(if(button)p.elevated else p.surface)
         setStroke((density*.7f).toInt().coerceAtLeast(1),p.divider)
     }
-    class Ring(activity:Activity, private val score:Int?) : View(activity) {
+    class Ring(activity:Activity, private val score:Int?,private val offsetXdp:Float=0f) : View(activity) {
         private val p=FitTrackTheme.palette(activity)
         private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE; strokeCap=Paint.Cap.ROUND }
         override fun onDraw(c:Canvas) {
             val s=min(width,height).toFloat();if(s<=0)return
             pen.strokeWidth=s*.088f
-            val inset=pen.strokeWidth*.65f
-            val r=RectF((width-s)/2+inset,(height-s)/2+inset,(width+s)/2-inset,(height+s)/2-inset)
+            val inset=pen.strokeWidth*.53f
+            val dx=offsetXdp*resources.displayMetrics.density
+            val r=RectF((width-s)/2+inset+dx,(height-s)/2+inset,(width+s)/2-inset+dx,(height+s)/2-inset)
             pen.color=if(FitTrackTheme.isDark(context as Activity))Color.rgb(54,64,79) else p.divider;c.drawOval(r,pen)
             if(score!=null && score>0){
                 pen.color=p.accent;c.drawArc(r,-90f,score.coerceIn(0,100)*3.6f,false,pen)
             }
         }
+    }
+    class Symbol(activity:Activity,private val name:String,private val tint:Int):View(activity){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(c:Canvas){
+            val d=min(width,height).toFloat();if(d<=0)return
+            c.save();c.translate((width-d)/2,(height-d)/2);c.scale(d/24f,d/24f)
+            paint.color=tint;paint.style=Paint.Style.STROKE;paint.strokeWidth=1.65f;paint.strokeCap=Paint.Cap.ROUND
+            when(name){
+                "partial"->{c.drawCircle(12f,12f,9f,paint);paint.style=Paint.Style.FILL;c.drawArc(3f,3f,21f,21f,-90f,180f,true,paint)}
+                "dot"->{paint.style=Paint.Style.FILL;c.drawCircle(12f,12f,7.1f,paint)}
+                "clock"->{c.drawCircle(12f,12f,9f,paint);c.drawLine(12f,12f,12f,6.5f,paint);c.drawLine(12f,12f,16f,14f,paint)}
+                "photo"->{c.drawRoundRect(2.5f,3.5f,21.5f,20.5f,2f,2f,paint);c.drawCircle(8f,8f,1.6f,paint);val a=Path();a.moveTo(4f,17f);a.lineTo(10f,11f);a.lineTo(14f,15f);a.lineTo(17f,12f);a.lineTo(21f,16f);c.drawPath(a,paint)}
+                "check"->{c.drawCircle(12f,12f,9.5f,paint);val a=Path();a.moveTo(7f,12f);a.lineTo(10.5f,15f);a.lineTo(17f,8.5f);c.drawPath(a,paint)}
+                "down"->{val a=Path();a.moveTo(6f,9f);a.lineTo(12f,15f);a.lineTo(18f,9f);c.drawPath(a,paint)}
+            }
+            c.restore()
+        }
+        init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
     }
     class Bars(activity:Activity, private val data:List<Double?>, private val fixedMax:Double?=null,
                private val labels:List<String> = emptyList(), private val secondary:Boolean=false) : View(activity) {
@@ -46,7 +65,7 @@ internal object HabitNutritionCharts {
             if(data.isEmpty())return
             val scale=resources.displayMetrics.density
             val labelH=if(labels.isEmpty())0f else 12*scale
-            val left=if(fixedMax!=null)24*scale else 0f
+            val left=if(fixedMax!=null)23*scale else 0f
             val max=(fixedMax?:data.filterNotNull().maxOrNull()?:1.0).coerceAtLeast(1.0)
             val bottom=height-labelH-2*scale
             val top=5*scale
@@ -56,7 +75,7 @@ internal object HabitNutritionCharts {
             }
             val step=(width-left)/data.size
             data.forEachIndexed{i,v->
-                val x=left+i*step+step*.18f;val w=step*if(labels.isEmpty()).78f else .7f
+                val x=left+i*step+step*.12f;val w=step*if(labels.isEmpty()).73f else .62f
                 if(v!=null && v.isFinite() && v>=0){
                     val y=bottom-(bottom-top)*(v/max).toFloat().coerceIn(0f,1f)
                     pen.color=if(i==data.lastIndex)p.accent else if(secondary||fixedMax!=null)violet else p.accent

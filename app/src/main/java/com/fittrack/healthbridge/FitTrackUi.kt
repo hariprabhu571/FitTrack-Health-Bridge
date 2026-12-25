@@ -93,18 +93,19 @@ object FitTrackUi {
         }
 
     class IconView(activity: Activity, private val name:String, private val tint:Int) : View(activity) {
-        private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=tint;strokeWidth=1.65f;style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND }
+        private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=tint;strokeWidth=if(name.startsWith("nav-"))2.05f else 1.65f;style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND }
         init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO }
         override fun onDraw(canvas:Canvas) {
             super.onDraw(canvas)
-            val s=min(width,height)/24f
+            val navGlyph=name.startsWith("nav-") && name !in setOf("nav-plus","nav-close")
+            val s=min(width,height)/24f*(if(navGlyph)1.10f else 1f)
             if(s<=0f)return
             canvas.save();canvas.translate((width-24f*s)/2,(height-24f*s)/2);canvas.scale(s,s)
             fun line(x1:Float,y1:Float,x2:Float,y2:Float)=canvas.drawLine(x1,y1,x2,y2,pen)
             fun path(vararg coords:Float){ val p=Path();p.moveTo(coords[0],coords[1]);for(i in 2 until coords.size step 2)p.lineTo(coords[i],coords[i+1]);canvas.drawPath(p,pen) }
             fun rect(l:Float,t:Float,r:Float,b:Float,rad:Float=2f)=canvas.drawRoundRect(l,t,r,b,rad,rad,pen)
             fun circle(x:Float,y:Float,r:Float)=canvas.drawCircle(x,y,r,pen)
-            when(name) {
+            when(name.removePrefix("nav-")) {
                 "home" -> {path(3f,10f,12f,3f,21f,10f,21f,21f,15f,21f,15f,15f,9f,15f,9f,21f,3f,21f,3f,10f)}
                 "scaleReading" -> {rect(3f,3f,21f,21f,4f);rect(8f,6f,16f,11f,1.5f);line(11f,8.5f,13f,8.5f);circle(6.8f,16.5f,1f);circle(17.2f,16.5f,1f)}
                 "measure" -> {rect(3f,3f,21f,21f,4f);canvas.drawArc(7f,6f,17f,15f,190f,160f,false,pen);line(12f,10f,14f,7.5f)}
@@ -121,8 +122,8 @@ object FitTrackUi {
                 "info" -> {circle(12f,12f,9f);line(12f,11f,12f,17f);circle(12f,7f,.6f)}
                 "analytics" -> {line(4f,21f,21f,21f);line(4f,16f,4f,21f);line(9f,12f,9f,21f);line(14f,7f,14f,21f);line(19f,3f,19f,21f)}
                 "profile" -> {circle(12f,7f,3.5f);canvas.drawArc(4f,12f,20f,25f,190f,160f,false,pen)}
-                "plus" -> {line(12f,5f,12f,19f);line(5f,12f,19f,12f)}
-                "close" -> {line(6f,6f,18f,18f);line(18f,6f,6f,18f)}
+                "plus" -> {val old=pen.strokeWidth;if(name.startsWith("nav-"))pen.strokeWidth=2.7f;line(12f,5f,12f,19f);line(5f,12f,19f,12f);pen.strokeWidth=old}
+                "close" -> {val old=pen.strokeWidth;if(name.startsWith("nav-"))pen.strokeWidth=2.7f;line(6f,6f,18f,18f);line(18f,6f,6f,18f);pen.strokeWidth=old}
                 "bell" -> {path(4f,18f,6f,15f,6f,10f);canvas.drawArc(6f,4f,18f,16f,180f,180f,false,pen);path(18f,10f,18f,15f,20f,18f,4f,18f);canvas.drawArc(9f,18f,15f,23f,0f,180f,false,pen)}
                 "pulse" -> {path(2f,12f,6f,12f,9f,5f,13f,20f,16f,10f,19f,12f,22f,12f)}
                 "shoe" -> {val p=Path();p.moveTo(2.5f,15f);p.cubicTo(5f,14f,6.5f,12f,8f,8f);p.lineTo(10.3f,6.8f);p.lineTo(13.2f,11f);p.lineTo(17f,13.1f);p.cubicTo(19f,13.4f,22f,14.3f,22f,17f);p.lineTo(22f,19f);p.lineTo(3f,19f);p.cubicTo(1.5f,18f,1.5f,16f,2.5f,15f);canvas.drawPath(p,pen);line(3f,16.5f,21.5f,16.5f);line(10f,11f,12f,9f);line(12.6f,12.6f,14.4f,10.5f)}
@@ -160,7 +161,7 @@ object FitTrackUi {
     }
 
     /** Progress only; a neutral ring is used when no recorded routine is available. */
-    class Ring(activity: Activity, val score: Int?) : View(activity) {
+    class Ring(activity: Activity, val score: Int?, private val strokeFraction:Float=.082f) : View(activity) {
         private val p=FitTrackTheme.palette(activity)
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND }
         private var fraction=if(ValueAnimator.areAnimatorsEnabled()) 0f else (score?:0)/100f
@@ -169,14 +170,14 @@ object FitTrackUi {
         override fun onAttachedToWindow() { super.onAttachedToWindow();motion?.cancel();if(score!=null && ValueAnimator.areAnimatorsEnabled())motion=ValueAnimator.ofFloat(fraction,(score/100f).coerceIn(0f,1f)).apply{duration=320;addUpdateListener{fraction=it.animatedValue as Float;invalidate()};start()} else fraction=((score?:0)/100f).coerceIn(0f,1f) }
         override fun onDetachedFromWindow(){motion?.cancel();motion=null;super.onDetachedFromWindow()}
         override fun onDraw(c:Canvas) {
-            val size=min(width,height).toFloat(); paint.strokeWidth=size*.082f
+            val size=min(width,height).toFloat(); paint.strokeWidth=size*strokeFraction
             val pad=paint.strokeWidth*.8f+size*.045f
             val bounds=RectF((width-size)/2+pad,(height-size)/2+pad,(width+size)/2-pad,(height+size)/2-pad)
             paint.color=p.divider;c.drawOval(bounds,paint)
             if(score!=null && fraction>0f){
                 paint.color=p.accent
                 if(FitTrackTheme.isDark(context as Activity))paint.shader=android.graphics.LinearGradient(bounds.left,bounds.top,bounds.right,bounds.bottom,
-                    intArrayOf(android.graphics.Color.rgb(111,204,248),p.accent),null,android.graphics.Shader.TileMode.CLAMP)
+                    if(strokeFraction<.08f)intArrayOf(p.accent,android.graphics.Color.rgb(132,212,250),p.accent) else intArrayOf(android.graphics.Color.rgb(111,204,248),p.accent),null,android.graphics.Shader.TileMode.CLAMP)
                 c.drawArc(bounds,-90f,360f*fraction.coerceIn(0f,1f),false,paint)
                 paint.shader=null
             }

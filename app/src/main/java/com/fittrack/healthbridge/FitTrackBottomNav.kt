@@ -63,12 +63,12 @@ object FitTrackBottomNav {
                 contentDescription=if(centre&&expanded)"Close quick add" else item.title
                 if(centre){
                     val disc=FrameLayout(activity).apply{
-                        background=FitTrackUi.round(activity,p.accent,32,if(dark)Color.rgb(67,100,125) else p.accent).apply{setStroke(dp(1),if(dark)Color.rgb(67,100,125) else p.accent)}
+                        background=FitTrackUi.round(activity,p.accent,32,if(dark)Color.rgb(67,100,125) else p.accent).apply{setStroke(dp(2),if(dark)Color.rgb(44,68,86) else p.accent)}
                         elevation=dp(2).toFloat()
-                        addView(FitTrackUi.icon(activity,if(expanded)"close" else "plus",p.background),
+                        addView(FitTrackUi.icon(activity,if(expanded)"nav-close" else "nav-plus",p.background),
                             FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER))
                     }
-                    addView(disc,LinearLayout.LayoutParams(dp(59),dp(59)).apply{topMargin=dp(-12);bottomMargin=dp(3)})
+                    addView(disc,LinearLayout.LayoutParams(dp(60),dp(60)).apply{topMargin=dp(-12);bottomMargin=dp(3)})
                     addView(FitTrackUi.label(activity,"Quick add",11.5f,false,true).apply{
                         setTextColor(p.accent);gravity=Gravity.CENTER;isSingleLine=true
                         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -77,7 +77,7 @@ object FitTrackBottomNav {
                     val panel=LinearLayout(activity).apply{
                         orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                         background=FitTrackUi.ripple(activity,if(selected)selectedFill else Color.TRANSPARENT,13)
-                        addView(FitTrackUi.icon(activity,item.icon,tint),LinearLayout.LayoutParams(dp(28),dp(28)).apply{bottomMargin=dp(2)})
+                        addView(FitTrackUi.icon(activity,"nav-"+item.icon,tint),LinearLayout.LayoutParams(dp(28),dp(28)).apply{bottomMargin=dp(2)})
                         addView(FitTrackUi.label(activity,item.title,11.5f,!selected,selected).apply{
                             setTextColor(tint);gravity=Gravity.CENTER;isSingleLine=true
                             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
