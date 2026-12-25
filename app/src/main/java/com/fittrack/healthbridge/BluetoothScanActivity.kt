@@ -323,7 +323,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
   val advanced=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
   val saved=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
   savedPanel=saved
-  layout.addView(FitTrackUi.label(this,"HB-411   ·   Bluetooth",15f,true,true))
+  if(!normal)layout.addView(FitTrackUi.label(this,"Scale records",15f,true,true))
   liveOutput=FitTrackUi.label(this,"Ready to measure",24f,false,true).apply{
     gravity=android.view.Gravity.CENTER
     setPadding(24,68,24,68);background=FitTrackUi.round(this@BluetoothScanActivity,palette.surface,18,palette.divider)
@@ -485,7 +485,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
    if(entries.isEmpty())historyList.addView(FitTrackUi.label(this,"No saved measurements yet.",14f,true))
    entries.take(60).forEach{entry->
     val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(34,32,34,32);background=FitTrackUi.round(this@BluetoothScanActivity,p.surface,15,p.divider)}
-    box.addView(FitTrackUi.label(this,entry.timestamp,13f,true))
+    box.addView(FitTrackUi.label(this,displayScaleTimestamp(entry.timestamp),13f,true))
     box.addView(FitTrackUi.label(this,"%.2f kg".format(Locale.US,entry.metrics.getValue("Weight")),23f,false,true))
     box.addView(FitTrackUi.label(this,entry.metrics.filterKeys{it!="Weight"}.entries.joinToString("   ·   "){(k,v)->"$k $v"+ScaleHistory.units[k].orEmpty()},14f,true))
     historyList.addView(box,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=FitTrackUi.dp(this@BluetoothScanActivity,8)})

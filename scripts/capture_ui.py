@@ -21,9 +21,40 @@ def adb(*args, **kw):
 def shell(command):
     return adb("shell", command, text=True, stdout=subprocess.PIPE).stdout
 
+def focused_window_owner(dump):
+    """Return actual package/UID for the currently focused WindowState, never its title."""
+    current=re.search(r"(?m)^\s*mCurrentFocus=Window\{([^\s}]+)\s+[^}]*\}",dump)
+    if not current:
+        return None,None
+    # Window title can be arbitrary (including Quick add); identify the exact
+    # WindowState token in dumpsys, then inspect only its own ownership data.
+    headers=list(re.finditer(r"(?m)^\s*Window #\d+ Window\{([^\s}]+)\s+[^}]*\}:?[^\n]*$",dump))
+    for i,head in enumerate(headers):
+        if head.group(1)!=current.group(1):
+            continue
+        block=dump[head.end():headers[i+1].start() if i+1<len(headers) else len(dump)]
+        owner=re.search(r"(?m)^\s*mOwnerUid=(\d+)\b[^\r\n]*",block)
+        if not owner:
+            return None,None
+        package=re.search(r"\b(?:package|packageName)=([^\s,}]+)",owner.group(0))
+        if not package:
+            package=re.search(r"(?m)^\s*mAttrs=\{[^}]*?\b(?:package|packageName)=([^\s,}]+)",block)
+        return package.group(1) if package else None,int(owner.group(1))
+    return None,None
+
 def focused():
-    return any("mCurrentFocus=" in line and PACKAGE+"/" in line
-               for line in shell("dumpsys window").splitlines())
+    package,uid=focused_window_owner(shell("dumpsys window windows"))
+    if package is None and uid is None:
+        package,uid=focused_window_owner(shell("dumpsys window"))
+    if package is not None:
+        return package==PACKAGE
+    if uid is None:
+        return False
+    # Some platform builds omit the package field but expose the owner UID.
+    # Resolve our installed package's actual UID, not an arbitrary dialog name.
+    info=shell("pm list packages -U "+PACKAGE)
+    expected=re.search(r"(?m)^package:"+re.escape(PACKAGE)+r"\s+uid:(\d+)\s*$",info)
+    return expected is not None and uid==int(expected.group(1))
 
 def wait_ui():
     for attempt in range(12):
@@ -293,7 +324,9 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Selected point",up=True)
         require(root,"90.00 kg")
         go("Previous point");capture("measure-previous-point","90.40 kg")
+        assert any((n.get("content-desc") or "").startswith("Selected point: 90.40 kg") for n in root.iter("node"))
         go("Next point");require(root,"90.00 kg")
+        assert any((n.get("content-desc") or "").startswith("Selected point: 90.00 kg") for n in root.iter("node"))
         go("Measure")
         go("Measure now")
         capture("live","Ready to measure")
@@ -459,8 +492,14 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Monthly",up=True)
         go("Monthly");capture("nutrition-monthly","days with records")
         today=datetime.date.today()
-        go(f"{today.strftime('%a')}, {today.day} {today.strftime('%b %Y')} · All four nutrients")
+        # A different recorded date, not a redundant tap on the already selected day.
+        historical=today-datetime.timedelta(days=1)
+        if historical.month!=today.month:
+            go("Previous nutrition month")
+        historical_label=f"{historical.strftime('%a')}, {historical.day} {historical.strftime('%b %Y')}"
+        go(historical_label+" · All four nutrients")
         root=scroll_until(root,"Selected day");capture("nutrition-monthly-day","Selected day")
+        require(root,historical_label)
         root=scroll_until(root,"Daily",up=True);go("Daily")
         go("More nutrients");capture("nutrition-daily-nutrients","More nutrients");back()
         go("Meal detail");capture("nutrition-meal-detail","Meal detail");back()
@@ -469,6 +508,7 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"7h 20m")
         tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Sleep,"))
         tap_node(tile);root=wait_ui();capture("sleep","Last 7 nights")
+        root=scroll_until(root,"Recorded sleep history");capture("sleep-history","Recorded sleep history")
         go("Home");go("Daily timeline");capture("timeline","Timeline")
         go("Scale");capture("timeline-scale-filter","HB-411");selected("Scale")
         go("Manual");selected("Manual")
@@ -624,7 +664,7 @@ SCREENSHOT_GROUPS={
     "sync": ("reminders","reminders-water","reminders-workout","sync","nutrition",
              "nutrition-protein-goal","nutrition-monthly","nutrition-monthly-day",
              "nutrition-daily-nutrients","nutrition-meal-detail"),
-    "home": ("home","profile","sleep","timeline","timeline-scale-filter","timeline-nutrition-filter"),
+    "home": ("home","profile","sleep","sleep-history","timeline","timeline-scale-filter","timeline-nutrition-filter"),
 }
 UPGRADE_SCREENSHOTS={"baseline-47-home-empty-dark","baseline-47-water-before-upgrade",
  "baseline-47-history-before-upgrade","personal-before","history-real-before-demo",
