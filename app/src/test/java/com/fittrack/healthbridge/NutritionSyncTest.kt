@@ -48,6 +48,18 @@ class NutritionSyncTest {
   assertFalse(NutritionImport.matchesOrigin(snap,"other"))
   assertFalse(NutritionImport.matchesOrigin(snap,null))
  }
+ @Test fun progressRequiresCompleteDataAndConfiguredPositiveTarget(){
+  val incomplete=NutritionImport.totals(listOf(item("a",snap,10.0),item("b",snap,null)))
+  assertNull(NutritionImport.targetProgress(incomplete["protein"],130.0))
+  assertNull(NutritionImport.targetProgress(75.0,null))
+  assertNull(NutritionImport.targetProgress(75.0,0.0))
+  assertNull(NutritionImport.targetProgress(-1.0,130.0))
+  assertNull(NutritionImport.targetProgress(Double.NaN,130.0))
+  assertNull(NutritionImport.targetProgress(75.0,Double.POSITIVE_INFINITY))
+  assertEquals(0,NutritionImport.targetProgress(0.0,130.0))
+  assertEquals(78,NutritionImport.targetProgress(102.0,130.0))
+  assertEquals(100,NutritionImport.targetProgress(160.0,130.0))
+ }
  @Test fun manualEntriesDoNotSupplementOrOverwriteImports(){
   assertEquals(0.0,NutritionImport.displayedValue(0.0,listOf(7.0),true)!!,0.0)
   assertNull(NutritionImport.displayedValue(null,listOf(7.0),true))

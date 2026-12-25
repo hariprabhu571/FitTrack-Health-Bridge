@@ -19,10 +19,8 @@ data class SavedComparison(val latest:ScaleEntry,val previous:ScaleEntry?,val ke
 }
 
 fun compareSaved(entries:List<ScaleEntry>,key:String,target:Double?):SavedComparison? {
-    val records=entries.asSequence().filter { e ->
-        e.date!=null && e.metrics["Weight"]?.let{it.isFinite() && it>0}==true &&
-            e.metrics[key]?.let{it.isFinite() && it>0 && (ScaleHistory.units[key]!="%" || it<=100)}==true
-    }.sortedByDescending { it.timestamp }.distinctBy{it.timestamp}.take(2).toList()
+    val records=entries.asSequence().filter { validScaleMetric(it,key)!=null }
+        .sortedByDescending { it.timestamp }.distinctBy{it.timestamp}.take(2).toList()
     val a=records.firstOrNull()?:return null
     val b=records.getOrNull(1)
     var progress=0

@@ -110,6 +110,11 @@ jobs:
     needs: test-and-build
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        suite: [dark, light, upgrade-history]
     permissions:
       contents: read
       actions: read
@@ -119,15 +124,29 @@ jobs:
         with:
           name: fittrack-hb411-debug
           path: apk-for-ui
+      - name: Verify exact signed candidate for every shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=apk-for-ui/release/app-release.apk
+          report=apk-for-ui/release/verification.txt
+          test -s "$candidate"
+          test -s "$report"
+          grep -Fx 'Package: com.fittrack.healthbridge' "$report"
+          grep -q '^Signer certificate SHA-256: ' "$report"
+          hash=$(sed -n 's/^SHA256: //p' "$report")
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$hash" "$candidate" | sha256sum --check
       - uses: actions/download-artifact@v4
+        if: matrix.suite == 'upgrade-history'
         with:
           name: fittrack-hb411-debug
           run-id: 51741069487
           github-token: ${{ github.token }}
           path: baseline-for-ui
       - name: Verify exact upgrade input
+        if: matrix.suite == 'upgrade-history'
         run: |
-          test -s apk-for-ui/release/app-release.apk
           printf '%s  %s\n' '2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48' baseline-for-ui/release/app-release.apk | sha256sum --check
       - name: Enable KVM
         run: |
@@ -143,10 +162,10 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 scripts/capture_ui.py
+          script: python3 scripts/capture_ui.py --suite ${{ matrix.suite }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fittrack-ui-screenshots
+          name: fittrack-ui-screenshots-${{ matrix.suite }}
           path: ui-screenshots/
           if-no-files-found: warn

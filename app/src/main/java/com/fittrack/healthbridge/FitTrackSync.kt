@@ -336,6 +336,12 @@ object NutritionImport {
  fun displayedValue(imported:Double?,manualMealValues:List<Double?>,hasRecords:Boolean):Double?=
   if(hasRecords || imported!=null)imported?.takeIf { it.isFinite() && it>=0 } else completeTotal(manualMealValues)
 
+ /** A goal is a user setting, not an inferred nutrient target. Unknown totals have no progress. */
+ fun targetProgress(value:Double?,target:Double?):Int? {
+  if(value==null || !value.isFinite() || value<0 || target==null || !target.isFinite() || target<=0)return null
+  return (value/target*100).coerceIn(0.0,100.0).toInt()
+ }
+
  /** Keep older cached records, but do not present a different origin as a selected writer. */
  fun matchesOrigin(preferred:String?,origin:String?):Boolean = preferred.isNullOrBlank() || preferred==origin
  fun cachedValue(day:JSONObject?,key:String,preferred:String?):Double? {

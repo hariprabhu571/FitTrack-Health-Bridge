@@ -443,13 +443,17 @@ class MainActivity : ComponentActivity(), DemoSession {
         shortcuts.addView(action("Tape measurements"){launch(BodyMeasurementsActivity::class.java)},LinearLayout.LayoutParams(0,-2,1f))
         add(content,shortcuts,8)
         if(entries.isNotEmpty()){
-            caption(content,"Composition estimates · Tap a value for its history")
-            val points=series("Weight",7)
-            if(points.size>1)card{
+            caption(content,"Composition estimates · Tap a value for reading details")
+            val points=scaleDailySeries(entries,"Weight",LocalDate.now(),7)
+            if(points.isNotEmpty())card{
                 addView(label("Weight · 7 days",17f,bold=true))
-                addView(Trend(points),LinearLayout.LayoutParams(-1,dp(126)))
+                if(points.size>1){
+                    addView(label(comparison(points,"kg"),19f,bold=true))
+                    addView(Trend(points),LinearLayout.LayoutParams(-1,dp(126)))
+                }else caption(this,"One recorded day · "+number(points.single().second,2)+" kg")
+                caption(this,(if(demoSession)"Sample HB-411" else "HB-411")+" · ${points.size} of 7 recorded days")
             }
-            button("View trends") { metric="Weight";open("Analytics") }
+            button("View trends") { weightSource=0;range=7;metric="Weight";open("Analytics") }
         }
     }
     private fun primary(t:String,click:()->Unit) {
@@ -611,7 +615,9 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(hasImported || localMeals.isNotEmpty()){
             val layout=row()
             val circle=FrameLayout(this)
-            if(goal!=null && energy!=null)circle.addView(FitTrackUi.Ring(this,(energy/goal*100).toInt().coerceIn(0,100)),FrameLayout.LayoutParams(-1,-1))
+            NutritionImport.targetProgress(energy,goal)?.let{percent->
+                circle.addView(FitTrackUi.Ring(this,percent),FrameLayout.LayoutParams(-1,-1))
+            }
             val center=col().apply{
                 gravity=Gravity.CENTER
                 addView(uiText("Energy",12f,true).apply{gravity=Gravity.CENTER})
@@ -627,6 +633,19 @@ class MainActivity : ComponentActivity(), DemoSession {
                 val textBox=col()
                 textBox.addView(uiText(title,13f,true))
                 textBox.addView(uiText(if(value==null)"—" else number(value,1)+" g",16f,bold=true))
+                // Protein is the only configurable macro goal in Goals & Plan. Do not
+                // infer carbohydrate/fat targets or show progress from incomplete meals.
+                val macroGoal=if(key=="protein")data.target(key) else null
+                if(macroGoal!=null)add(textBox,uiText("Target "+number(macroGoal,1)+" g",11f,true))
+                NutritionImport.targetProgress(value,macroGoal)?.let{percent->
+                    val progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
+                        isIndeterminate=false;max=100;this.progress=percent
+                        progressTintList=android.content.res.ColorStateList.valueOf(palette.accent)
+                        progressBackgroundTintList=android.content.res.ColorStateList.valueOf(palette.divider)
+                        contentDescription="$title target progress: $percent percent"
+                    }
+                    textBox.addView(progress,LinearLayout.LayoutParams(-1,dp(8)).apply{topMargin=dp(4)})
+                }
                 line.addView(textBox,LinearLayout.LayoutParams(0,-2,1f));add(macros,line,7)
             }
             if(resources.configuration.run{screenWidthDp<350 || fontScale>1.2f}){
@@ -712,8 +731,8 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private val analyticKeys=linkedMapOf("Manual weight" to "manualWeight","Health Connect weight" to "weight","Health Connect body fat" to "bodyFat","Exercise (minutes)" to "exerciseMinutes","Steps" to "steps","Calories" to "calories","Protein intake" to "protein","Sleep" to "sleepHours","Water intake (L)" to "water")
     private fun series(name:String,days:Int):List<Pair<LocalDate,Double>> {
-        val now=LocalDate.now(); val min=now.minusDays(days.toLong()-1)
-        if(name in ScaleHistory.units) return ScaleHistory.read(this).filter{it.date?.let{d->!d.isBefore(min)&&!d.isAfter(now)}==true}.groupBy{it.date!!}.mapNotNull{(d,es)->es.firstNotNullOfOrNull{it.metrics[name]}?.let { d to it }}.sortedBy { it.first }
+        val now=LocalDate.now()
+        if(name in ScaleHistory.units) return scaleDailySeries(ScaleHistory.read(this),name,now,days)
         val key=analyticKeys[name] ?: return emptyList()
         return (days-1 downTo 0).mapNotNull { offset -> val d=now.minusDays(offset.toLong());daily(d,key)?.let { d to it } }
     }
@@ -822,7 +841,35 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun goals() {
         val goalPrefs=getSharedPreferences("fittrack_goals",MODE_PRIVATE)
-        card { addView(label("Weight target",18f,bold=true)); val target=goalPrefs.getFloat("target",0f).takeIf{it>0};val current=ScaleHistory.read(this@MainActivity).firstOrNull()?.metrics?.get("Weight");caption(this,if(target!=null) "${number(target.toDouble())} kg · latest ${number(current)} kg" else "No target set");link(this,"Set target") { valueDialog("Weight target (kg)",target?.toString().orEmpty()) { n-> if(n in 25.0..350.0){goalPrefs.edit().putFloat("target",n.toFloat()).putFloat("start",(current?:0.0).toFloat()).apply();render()}else toast("Enter a valid weight") } } }
+        card {
+            addView(label("Weight target",18f,bold=true))
+            val target=goalPrefs.getFloat("target",0f).toDouble().takeIf{it.isFinite()&&it>0}
+            val start=goalPrefs.getFloat("start",0f).toDouble().takeIf{it.isFinite()&&it>0}
+            val history=ScaleHistory.read(this@MainActivity).filter{it.date?.isAfter(LocalDate.now())==false}
+            val current=compareSaved(history,"Weight",null)?.value
+            caption(this,if(target!=null) "${number(target)} kg · latest ${number(current)} kg" else "No target set")
+            val weightProgress=recordedWeightProgress(start,current,target)
+            if(weightProgress!=null){
+                caption(this,"Start ${number(start)} kg · ${number(weightProgress.remainingKg)} kg from target")
+                addView(uiText("Distance reduced · ${weightProgress.percent}%",15f,bold=true))
+                addView(ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply{
+                    progressTintList=android.content.res.ColorStateList.valueOf(palette.accent);max=100;progress=weightProgress.percent
+                })
+                if(weightProgress.furtherAway)caption(this,"Current weight is further from the target than the starting weight.")
+            }else if(target!=null && start!=null && current!=null){
+                caption(this,"Starting weight matched the target · ${number(kotlin.math.abs(current-target))} kg from target")
+            }else if(target!=null)caption(this,"A recorded starting and current weight are needed for progress.")
+            link(this,"Set target"){
+                valueDialog("Weight target (kg)",target?.toString().orEmpty()){n->
+                    if(n in 25.0..350.0){
+                        goalPrefs.edit().putFloat("target",n.toFloat()).apply{
+                            if(current!=null)putFloat("start",current.toFloat()) else remove("start")
+                        }.apply()
+                        render()
+                    }else toast("Enter a valid weight")
+                }
+            }
+        }
         listOf("steps" to "Steps","calories" to "Energy (kcal)","protein" to "Protein (g)","sleepHours" to "Sleep (hours)","water" to "Water (L)").forEach { (key,title)->card { addView(label(title,18f,bold=true)); val v=daily(LocalDate.now(),key);val target=data.target(key);caption(this,"Today ${number(v)} · Target ${number(target)}"); if(v!=null && target!=null)addView(ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply{progressTintList=android.content.res.ColorStateList.valueOf(palette.accent);max=100;progress=(v/target*100).toInt().coerceIn(0,100)}); link(this,"Set target"){valueDialog("$title target",target?.toString().orEmpty()){n->if(n>0){data.set("goal_"+key,n.toString());render()}else toast("Target must be positive")}} } }
     }
     private fun reports() {
@@ -915,8 +962,8 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun reminders() {
         val sample=Demo.enabled(this)
-        val names=listOf("Weigh-in","Habit check","Meal logging","Sleep log")
-        val icons=listOf("measure","check","nutrition","sleep")
+        val names=listOf("Weigh-in","Habit check","Meal logging","Sleep log","Water","Workout")
+        val icons=listOf("measure","check","nutrition","sleep","water","steps")
         if(sample)caption(content,"Demo reminders are examples. No notifications will be scheduled.")
         val panel=uiCard()
         names.forEachIndexed{i,name->
@@ -987,6 +1034,32 @@ class MainActivity : ComponentActivity(), DemoSession {
         menuRow(sources,"measure","HB-411",ScaleHistory.read(this).firstOrNull()?.let{"Saved "+it.timestamp}?:"No saved readings"){open("Measure")}
         add(content,sources,10)
         if(!demoSession){
+            // Show writers from actual cached records rather than presumed app connections.
+            val cache=daysJson()
+            val today=LocalDate.now()
+            val recentDays=cache.keys().asSequence().mapNotNull{runCatching{LocalDate.parse(it)}.getOrNull()}
+                .filter{!it.isAfter(today)&&!it.isBefore(today.minusDays(29))}.sortedDescending().toList()
+            val domains=listOf("steps" to "Steps","sleepHours" to "Sleep","exerciseMinutes" to "Exercise",
+                "weight" to "Weight","bodyFat" to "Body fat","water" to "Water")
+            val observed=domains.mapNotNull{(key,title)->
+                recentDays.firstNotNullOfOrNull{date->
+                    val record=cache.optJSONObject(date.toString()) ?: return@firstNotNullOfOrNull null
+                    val raw=record.optString(key+"Source").trim()
+                    if(raw.isBlank() || !record.optDouble(key).let{it.isFinite()&&it>=0})null
+                    else Triple(title,date,raw)
+                }
+            }
+            if(observed.isNotEmpty())card{
+                addView(label("Recorded Health Connect sources",16f,bold=true))
+                observed.forEach{(title,date,raw)->
+                    val names=raw.split(',').map{it.trim()}.filter{it.isNotEmpty()}
+                        .map{writerName(it,true)}.distinct().joinToString(", ")
+                    addView(uiText(title+" · "+names,14f,bold=true))
+                    caption(this,date.format(DateTimeFormatter.ofPattern("d MMM yyyy")))
+                }
+                caption(this,"Latest cached day for each metric · not live connection status")
+            }
+            caption(content,"Steps use Health Connect's system priority. Choose a food writer in Nutrition sources or a weight series in Analytics.")
             heading("Food tracker setup")
             caption(content,"In Health Connect, check which apps can write nutrition. If SnapCalorie appears, allow writing there and reading in FitTrack.")
             button("Nutrition sources"){nutritionSources()}

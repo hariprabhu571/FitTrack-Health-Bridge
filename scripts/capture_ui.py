@@ -2,7 +2,9 @@
 """Exercise the signed release through visible controls on a disposable emulator."""
 
 
+import argparse
 import datetime
+import hashlib
 import pathlib
 import tempfile
 import re
@@ -25,9 +27,11 @@ def focused():
 
 def wait_ui():
     for attempt in range(12):
-        time.sleep(.45 if attempt==0 else 2)
-        shell("cmd statusbar collapse")
-        shell("wm dismiss-keyguard")
+        time.sleep(.25 if attempt==0 else 2)
+        # Known foreground makes repeated overlay-dismissal shell calls redundant.
+        if not focused():
+            shell("cmd statusbar collapse")
+            shell("wm dismiss-keyguard")
         path="/sdcard/fittrack-ui.xml"
         shell("rm -f "+path)
         try:
@@ -102,6 +106,17 @@ def choose(root,label):
     require(root,label)
     raise AssertionError("Missing exact control "+label)
 
+def scroll_until(root,text,up=False,attempts=6):
+    """Find an assertion in successive visible hierarchies without tapping it."""
+    for _ in range(attempts+1):
+        if any(text.casefold() in ((n.get("text") or "")+" "+(n.get("content-desc") or "")).casefold()
+               for n in root.iter("node")):
+            return root
+        shell("input swipe 510 530 510 1770 390" if up else "input swipe 510 1770 510 530 390")
+        root=wait_ui()
+    require(root,text)
+    return root
+
 def open_history(root):
     return choose(choose(choose(root,"Measure"),"Measure now"),"Measurement history")
 
@@ -114,7 +129,7 @@ def assert_history_controls(root,demo):
             tap_node(n)
             time.sleep(.3)
             assert focused(), label+" opened an external activity in demo"
-    return wait_ui()
+    return wait_ui() if demo else root
 
 def wait_document_ui():
     """Only called when a real history operation should open Android's file picker."""
@@ -148,10 +163,9 @@ def picker_downloads(root):
     tap_node(downloads)
     return wait_document_ui()
 
-def test_real_history(root):
-    """Import synthetic fixture through Android UI, then prove demo cannot export it."""
+def import_history_fixture(root):
+    """Seed actual scale history with synthetic, intentionally duplicated rows on build 44."""
     name="fittrack-history-test-input.txt"
-    output="fittrack-hb411-history.txt"
     today=datetime.date.today()
     lines=[
         f"{today-datetime.timedelta(days=1)} 06:30:00 | 83.25 kg",
@@ -163,8 +177,6 @@ def test_real_history(root):
         fixture.write_text(expected+"\n"+lines[0]+"\n",encoding="utf-8")
         shell("mkdir -p /sdcard/Download")
         adb("push",str(fixture),"/sdcard/Download/"+name)
-    # Keep test output confined to the disposable emulator, never actual phone data.
-    shell("rm -f /sdcard/Download/"+output)
     root=open_history(root)
     require(root,"No saved measurements yet")
     root=assert_history_controls(root,demo=False)
@@ -178,25 +190,17 @@ def test_real_history(root):
     tap_node(file_node)
     root=wait_ui()
     require(root,"83.25 kg")
-    shot("history-real-before-demo",root)
+    shot("baseline-44-history-before-upgrade",root)
+    return root,expected
 
-    root=choose(choose(root,"Profile"),"Settings")
-    root=choose(root,"Start demo")
-    root=open_history(root)
-    require(root,"Sample weight measurements")
-    root=assert_history_controls(root,demo=True)
-    require(root,"90.00 kg")
-    assert not any(n.get("text") in ("83.25 kg","83.75 kg") for n in root.iter("node"))
-    root=choose(root,"Exit demo")
-    root=open_history(root)
-    require(root,"83.25 kg")
+def export_history_fixture(root,expected):
+    """Verify the upgraded, undisturbed actual history through Android's document picker."""
+    output="fittrack-hb411-history.txt"
+    # This is only a known test output path on the disposable emulator.
+    shell("rm -f /sdcard/Download/"+output)
     root=assert_history_controls(root,demo=False)
-    shot("history-real-after-demo",root)
-
     tap_node(require(root,"Export history to file"))
-    picker=wait_document_ui()
-    # Navigate to the predictable shared Downloads directory explicitly.
-    picker=picker_downloads(picker)
+    picker=picker_downloads(wait_document_ui())
     require(picker,output)
     save=doc_node(picker,"Save")
     assert save is not None,"Missing picker Save control"
@@ -206,6 +210,17 @@ def test_real_history(root):
     assert actual==expected,"Export does not contain the exact deduplicated personal fixture"
     shot("history-real-exported",root)
     return root
+
+def save_water(root,amount):
+    root=choose(choose(root,"Quick add"),"Water")
+    tap(root,"Water (L)");time.sleep(.5)
+    shell("input text "+amount);time.sleep(.5)
+    if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
+    root=wait_ui();require(root,amount)
+    root=choose(root,"Save entry")
+    root=scroll_until(root,"Manual entries")
+    require(root,"Manual entries")
+    return scroll_until(root,amount+"0 L" if amount=="0.5" else amount+" L")
 
 def wait_body_model(root):
     """Require the interactive GLSurfaceView, not merely the surrounding controls."""
@@ -247,6 +262,11 @@ def tour(root,theme):
     capture("measure","Latest saved")
     require(root,"↓ −0.40 kg")
     require(root,"↓ −0.1")
+    root=scroll_until(root,"Weight · 7 days")
+    capture("measure-weight-7-days","Weight · 7 days")
+    root=scroll_until(root,"Sample HB-411 · 7 of 7 recorded days")
+    capture("measure-weight-7-days-coverage","Sample HB-411 · 7 of 7 recorded days")
+    root=scroll_until(root,"Measure now",up=True)
     go("Measure now")
     capture("live","Ready to measure")
     require(root,"90.00 kg")
@@ -309,13 +329,8 @@ def tour(root,theme):
             go("Nutrition sources");capture("writers","Sample records only");back()
             go("Enter manually")
         capture(slug,"Save entry")
-        if theme=="dark" and title=="Water":
-            tap(root,"Water (L)");time.sleep(1)
-            shell("input text 0.5");time.sleep(.5)
-            if "mInputShown=true" in shell("dumpsys input_method"): shell("input keyevent BACK")
-            root=wait_ui();require(root,"0.5")
-            go("Save entry");require(root,"Manual entries");shell("input swipe 500 1650 500 850 350");root=wait_ui();capture("water-saved","0.50 L")
-        else:back()
+        # The save-and-isolation assertion is in the independent upgrade-history shard.
+        back()
         if title=="Meal":back()
     go("Tape measurement");capture("tape","Waist")
     back();go("Scale reading");require(root,"Ready to measure");back();go("Habit");capture("habits","Add habit")
@@ -329,34 +344,44 @@ def tour(root,theme):
     go("Manual");capture("manual-chart","Manual");go("HB-411")
     go("Weekly / monthly reports");capture("reports","Weekly");go("Weekly");capture("weekly","Last 7 days");back()
     go("Insights");capture("insights","Weight trend");back()
-    go("Goals & plan");capture("goals","Weight target");go("Set target");capture("target","Save");back();back()
+    go("Goals & plan");capture("goals","Weight target")
+    root=scroll_until(root,"Distance reduced · 25%");capture("goals-weight-progress","Distance reduced · 25%")
+    root=scroll_until(root,"Set target",up=True)
+    go("Set target");capture("target","Save");back();back()
     go("Profile");go("My profile");capture("display-name","Display name");back();go("Settings");capture("settings","Appearance")
     shell("input swipe 500 1690 500 800 350");root=wait_ui();capture("privacy","Restore scale")
     go("Advanced scale diagnostics");capture("advanced","Scan 12 seconds");back()
     shell("input swipe 500 700 500 1750 350");root=wait_ui()
-    go("Reminders");capture("reminders","Weigh-in");back()
+    go("Reminders");capture("reminders","Weigh-in")
+    root=scroll_until(root,"Water");capture("reminders-water","Water")
+    root=scroll_until(root,"Workout");capture("reminders-workout","Workout");back()
     go("Sync permissions");capture("sync","Health Connect")
     go("Nutrition");capture("nutrition","Energy")
+    require(root,"Protein")
+    root=scroll_until(root,"Protein target progress: 78 percent")
+    capture("nutrition-protein-goal","Protein target progress: 78 percent")
+    require(root,"Target 130.0 g")
     go("Home")
     tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Sleep,"))
     tap_node(tile);root=wait_ui();capture("sleep","Last 7 nights")
     go("Home");shell("input swipe 500 1600 500 700 300");root=wait_ui();go("Daily timeline");capture("timeline","Timeline")
     return root
 
-if __name__ == "__main__":
+def candidate_input():
     apk=pathlib.Path("apk-for-ui/release/app-release.apk")
-    baseline=pathlib.Path("baseline-for-ui/release/app-release.apk")
+    report=pathlib.Path("apk-for-ui/release/verification.txt")
+    assert apk.is_file() and report.is_file(),"Signed release or verification report missing"
+    verified=report.read_text(encoding="utf-8")
+    digest=hashlib.sha256(apk.read_bytes()).hexdigest()
+    assert f"SHA256: {digest}" in verified,"Candidate differs from package verified by build job"
+    assert f"Package: {PACKAGE}" in verified and "Signer certificate SHA-256:" in verified
+    version=re.search(r"Version code: (\d+) \(upgrade baseline: 44\)",verified)
+    assert version and int(version.group(1))>44,"Candidate version not verified as newer than baseline"
+    print("Signed candidate APK SHA256",digest,"version",version.group(1),flush=True)
+    return apk,int(version.group(1))
+
+def configure_emulator():
     assert shell("getprop ro.kernel.qemu").strip()=="1"
-    assert apk.is_file() and baseline.is_file(),"Signed release or upgrade baseline missing"
-    import hashlib
-    baseline_sha=hashlib.sha256(baseline.read_bytes()).hexdigest()
-    candidate_sha=hashlib.sha256(apk.read_bytes()).hexdigest()
-    assert baseline_sha=="2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48","Wrong upgrade baseline"
-    assert candidate_sha!=baseline_sha,"Candidate is not a distinct signed build"
-    print("Signed build 44 baseline SHA256",baseline_sha,flush=True)
-    print("Signed candidate APK SHA256",candidate_sha,flush=True)
-    adb("install","-r",str(baseline))
-    assert installed_version()==44,"Build 44 was not installed"
     shell("cmd uimode night yes")
     # Screenshot dimensions roughly match a modern 393dp phone.
     shell("wm size 1080x2340");shell("wm density 440")
@@ -366,55 +391,105 @@ if __name__ == "__main__":
     shell("settings put global animator_duration_scale 0")
     shell("cmd statusbar collapse");shell("wm dismiss-keyguard")
 
-    # Seed the upgrade fixture through the *previous signed release* UI.
-    root=start();require(root,"No score");shot("baseline-44-home-empty-dark",root)
-    root=choose(choose(root,"Quick add"),"Water")
-    tap(root,"Water (L)");time.sleep(1);shell("input text 0.75");time.sleep(.5)
-    if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
-    root=choose(wait_ui(),"Save entry")
-    shell("input swipe 500 1650 500 850 350");root=wait_ui()
-    require(root,"0.75 L");shot("baseline-44-water-before-upgrade",root)
-
-    # Never uninstall or clear data. Verify the distinct candidate after in-place upgrade.
-    shell("am force-stop "+PACKAGE)
+def install_candidate(apk,version):
     adb("install","-r",str(apk))
-    candidate_version=installed_version()
-    assert candidate_version>44,"Candidate did not upgrade the installed build 44"
-    print("Upgraded signed build 44 to",candidate_version,flush=True)
-    root=start();shot("home-empty-dark",root);require(root,"No score")
+    assert installed_version()==version,"Installed candidate differs from verified version"
+
+def assert_candidate_empty(root):
+    shot("home-empty-dark",root);require(root,"No score")
     root=choose(root,"Measure");shot("measure-empty-dark",root);require(root,"No saved measurements")
     assert not any("↓" in n.get("text","") or "↑" in n.get("text","") for n in root.iter("node"))
     root=choose(choose(root,"Quick add"),"Meal")
     time.sleep(2);root=wait_ui()
     shot("nutrition-real",root);require(root,"No meals for this day")
     root=choose(root,"Nutrition sources");shot("sources-real",root);require(root,"Allow nutrition access")
-    shell("input keyevent BACK");root=wait_ui()
-    # Candidate-only UI checks: the original baseline water record must still be present.
-    root=choose(root,"Quick add")
-    shell("input swipe 500 1650 500 850 350");root=wait_ui()
+    shell("input keyevent BACK")
+    return wait_ui()
+
+def enter_demo(root):
+    root=choose(choose(root,"Profile"),"Settings")
+    return choose(root,"Start demo")
+
+def assert_demo_home_profile(root,theme):
+    shot("home-"+theme,root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"7h 20m");require(root,"Today's habits")
+    root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"Alex Morgan");require(root,"My progress");require(root,"90.0 kg");require(root,"-3.4 kg")
+    root=choose(root,"Home");require(root,"Daily habit consistency")
+    return root
+
+def theme_suite(apk,version,theme):
+    install_candidate(apk,version)
+    root=start()
+    if theme=="dark":
+        root=assert_candidate_empty(root)
+        root=choose(choose(root,"Profile"),"Settings")
+        root=choose(root,"Dark");root=choose(root,"Start demo")
+    else:
+        root=enter_demo(root)
+        root=choose(choose(root,"Profile"),"Settings")
+        root=choose(root,"Light")
+        shot("settings-light-before-reinstall",root)
+        # Test same APK reinstallation and explicit light-theme persistence in this shard.
+        shell("am force-stop "+PACKAGE)
+        install_candidate(apk,version)
+        root=start();require(root,"Daily habit consistency")
+        root=choose(choose(root,"Profile"),"Settings")
+        require(root,"End demo")
+        assert any("Light" in (n.get("text"),n.get("content-desc")) and n.get("selected")=="true"
+                   for n in root.iter("node")),"Light appearance did not persist after reinstall"
+        shot("settings-light-after-reinstall",root)
+        root=choose(root,"Home")
+    root=assert_demo_home_profile(root,theme)
+    root=tour(root,theme)
+    root=choose(root,"Exit demo");require(root,"No score")
+    root=choose(root,"Measure");require(root,"No saved measurements")
+    if theme=="dark":
+        shell("am force-stop "+PACKAGE);shell("wm size 900x1900");shell("settings put system font_scale 1.2")
+        root=start();root=choose(root,"Quick add");shot("quick-small",root);require(root,"Meal")
+
+def upgrade_history_suite(apk,version):
+    baseline=pathlib.Path("baseline-for-ui/release/app-release.apk")
+    assert baseline.is_file(),"Signed upgrade baseline missing"
+    baseline_sha=hashlib.sha256(baseline.read_bytes()).hexdigest()
+    assert baseline_sha=="2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48","Wrong upgrade baseline"
+    print("Signed build 44 baseline SHA256",baseline_sha,flush=True)
+    adb("install","-r",str(baseline))
+    assert installed_version()==44,"Build 44 was not installed"
+    root=start();require(root,"No score");shot("baseline-44-home-empty-dark",root)
+    root=save_water(root,"0.75");require(root,"0.75 L");shot("baseline-44-water-before-upgrade",root)
+    root,expected=import_history_fixture(root)
+    # No uninstall or data clear: both independent record stores must survive the upgrade.
+    shell("am force-stop "+PACKAGE)
+    install_candidate(apk,version)
+    root=start();root=choose(root,"Quick add");root=scroll_until(root,"0.75 L")
     require(root,"0.75 L")
     assert sum(n.get("text")=="0.75 L" for n in root.iter("node"))==1,"Upgrade duplicated the baseline water record"
     shot("personal-before",root)
-    print("Signed upgrade preserved the original water entry",flush=True)
-    root=choose(choose(root,"Profile"),"Settings")
-    root=choose(root,"Dark");root=choose(root,"Start demo")
-    for theme in ["dark","light"]:
-        if theme=="light":
-            shell("am force-stop "+PACKAGE)
-            adb("install","-r",str(apk))
-            root=start()
-            root=choose(choose(root,"Profile"),"Settings")
-            root=choose(root,"Light");root=choose(root,"Home")
-        shot("home-"+theme,root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"7h 20m");require(root,"Today's habits")
-        root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"Alex Morgan");require(root,"My progress");require(root,"90.0 kg");require(root,"-3.4 kg")
-        root=choose(root,"Home");require(root,"Daily habit consistency")
-        root=tour(root,theme)
-    root=choose(root,"Exit demo");require(root,"No score")
-    root=choose(root,"Measure");require(root,"No saved measurements")
-    root=choose(root,"Quick add");shell("input swipe 500 1650 500 850 350");root=wait_ui()
-    require(root,"0.75 L");shot("personal-after",root)
+    root=open_history(root);require(root,"83.25 kg");shot("history-real-before-demo",root)
+    print("Signed upgrade preserved original water and scale history",flush=True)
+
+    root=enter_demo(root)
+    root=save_water(root,"0.5");require(root,"0.50 L");shot("water-saved-dark",root)
+    assert not any(n.get("text")=="0.75 L" for n in root.iter("node")),"Actual water mixed into demo"
+    root=open_history(root);require(root,"Sample weight measurements")
+    root=assert_history_controls(root,demo=True);require(root,"90.00 kg")
+    assert not any(n.get("text") in ("83.25 kg","83.75 kg") for n in root.iter("node"))
+    shot("history-demo-isolated-dark",root)
+    root=choose(root,"Exit demo");root=choose(root,"Quick add")
+    root=scroll_until(root,"0.75 L");require(root,"0.75 L");shot("personal-after",root)
     assert not any("0.50 L" in n.get("text","") for n in root.iter("node"))
-    root=test_real_history(root)
-    shell("am force-stop "+PACKAGE);shell("wm size 900x1900");shell("settings put system font_scale 1.2")
-    root=start();root=choose(root,"Quick add");shot("quick-small",root);require(root,"Meal")
-    print("Signed smoke test passed: sample and personal records stayed separate.")
+    root=open_history(root);require(root,"83.25 kg")
+    root=assert_history_controls(root,demo=False);shot("history-real-after-demo",root)
+    export_history_fixture(root,expected)
+    print("Signed upgrade and demo isolation passed: exact history export and original water preserved.",flush=True)
+
+if __name__ == "__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite",required=True,choices=("dark","light","upgrade-history"))
+    suite=parser.parse_args().suite
+    apk,version=candidate_input()
+    configure_emulator()
+    if suite=="upgrade-history":
+        upgrade_history_suite(apk,version)
+    else:
+        theme_suite(apk,version,suite)
+    print("Signed smoke shard passed:",suite,flush=True)
