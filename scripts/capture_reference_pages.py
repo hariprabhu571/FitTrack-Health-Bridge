@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture only the 24 approved dark visual states on a flat normalized AVD.
+"""Capture retained approved dark visual states on a flat normalized AVD.
 
 This is additional real signed-APK evidence, not a substitute for any of
 capture_ui.py's functional, security, light-theme, or upgrade assertions.
@@ -22,7 +22,7 @@ GROUPS = {
     "activity": ("08","09","14"),
     "nutrition": ("10","11","12"),
     "body-profile": ("13","19","23"),
-    "progress": ("16","17","18"),
+    "progress": ("16","17"), # Insights removed at the user’s request; the old 24-screen comparator remains unchanged.
     "settings": ("20","21","22"),
 }
 
@@ -95,8 +95,6 @@ def capture_page(page, manifest):
         profile("Goals & plan");expected=["Weight target","28 percent"]
     elif page=="17":
         profile("Reports");go("Weekly");expected=["Weekly highlights","Last 7 days"]
-    elif page=="18":
-        home_tile("Steps");go("Insights");expected=["Your insights","Weight trend"]
     elif page=="19":
         go("Profile");expected=["FitTrack User","Edit profile"]
     elif page=="20":
@@ -109,6 +107,10 @@ def capture_page(page, manifest):
         profile("Edit profile");expected=["Edit profile","Display name","Age (years)","Height (cm)","Sex","Save profile"]
     elif page=="24":
         go("Measure");go("Add manual weight");expected=["Manual Weight Entry","Weight (kg)","89.2","Save entry"]
+    elif page=="steps-history":
+        home_tile("Steps");expected=["Steps trend","8,420 steps","Daily step history","Open reports"]
+    elif page=="calories-history":
+        home_tile("Calories");expected=["Calories trend","920 kcal","Daily calorie history","Open reports"]
     else:
         raise ValueError(page)
     # Capture the first actual target viewport before scrolling. If semantic

@@ -120,7 +120,8 @@ def tap_node(n):
     shell("input tap %d %d"%((x1+x2)//2,(y1+y2)//2))
 def shot(name, root):
     page=name.split("-")[0].title()
-    if page in ('Home','Profile','Measure','Timeline') and not any(n.get("content-desc")==page and n.get("selected")=="true"
+    selected_page="Home" if page=="Timeline" else page
+    if page in ('Home','Profile','Measure','Timeline','Habits') and not any(n.get("content-desc")==selected_page and n.get("selected")=="true"
                for n in root.iter("node")):
         raise AssertionError("Incorrect navigation selection for "+name)
     if not focused(): raise AssertionError("Overlay before "+name)
@@ -165,7 +166,7 @@ def open_history(root,baseline=False):
     return choose(root,"Scale history import / export")
 
 def choose_timeline_source(root,label):
-    root=choose(root,"Timeline")
+    root=choose(choose(root,"Home"),"Daily timeline")
     root=scroll_until(root,"Source filter")
     root=choose(root,"Source filter")
     root=choose(root,label)
@@ -174,7 +175,7 @@ def choose_timeline_source(root,label):
 def open_manual_entries(root,baseline=False):
     if baseline:
         return choose(choose(root,"Quick add"),"Manual entries")
-    root=choose(root,"Timeline")
+    root=choose(choose(root,"Home"),"Daily timeline")
     root=scroll_until(root,"Source filter")
     return choose(choose(root,"Source filter"),"Manual entries")
 
@@ -556,13 +557,25 @@ def tour(root,theme,section="full"):
         go("Body fat");require(root,"Body fat · 30 days");scroll_selected("Body fat")
         require(root,"24.8 %")
         go("Scale weight");scroll_selected("Scale weight");selected("Scale weight")
-        # Generic Analytics still exists as a child of Home's non-scale metric tiles.
+        # Home now opens dedicated metric history; both history routes and the report shortcut are tested.
         go("Home")
         tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Steps,"))
         tap_node(tile);root=wait_ui()
-        capture("analytics-generic","Steps trend")
-        go("Weekly / monthly reports");capture("reports","Weekly");go("Weekly");capture("weekly","Last 7 days");back()
-        go("Insights");capture("insights","Weight trend");back()
+        capture("steps-history","Steps trend");require(root,"Today's steps");require(root,"8,420 steps")
+        root=scroll_until(root,"Daily step history");require(root,"Daily step history")
+        root=scroll_until(root,"8,420 steps");require(root,"8,420 steps")
+        root=scroll_until(root,"30 days",up=True);go("30 days");require(root,"Last 30 days");go("7 days")
+        go("Select metric, Steps");go("Calories")
+        capture("calories-history","Calories trend");require(root,"Today's calories");require(root,"920 kcal")
+        root=scroll_until(root,"Daily calorie history");require(root,"Daily calorie history")
+        root=scroll_until(root,"Open reports",up=True);go("Open reports");capture("reports","Weekly")
+        go("Weekly");capture("weekly","Last 7 days")
+        for title in ("Weight Trend","Steps Trend","Protein Trend","Calories Trend","Water Trend","Sleep Trend"):
+            root=scroll_until(root,title);require(root,title)
+        root=scroll_until(root,"Monthly",up=True);go("Monthly");capture("monthly-report","Last 30 days")
+        for title in ("Weight Trend","Steps Trend","Protein Trend","Calories Trend","Water Trend","Sleep Trend"):
+            root=scroll_until(root,title);require(root,title)
+        go("Profile")
         go("Goals & plan");capture("goals","Weight target")
         require(root,"28 percent")  # The top progress ring exposes the accessible percentage.
         root=scroll_until(root,"Distance reduced")
@@ -683,9 +696,26 @@ def enter_demo(root):
 
 def assert_demo_home_profile(root,theme):
     shot("home-"+theme,root);require(root,"Daily habit consistency")
-    root=scroll_until(root,"8,420");require(root,"8,420")
-    root=scroll_until(root,"7h 20m");require(root,"7h 20m")
+    require(root,"Open profile")
+    root=choose(root,"Open profile");require(root,"My Profile");require(root,"FitTrack User")
+    root=choose(root,"Home");require(root,"Daily habit consistency")
+    # Verify all six dashboard tiles in order, including the actual demo data and trend.
+    for label in ("Steps, 8,420","Protein, 102","Weight, 89.6 kg","Calories, 920","Sleep, 7h 20m","Water, 1.5"):
+        root=scroll_until(root,label)
+        node=require(root,label)
+        assert (node.get("content-desc") or "").startswith(label), "Dashboard metric card missing: "+label
+        if label.startswith("Weight,"):
+            assert "-0.4%" in node.get("content-desc",""), "Expected actual sample weight percentage"
+        if label.startswith("Calories,"):
+            assert "46% of goal" in node.get("content-desc",""), "Expected actual sample calorie progress"
+    root=scroll_until(root,"7h 20m",up=True);require(root,"7h 20m")
     root=scroll_until(root,"Today's habits");require(root,"Today's habits")
+    root=scroll_until(root,"See all habits");require(root,"See all habits")
+    assert not any((n.get("content-desc") or "").startswith("Completed ") for n in root.iter("node")), "Completed habits must not appear on Home"
+    root=choose(root,"See all habits");require(root,"Daily Habits");require(root,"4/5")
+    assert any(n.get("content-desc")=="Habits" and n.get("selected")=="true" for n in root.iter("node")), "Habits dock tab not selected"
+    root=choose(root,"Home");require(root,"Daily habit consistency")
+    root=choose(root,"Habits");require(root,"Daily Habits")
     root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"FitTrack User")
     root=scroll_until(root,"89.6 kg");require(root,"89.6 kg")
     root=scroll_until(root,"My progress");require(root,"My progress")
@@ -780,7 +810,7 @@ SCREENSHOT_GROUPS={
     "quick": ("quick","meal-import","writers","meal","water","water-entry","workout","workout-entry","sleep-entry","manual-weight","manual-weight-saved"),
     "habits": ("habits","habit-new","habits-week","habits-month","habit-detail","habit-range",
                "habit-selected-day","habit-colors","habit-edit","habit-detail-reference"),
-    "analytics": ("analytics","manual-chart","analytics-generic","reports","weekly","insights",
+    "analytics": ("analytics","manual-chart","steps-history","calories-history","reports","weekly","monthly-report",
                   "goals","goals-weight-progress","target"),
     "profile": ("display-name","scale-profile","profile-saved","settings","privacy","advanced"),
     "sync": ("reminders","reminders-water","reminders-workout","sync","nutrition",

@@ -22,6 +22,7 @@ PROFILES = {
     "large-text": {"size": (1080,2340), "density": 480, "font_scale": 1.2},
 }
 BOUNDS = re.compile(r"^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$")
+READABILITY_GROUPS = {**ref.GROUPS, "home": ref.GROUPS["home"]+("steps-history","calories-history")}
 ORIGINAL_SIGNER = "2ec54489ec93e5ee8cfdd9b9d86b8b2c5a6b0c9129b5708a418cfa01ecc258c3"
 
 
@@ -108,7 +109,7 @@ def configure(profile):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--profile",required=True,choices=PROFILES)
-    p.add_argument("--group",required=True,choices=ref.GROUPS)
+    p.add_argument("--group",required=True,choices=READABILITY_GROUPS)
     args=p.parse_args()
     profile=PROFILES[args.profile]
     ui.OUT=Path("readability-screenshots");ui.OUT.mkdir(exist_ok=True)
@@ -122,11 +123,12 @@ def main():
     root=ui.choose(root,"Dark");root=ui.choose(root,"Start demo")
     ui.require(root,"Exit demo")
     manifest={s["reference"][:2]:s for s in json.loads(Path(__file__).with_name("approved_screen_manifest.json").read_text())["screens"]}
+    manifest.update({name:{"actual": name+".png"} for name in ("steps-history","calories-history")})
     original_shot,original_require,original_scroll=ui.shot,ui.require,ui.scroll_until
     report={"profile":args.profile,"group":args.group,"configuration":config,"version":version,
             "apk_sha256":hashlib.sha256(apk.read_bytes()).hexdigest(),"signer":ORIGINAL_SIGNER,
             "pages":[],"failures":[],"limitations":"XML bounds do not establish actual glyph readability or ellipsis; investigate warnings and real PNGs."}
-    for page in ref.GROUPS[args.group]:
+    for page in READABILITY_GROUPS[args.group]:
         name=Path(manifest[page]["actual"]).stem
         result={"page":page,"target":name,"captures":[],"assertions":[]}
         report["pages"].append(result)
@@ -172,7 +174,7 @@ def main():
     (ui.OUT/"readability-report.json").write_text(json.dumps(report,indent=2)+"\n")
     assert png==xml==expected,"Readability screenshot/XML evidence mismatch"
     assert all(png_size(ui.OUT/(name+".png"))==profile["size"] for name in png),"Incorrect screenshot dimensions"
-    assert all(Path(manifest[p]["actual"]).stem in png for p in ref.GROUPS[args.group]),"Missing first target capture"
+    assert all(Path(manifest[p]["actual"]).stem in png for p in READABILITY_GROUPS[args.group]),"Missing first target capture"
     assert not report["failures"],report["failures"]
     print("Readability evidence captured",len(report["pages"]),"target pages and",len(png),"actual PNG/XML pairs",flush=True)
 

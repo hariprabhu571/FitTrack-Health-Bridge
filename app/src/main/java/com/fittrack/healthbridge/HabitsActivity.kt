@@ -108,7 +108,10 @@ class HabitsActivity : Activity(), DemoSession {
         shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val h = FitTrackHabits.list(this).firstOrNull { it.id == detailId }
         if (h == null) { detailId = null; overview() } else detail(h)
-        FitScreen.insets(this,shell);shell.addView(FitTrackBottomNav.create(this),LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(9);marginEnd=dp(9);topMargin=dp(8)});setContentView(shell)
+        FitScreen.insets(this,shell);shell.addView(FitTrackBottomNav.create(this,"Habits"){page->
+            if(page=="Habits"){detailId=null;showSelectedDay=false;render()}
+            else startActivity(Intent(this,MainActivity::class.java).apply{putExtra(FitTrackBottomNav.DESTINATION,page);addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)})
+        },LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(9);marginEnd=dp(9);topMargin=dp(8)});setContentView(shell)
         if(revealSelectedDay){revealSelectedDay=false;selectedDayPanel?.let{panel->scroll.post{scroll.scrollTo(0,panel.top)}}}
         if (android.animation.ValueAnimator.areAnimatorsEnabled()) FitTrackTheme.fadeIn(content)
     }

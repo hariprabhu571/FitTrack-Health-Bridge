@@ -14,16 +14,17 @@ import android.widget.LinearLayout
 object FitTrackBottomNav {
     const val DESTINATION = "fittrack_ui_destination"
     private data class Item(val title:String,val icon:String)
-    private val items=listOf(Item("Home","home"),Item("Measure","measure"),Item("Quick add","plus"),Item("Timeline","timeline"),Item("Profile","profile"))
-    val tabDestinations=setOf("Home","Measure","Timeline","Profile")
-    val externalDestinations=tabDestinations+setOf("Quick add","Analytics","Nutrition","Log Water","Log Workout","Log Sleep","Habits","Manual entries","Reminders")
+    private val items=listOf(Item("Home","home"),Item("Habits","habitcheck"),Item("Quick add","plus"),Item("Measure","measure"),Item("Profile","profile"))
+    val tabDestinations=setOf("Home","Habits","Measure","Profile")
+    val externalDestinations=tabDestinations+setOf("Quick add","Timeline","Analytics","Nutrition","Log Water","Log Workout","Log Sleep","Habits","Manual entries","Reminders")
     fun quickDestination(action:String):String=when(action){
         "Meal"->"Nutrition";"Water"->"Log Water";"Workout"->"Log Workout";"Sleep"->"Log Sleep";"Habit"->"Habits"
         else->action
     }
     fun defaultCurrent(activity:Activity)=when(activity){
         is BodyModelActivity,is BodyMeasurementsActivity,is BluetoothScanActivity->"Measure"
-        is ProgressDashboardActivity->"Timeline"
+        is HabitsActivity->"Habits"
+        is ProgressDashboardActivity->"Home"
         else->"Home"
     }
     fun create(activity:Activity):LinearLayout=create(activity,defaultCurrent(activity)){page->
