@@ -353,7 +353,7 @@ jobs:
   # Visual acceptance is separate from functional/signed APK checks. It never
   # substitutes design-board images for actual emulator evidence.
   visual-acceptance:
-    needs: [test-and-build, ui-screenshots, reference-screens]
+    needs: [test-and-build, reference-screens]
     if: always() && needs.test-and-build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 8

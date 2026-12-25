@@ -49,7 +49,7 @@ object FitTrackBottomNav {
         val bar=LinearLayout(activity).apply{
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
             clipChildren=false;clipToPadding=false
-            setPadding(dp(2),dp(4),dp(2),dp(4))
+            setPadding(dp(1),dp(4),dp(1),dp(4))
             background=FitTrackUi.round(activity,dock,22,outline)
             minimumHeight=dp(if(refCompact)71 else 75)
         }
@@ -65,11 +65,11 @@ object FitTrackBottomNav {
                     val disc=FrameLayout(activity).apply{
                         background=FitTrackUi.round(activity,p.accent,32,if(dark)Color.rgb(67,100,125) else p.accent).apply{setStroke(dp(2),if(dark)Color.rgb(44,68,86) else p.accent)}
                         elevation=dp(2).toFloat()
-                        addView(FitTrackUi.icon(activity,if(expanded)"nav-close" else "nav-plus",p.background),
+                        addView(FitTrackUi.icon(activity,if(expanded)"nav-close" else "nav-plus",if(dark)Color.rgb(12,22,32) else p.background),
                             FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER))
                     }
-                    addView(disc,LinearLayout.LayoutParams(dp(60),dp(60)).apply{topMargin=dp(-12);bottomMargin=dp(3)})
-                    addView(FitTrackUi.label(activity,"Quick add",11.5f,false,true).apply{
+                    addView(disc,LinearLayout.LayoutParams(dp(60),dp(60)).apply{topMargin=dp(-12);bottomMargin=dp(1)})
+                    addView(FitTrackUi.label(activity,"Quick add",12f,false,true).apply{
                         setTextColor(p.accent);gravity=Gravity.CENTER;isSingleLine=true
                         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     })
@@ -78,15 +78,15 @@ object FitTrackBottomNav {
                         orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                         background=FitTrackUi.ripple(activity,if(selected)selectedFill else Color.TRANSPARENT,13)
                         addView(FitTrackUi.icon(activity,"nav-"+item.icon,tint),LinearLayout.LayoutParams(dp(28),dp(28)).apply{bottomMargin=dp(2)})
-                        addView(FitTrackUi.label(activity,item.title,11.5f,!selected,selected).apply{
+                        addView(FitTrackUi.label(activity,item.title,12f,!selected,selected).apply{
                             setTextColor(tint);gravity=Gravity.CENTER;isSingleLine=true
                             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                         })
                     }
-                    addView(panel,LinearLayout.LayoutParams(dp(minOf(61,(activity.resources.configuration.screenWidthDp-34)/5)),dp(if(refCompact)53 else 55)))
+                    addView(panel,LinearLayout.LayoutParams(dp(minOf(61,(activity.resources.configuration.screenWidthDp-34)/5)),dp(if(refCompact)53 else 55)).apply{topMargin=dp(2)})
                     addView(View(activity).apply{
                         background=FitTrackUi.round(activity,if(selected)p.accent else Color.TRANSPARENT,3)
-                    },LinearLayout.LayoutParams(dp(18),dp(4)).apply{topMargin=dp(2)})
+                    },LinearLayout.LayoutParams(dp(18),dp(4)).apply{topMargin=dp(5)})
                 }
                 if(ValueAnimator.areAnimatorsEnabled()){
                     val symbol=getChildAt(0)
@@ -102,7 +102,7 @@ object FitTrackBottomNav {
                 }
                 if(centre)setOnLongClickListener{navigate("Manual entries");true}
             }
-            bar.addView(tab,LinearLayout.LayoutParams(0,dp(if(refCompact)63 else 67),if(centre)1.08f else 1f).apply{marginStart=dp(1);marginEnd=dp(1)})
+            bar.addView(tab,LinearLayout.LayoutParams(0,dp(if(refCompact)64 else 68),if(centre)1.08f else 1f).apply{marginStart=dp(1);marginEnd=dp(1)})
         }
         return bar
     }

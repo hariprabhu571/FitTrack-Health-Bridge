@@ -67,6 +67,8 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         resources.configuration.fontScale<=1.12f &&
         !(getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager).isTouchExplorationEnabled
     private val rowHeight:Int get()=if(compact)27 else 48
+    // At 1080px reference density the evenly spaced table rows need one extra px.
+    private val rowHeightPx:Int get()=dp(rowHeight)+(if(compact) (resources.displayMetrics.density*.35f).toInt().coerceAtLeast(1) else 0)
     private val formAccent:Int get()=if(FitTrackTheme.isDark(this))Color.rgb(165,145,229) else Color.rgb(119,101,169)
 
     override fun onCreate(savedInstanceState:Bundle?) {
@@ -106,13 +108,13 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.add(overview,dates)
         ui.add(root,overview,11)
 
-        val table=ui.card(12,6).apply{setPadding(dp(11),dp(6),dp(11),dp(6))}
+        val table=ui.card(12,6).apply{setPadding(dp(11),dp(if(compact)3 else 6),dp(11),dp(6))}
         val header=ui.row().apply{
-            minimumHeight=dp(if(compact)29 else 36)
+            minimumHeight=dp(if(compact)30 else 36)
             if(FitTrackTheme.isDark(this@BodyMeasurementsActivity))background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(23,27,34),Color.rgb(14,17,22))).apply{cornerRadius=dp(7).toFloat()}
         }
-        header.addView(ui.text("Measurement",11f,true).apply{setPadding(dp(4),0,0,0)},LinearLayout.LayoutParams(0,-2,1.18f))
+        header.addView(ui.text("Measurement",11f).apply{setPadding(dp(4),0,0,0);if(compact)textScaleX=.95f},LinearLayout.LayoutParams(0,-2,1.18f))
         val prevHead=ui.col().apply{gravity=Gravity.CENTER}
         prevHead.addView(ui.text("Previous",11f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
         previousHeader=ui.text("",9.5f,true).apply{gravity=Gravity.CENTER}
@@ -127,7 +129,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.add(table,header)
         items.forEach{(key,title)->
             ui.line(table)
-            val line=ui.row().apply{minimumHeight=dp(rowHeight)}
+            val line=ui.row().apply{minimumHeight=rowHeightPx}
             line.addView(ui.text(title,12.5f).apply{
                 setPadding(dp(6),0,0,0);typeface=android.graphics.Typeface.create(FitTrackUi.sans(this@BodyMeasurementsActivity,false),500,false)
             },LinearLayout.LayoutParams(0,-2,1.18f))
@@ -140,7 +142,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 textSize=13.5f;typeface=FitTrackUi.sans(this@BodyMeasurementsActivity,true)
                 hint="—";contentDescription="$title in centimeters";gravity=Gravity.CENTER
                 includeFontPadding=false
-                minHeight=dp(rowHeight);setPadding(dp(6),0,dp(if(compact)16 else 9),0)
+                minHeight=rowHeightPx
                 if(compact)textScaleX=.92f
                 val fieldSurface=if(FitTrackTheme.isDark(this@BodyMeasurementsActivity))GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(29,31,37),Color.rgb(19,22,28))
@@ -149,6 +151,8 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 background=InsetDrawable(fieldSurface,0,dp(3),0,dp(3))
                 val pencil=FieldPencil(formAccent).apply{val size=dp(if(compact)10 else 12);setBounds(0,0,size,size)}
                 setCompoundDrawables(null,null,pencil,null)
+                // Background assignment resets padding from its InsetDrawable, so set it last.
+                setPadding(dp(6),0,dp(if(compact)10 else 9),0)
                 compoundDrawablePadding=dp(2)
                 setText(current.values[key]?.let{value(it)}.orEmpty())
                 addTextChangedListener(object:TextWatcher{
@@ -158,7 +162,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 })
             }
             fields[key]=field
-            line.addView(field,LinearLayout.LayoutParams(0,dp(rowHeight),.98f))
+            line.addView(field,LinearLayout.LayoutParams(0,rowHeightPx,.98f))
             // The entire row focuses the field, not just its small visible editor.
             line.isClickable=true;line.setOnClickListener{
                 field.requestFocus()
@@ -172,7 +176,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.add(root,table,8)
 
         val ratio=ui.card(13,7).apply{
-            val vertical=if(Demo.enabled(this@BodyMeasurementsActivity))5 else 7
+            val vertical=if(Demo.enabled(this@BodyMeasurementsActivity)) {if(compact)4 else 5} else 7
             setPadding(dp(15),dp(vertical),dp(15),dp(vertical))
         }
         val ratioRow=ui.row()
@@ -194,7 +198,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         if(demoReference)ui.add(ref,ui.text("Target ≤ "+value(BodyReferenceFixture.ratioTarget,2),10f,true),2)
         ratioRow.addView(ref,ui.weight(.82f))
         ui.add(ratio,ratioRow)
-        ui.add(root,ratio,8)
+        ui.add(root,ratio,if(compact)7 else 8)
         saveButton=ui.action("✓  Save Measurements","Save measurements",true){save()}
         saveButton.textSize=14.5f
         if(compact){saveButton.typeface=android.graphics.Typeface.create(FitTrackUi.sans(this,false),600,false);saveButton.textScaleX=.93f}
@@ -206,7 +210,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         saveButton.background=InsetDrawable(RippleDrawable(ColorStateList.valueOf(0x33000000),gradient,null),dp(3),dp(6),dp(3),dp(6))
         ui.add(root,saveButton,3)
 
-        recent=ui.card(13,10).apply{setPadding(dp(10),dp(6),dp(10),dp(6))}
+        recent=ui.card(13,10).apply{setPadding(dp(10),dp(if(compact)3 else 6),dp(10),dp(if(compact)5 else 6))}
         ui.add(root,recent,4)
         ui.add(root,ui.text(if(Demo.enabled(this))"ⓘ  DEMO data only. Not a medical diagnosis or health advice."
             else "ⓘ  Tape measurements are not a medical diagnosis or health advice.",11f,true).apply{gravity=Gravity.CENTER},10)

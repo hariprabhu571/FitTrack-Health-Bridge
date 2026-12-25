@@ -56,9 +56,10 @@ object FitTrackQuickActions {
             else actionBlock.animate().alpha(0f).translationY(dp(8).toFloat()).setDuration(120).withEndAction{finish()}.start()
         }
         root.setOnClickListener{close()}
-        val rowHeight=dp(if(compact)48 else 39)
+        val rowHeight=if(compact)dp(48) else dp(39)-1
         val title=FitTrackUi.label(activity,"Quick add",22f,false,false).apply{
             typeface=FitTrackUi.editorialRegular(activity);gravity=Gravity.CENTER
+            if(!compact)textScaleX=1.025f
         }
         actionBlock.addView(title,LinearLayout.LayoutParams(-1,dp(30)).apply{bottomMargin=dp(3)})
         val menu=LinearLayout(activity).apply{
@@ -78,10 +79,11 @@ object FitTrackQuickActions {
             row.addView(disc,LinearLayout.LayoutParams(rowHeight,rowHeight).apply{marginEnd=dp(10)})
             val pill=LinearLayout(activity).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL
-                setPadding(dp(10),dp(3),dp(10),dp(3))
+                setPadding(dp(if(compact)10 else 11),dp(3),dp(10),dp(3))
                 background=FitTrackUi.round(activity,p.elevated,30,p.divider)
                 addView(FitTrackUi.label(activity,item.name,11.5f,false,true).apply{
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    if(!compact)textScaleX=1.20f
                     maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
                 })
                 addView(FitTrackUi.label(activity,item.hint,9.5f,true).apply{
@@ -98,7 +100,7 @@ object FitTrackQuickActions {
         val availableHeight=(metrics.heightPixels*.39f).toInt()
         actionBlock.addView(scroll,LinearLayout.LayoutParams(-1,min(availableHeight,rowHeight*items.size+dp(if(compact)5 else 12)*(items.size-1))))
         root.addView(actionBlock,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{
-            bottomMargin=dp(if(compact)94 else 138)
+            bottomMargin=dp(if(compact)94 else 140)
         })
         val dock=FitTrackBottomNav.overlayBar(activity,current){page->
             if(page=="Close quick add")close() else close(page)

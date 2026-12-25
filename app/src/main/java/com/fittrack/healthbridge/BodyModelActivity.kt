@@ -202,6 +202,7 @@ class BodyModelActivity : Activity(), DemoSession {
         fun orientationButton(value:String,angle:Float){
             val control=action(value){modelView?.setAngle(angle);showAngle(angle)}
             control.textSize=11.5f;control.compoundDrawablePadding=dp(3)
+            if(compactOrientation)control.typeface=Typeface.create(FitTrackUi.sans(this,false),600,false)
             control.setPadding(dp(if(compactOrientation)12 else 6),0,dp(3),0)
             angleButtons[angle]=control;renderControls.add(control)
             orientation.addView(control,weighted().apply{
@@ -290,8 +291,14 @@ class BodyModelActivity : Activity(), DemoSession {
             tab.isSelected=on
             tab.setTextColor(if(on)palette.background else palette.text)
             tab.background=controlPill(on,7,9)
-            val icon=BodyDirectionIcon(if(on)palette.background else palette.text,value).apply{setBounds(0,0,dp(16),dp(16))}
+            val compact=resources.configuration.screenWidthDp>=360 && resources.configuration.fontScale<=1.12f &&
+                !(getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
+            val icon=BodyDirectionIcon(if(on)palette.background else palette.text,value).apply{
+                val size=dp(if(compact)14 else 16);setBounds(0,0,size,size)
+            }
             tab.setCompoundDrawables(icon,null,null,null)
+            // The newly assigned inset drawable resets the old padding. Restore it after.
+            if(compact)tab.setPadding(dp(if(value==0f)13 else 9),0,dp(5),0)
         }
     }
 
@@ -355,7 +362,9 @@ class BodyModelActivity : Activity(), DemoSession {
         }
         header.addView(ui.referenceIcon("tape_reel",if(FitTrackTheme.isDark(this))Color.rgb(177,158,245) else Color.rgb(116,94,177)),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(13);if(compactHeader)topMargin=dp(3)})
         val heading=ui.col().apply{if(compactHeader)setPadding(0,dp(1),0,0)}
-        ui.add(heading,label("Key Measurements",12.7f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)})
+        ui.add(heading,label("Key Measurements",12.7f).apply{
+            typeface=if(compactHeader)Typeface.create(FitTrackUi.sans(this@BodyModelActivity,false),600,false) else FitTrackUi.sans(this@BodyModelActivity,true)
+        })
         ui.add(heading,label(when{reference->"Generic reference form";previous->"Previous measurements · vs. prior";else->"Circumference · Current vs. Previous"},9f,true).apply{
             if(resources.configuration.fontScale<=1.15f){
                 maxLines=1
