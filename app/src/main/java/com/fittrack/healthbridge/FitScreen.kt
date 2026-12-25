@@ -5,6 +5,10 @@ import android.view.*
 import android.widget.*
 
 object FitScreen {
+    fun tint(a:Activity,d:android.app.AlertDialog){
+        val p=FitTrackTheme.palette(a)
+        for(i in -3..-1)d.getButton(i)?.setTextColor(p.accent)
+    }
     fun insets(a:Activity,root:View){
         val p=FitTrackTheme.palette(a)
         a.window.statusBarColor=p.background;a.window.navigationBarColor=p.background
@@ -38,6 +42,7 @@ object FitScreen {
         for(i in 0 until layout.childCount){
             val v=layout.getChildAt(i)
             if(v is TextView){v.setTextColor(p.text);v.setHintTextColor(p.secondaryText)}
+            if(v is CheckBox)v.buttonTintList=android.content.res.ColorStateList.valueOf(p.accent)
             if(v is Button || v is EditText || v is Spinner){
                 v.backgroundTintList=null
                 v.background=FitTrackUi.ripple(a,p.surface,14,p.divider)

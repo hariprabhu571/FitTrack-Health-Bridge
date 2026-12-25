@@ -43,6 +43,7 @@ object SavedMetrics {
         fun dp(i:Int)=FitTrackUi.dp(a,i)
         fun col()=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL}
         val root=col()
+        val pounds=FitTrackData(a).get("weight_display")=="lb"
         val records=ScaleHistory.read(a)
         val target=a.getSharedPreferences("fittrack_goals",0).getFloat("target",0f).toDouble()
         val keys=if(compact) ScaleHistory.units.keys.take(3) else ScaleHistory.units.keys.toList()
@@ -55,11 +56,12 @@ object SavedMetrics {
                 addView(FitTrackUi.label(a,t,size,muted,bold).apply{setPadding(0,dp(2),0,dp(2));color?.let{setTextColor(it)}})
             }
             line(if(key=="Weight")"Latest saved · HB-411" else key,13f,true)
-            line(c?.display(c.value)?:"—",if(key=="Weight")34f else 21f,false,true)
+            fun weight(v:Double)=String.format(Locale.US,"%.2f lb",v*2.20462262)
+            line(if(c!=null && pounds && key=="Weight")weight(c.value) else c?.display(c.value)?:"—",if(key=="Weight")34f else 21f,false,true)
             if(c!=null){
-                c.change()?.let{line(it,14f,false,true,when(c.progress){1->p.success;-1->p.missed;else->p.text})}
+                c.change()?.let{deltaText->val change=c.delta?:0.0;line(if(pounds && key=="Weight" && change!=0.0)(if(change>0)"↑ +" else "↓ −")+weight(abs(change)) else deltaText,14f,false,true,when(c.progress){1->p.success;-1->p.missed;else->p.text})}
                 line(c.latest.timestamp,11f,true)
-                c.previous?.let { line("Previous "+c.display(it.metrics.getValue(key))+" · "+it.timestamp,11f,true) }
+                c.previous?.let { line("Previous "+(if(pounds && key=="Weight")weight(it.metrics.getValue(key)) else c.display(it.metrics.getValue(key)))+" · "+it.timestamp,11f,true) }
             }else line(if(key=="Weight")"No saved measurements" else "Not recorded",12f,true)
         }
         root.addView(tile("Weight"))

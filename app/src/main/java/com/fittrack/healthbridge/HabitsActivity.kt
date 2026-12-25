@@ -269,10 +269,10 @@ class HabitsActivity : Activity() {
         val box=col().apply{setPadding(dp(20),0,dp(20),0)}
         val begin=EditText(this).apply{hint="Start YYYY-MM-DD";setText(today.minusDays(29).toString())}
         val end=EditText(this).apply{hint="End YYYY-MM-DD";setText(today.toString())}
-        box.addView(begin);box.addView(end)
+        box.addView(label("Start · YYYY-MM-DD",13f,true));box.addView(begin);box.addView(label("End · YYYY-MM-DD",13f,true));box.addView(end);FitScreen.style(this,box)
         val dialog=AlertDialog.Builder(this).setTitle("Custom date range (up to 366 days)").setView(box)
             .setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create()
-        dialog.show()
+        dialog.show();FitScreen.tint(this,dialog)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val a=runCatching{LocalDate.parse(begin.text.toString())}.getOrNull()
             val b=runCatching{LocalDate.parse(end.text.toString())}.getOrNull()
@@ -297,7 +297,7 @@ class HabitsActivity : Activity() {
         val box=col().apply{setPadding(dp(20),dp(4),dp(20),dp(8))}
         fun field(hintValue:String,value:String="",number:Boolean=false):EditText=EditText(this).apply{
             hint=hintValue;setText(value);if(number)inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            box.addView(this)
+            if(value.isNotBlank())box.addView(label(hintValue,12f,true));box.addView(this)
         }
         val name=field("Habit name",existing?.name.orEmpty())
         val desc=field("Description (optional)",existing?.description.orEmpty())
@@ -322,7 +322,7 @@ class HabitsActivity : Activity() {
         FitScreen.style(this,box)
         val dialog=AlertDialog.Builder(this).setTitle(if(existing==null)"Create habit" else "Edit habit").setView(ScrollView(this).apply{addView(box)})
             .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
-        dialog.show()
+        dialog.show();FitScreen.tint(this,dialog)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val n=name.text.toString().trim()
             val m=modes[mode.selectedItemPosition.coerceIn(modes.indices)]
