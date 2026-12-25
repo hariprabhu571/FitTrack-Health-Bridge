@@ -1,0 +1,76 @@
+name: Signed build 49 habit evidence revalidation
+
+on:
+  push:
+    branches: [validate/build49-habits]
+
+jobs:
+  revalidate-habits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        suite: [dark, light]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Confirm only validation code changed
+        run: |
+          git diff --exit-code 46010993c18e4ef0e6df3c32f8575f711c321fe3 -- app build.gradle.kts settings.gradle.kts gradle.properties
+      - uses: actions/download-artifact@v4
+        with:
+          name: fittrack-hb411-debug
+          run-id: 51760717985
+          github-token: ${{ github.token }}
+          path: apk-for-ui
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+      - name: Verify exact previously signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=apk-for-ui/release/app-release.apk
+          report=apk-for-ui/release/verification.txt
+          test -s "$candidate"
+          test -s "$report"
+          grep -Fx 'Package: com.fittrack.healthbridge' "$report"
+          grep -Fx 'Version code: 49 (upgrade baseline: 47)' "$report"
+          grep -Fx 'SHA256: 9e7b02dab998fed795fe8b6399ad3ed6af6c3618c26c96a259094f722689db4e' "$report"
+          grep -Fx 'Signer certificate SHA-256: 2ec54489ec93e5ee8cfdd9b9d86b8b2c5a6b0c9129b5708a418cfa01ecc258c3' "$report"
+          printf '%s  %s\n' '9e7b02dab998fed795fe8b6399ad3ed6af6c3618c26c96a259094f722689db4e' "$candidate" | sha256sum --check
+          sdkmanager "build-tools;36.0.0" >/dev/null
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          certs=$("$tools/apksigner" verify --print-certs "$candidate" |
+            awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print tolower($NF)}' | sort)
+          test "$certs" = '2ec54489ec93e5ee8cfdd9b9d86b8b2c5a6b0c9129b5708a418cfa01ecc258c3'
+          details=$("$tools/aapt2" dump badging "$candidate")
+          grep -E "^package: name='com\.fittrack\.healthbridge' versionCode='49'" <<< "$details"
+      - name: Enable KVM for disposable emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Capture actual Habits on exact Build49 signed APK
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 scripts/capture_ui.py --suite ${{ matrix.suite }} --section habits
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fittrack-build49-habits-recheck-${{ matrix.suite }}
+          path: ui-screenshots/
+          if-no-files-found: warn
