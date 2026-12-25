@@ -68,3 +68,6 @@ Main `6d04b9a04724ef8b6ccecab4d5a68e0407658dac`, tree 6a2f879f7b788cb00ddd6e5a43
 
 ### 17:50 IST
 Build60 actual signed Android compile PASS, 58/58 unit tests no fail/skip, v60 baseline49, APK SHA256 `36bbd5a566877d245aad673ccfdd833e1d97e3aad90bb44a7c71d59a398a1b8c`, original signer unchanged. Gradle105s, 25 UI/ref groups launched. Actual results/pixel metrics pending for next-build <10 milestone and 5% final tolerance. Latest user status 17:47 link; no new user message until result/meaningful status. Next checkpoint 17:55.
+
+### 17:55 IST
+Build60 actual 24/24 independent reference captures PASS; both Dark/Light Measure newly adjusted exact chart tap-selected point/date assertions PASS. Overall 26/27 CI jobs pass, 0 failures as of check. 58 unit and signed APK done. Final raw visual job pending remaining functional. User latest 17:47 build link. No claim of <10 or final APK; next comparison result / 18:00 checkpoint.
