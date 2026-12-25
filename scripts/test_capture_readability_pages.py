@@ -3,6 +3,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from capture_readability_pages import bounds, visible_bounds, overlap_fraction, hierarchy_diagnostics, png_size, PROFILES
+from unittest.mock import patch
+import capture_ui as ui
 
 
 class ReadabilityGeometryTest(unittest.TestCase):
@@ -12,6 +14,19 @@ class ReadabilityGeometryTest(unittest.TestCase):
         self.assertFalse(visible_bounds((1,2,1,40),(1080,2340)))
         self.assertFalse(visible_bounds((1,2,1081,40),(1080,2340)))
         self.assertTrue(visible_bounds((1,2,30,40),(1080,2340)))
+
+    def test_offscreen_clipped_label_requires_scroll(self):
+        before=ET.fromstring('<hierarchy><node text="List of Habits" bounds="[69,2265][706,2067]"/></hierarchy>')
+        after=ET.fromstring('<hierarchy><node text="List of Habits" bounds="[69,2265][706,2067]"/><node text="List of Habits" bounds="[69,800][706,890]"/></hierarchy>')
+        self.assertIsNone(ui.visible_match(before,"List of Habits",size=(1080,2340)))
+        self.assertEqual("[69,800][706,890]",ui.visible_match(after,"List of Habits",size=(1080,2340)).get("bounds"))
+        with patch.object(ui,"shell") as swipe,patch.object(ui,"wait_ui",return_value=after):
+            self.assertIs(after,ui.scroll_until(before,"List of Habits",attempts=2))
+            swipe.assert_called_once()
+        with patch.object(ui,"shell") as swipe,patch.object(ui,"wait_ui",return_value=before):
+            with self.assertRaisesRegex(AssertionError,"Expected visible UI bounds"):
+                ui.scroll_until(before,"List of Habits",attempts=2)
+            self.assertEqual(2,swipe.call_count)
 
     def test_independent_text_overlap_and_small_targets_are_warnings(self):
         self.assertEqual(.5,overlap_fraction((0,0,10,10),(5,0,15,10)))

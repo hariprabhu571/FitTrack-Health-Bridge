@@ -118,9 +118,10 @@ def capture_page(page, manifest):
     name=Path(manifest[page]["actual"]).stem
     ui.shot(name,root)
     for text in expected:
-        if not any(text.casefold() in ((n.get("text") or "")+" "+(n.get("content-desc") or "")).casefold() for n in root.iter("node")):
+        if ui.visible_match(root,text) is None:
             root=ui.scroll_until(root,text,attempts=5)
         ui.require(root,text)
+        assert ui.visible_match(root,text) is not None,"Expected visible UI bounds: "+text
     print("Captured independent actual visual page",page,name,flush=True)
 
 

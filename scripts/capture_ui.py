@@ -102,6 +102,25 @@ def wait_ui():
     print(shell("logcat -d -t 300 AndroidRuntime:E '*:S'"), flush=True)
     raise AssertionError("FitTrack did not reach foreground")
 
+def visible_match(root,text,size=None):
+    """Find a semantic match with actual positive on-screen accessibility bounds.
+
+    Some Android dumps expose children just beyond a clipped ScrollView with
+    inverted bounds (top below bottom). Text alone is not visible evidence.
+    """
+    aliases=[text.casefold()]
+    if text=="Daily habit consistency": aliases.append("daily consistency")
+    for n in root.iter("node"):
+        if not any(a in ((n.get("text") or "")+" "+(n.get("content-desc") or "")).casefold() for a in aliases):
+            continue
+        match=re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]",n.get("bounds") or "")
+        if match is None:continue
+        x1,y1,x2,y2=map(int,match.groups())
+        if not (0<=x1<x2 and 0<=y1<y2):continue
+        if size is not None and (x2>size[0] or y2>size[1]):continue
+        return n
+    return None
+
 def require(root,text):
     aliases=[text.lower()]
     if text=="Daily habit consistency": aliases.append("daily consistency")
@@ -186,15 +205,15 @@ def assert_card_target(root,label):
     raise AssertionError("Collapsed or inaccessible card: "+label+" observed "+str(observed))
 
 def scroll_until(root,text,up=False,attempts=6):
-    """Find an assertion in successive visible hierarchies without tapping it."""
-    for _ in range(attempts+1):
-        if any(text.casefold() in ((n.get("text") or "")+" "+(n.get("content-desc") or "")).casefold()
-               for n in root.iter("node")):
+    """Find an actually visible assertion without tapping it."""
+    for attempt in range(attempts+1):
+        if visible_match(root,text) is not None:
             return root
+        if attempt==attempts:break
         shell("input swipe 510 530 510 1770 390" if up else "input swipe 510 1770 510 530 390")
         root=wait_ui()
-    require(root,text)
-    return root
+    require(root,text)  # preserve missing-label diagnostics
+    raise AssertionError("Expected visible UI bounds: "+text)
 
 def open_history(root,baseline=False):
     root=choose(choose(root,"Profile"),"Settings")
@@ -929,7 +948,8 @@ def tour(root,theme,section="full"):
         go("Date format, 2025-01-23");go("App default")
         go("Saved weight display, Pounds");go("Kilograms")
         go("Measure");require(root,"Saved measurement · 89.60 kg")
-        go("Profile");go("Data export & backup")
+        go("Profile");root=assert_card_target(root,"Data export & backup, Private local records")
+        go("Data export & backup")
         capture("privacy","Restore Data");require(root,"Export Data")
         go("Export local data");require(root,"Restore Data");assert focused(), "Demo backup export escaped FitTrack"
         go("Restore scale & manual entries");require(root,"Export Data");assert focused(), "Demo restore escaped FitTrack"
@@ -937,7 +957,8 @@ def tour(root,theme,section="full"):
         go("Settings");go("Advanced scale diagnostics");capture("advanced","Scan 12 seconds");require(root,"Scale history import / export");back()
     if contains_section("sync"):
         # Both retained paths must work: the Profile tile and the header bell.
-        go("Profile");go("Reminders, Local daily alerts");require(root,"Weigh-in");back()
+        go("Profile");root=assert_card_target(root,"Reminders, Local daily alerts")
+        go("Reminders, Local daily alerts");require(root,"Weigh-in");back()
         go("Settings")
         assert not any(n.get("text")=="Notifications" or (n.get("content-desc") or "").startswith("Reminders, Configure local notifications") for n in root.iter("node")), "Duplicate Settings notification entry remains"
         go("Reminders");capture("reminders","Weigh-in")
@@ -1157,7 +1178,7 @@ def assert_demo_home_profile(root,theme):
     shot("home-"+theme,root);require(root,"Daily habit consistency")
     nav_labels=("Home","Habits","Quick add","Measure","Profile")
     nav_nodes=[n for n in root.iter("node") if n.get("content-desc") in nav_labels and n.get("clickable")=="true"]
-    nav_order=tuple(n.get("content-desc") for n in sorted(nav_nodes,key=lambda n:int(re.findall(r"\\d+",n.get("bounds"))[0])))
+    nav_order=tuple(n.get("content-desc") for n in sorted(nav_nodes,key=lambda n:int(re.findall(r"\d+",n.get("bounds"))[0])))
     assert nav_order==nav_labels, f"Unexpected dock order: {nav_order}"
     require(root,"Open profile")
     root=choose(root,"Open profile");require(root,"My Profile");require(root,"FitTrack User")
@@ -1182,6 +1203,7 @@ def assert_demo_home_profile(root,theme):
     root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"FitTrack User")
     root=assert_card_target(root,"Settings, Privacy & more")
     root=assert_card_target(root,"Reminders, Local daily alerts")
+    root=assert_card_target(root,"Data export & backup, Private local records")
     assert not any(n.get("text") in ("Latest saved metrics","My progress") for n in root.iter("node")), "Duplicate metrics card remains in Profile"
     root=choose(root,"Measure");require(root,"Saved measurement · 89.60 kg")
     root=choose(root,"Home");require(root,"Daily habit consistency")

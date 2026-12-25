@@ -143,7 +143,13 @@ def main():
             if capture_name==name:
                 state["first"]=True
         def require(root,label):
-            node=original_require(root,label)
+            if not state["first"]:
+                return original_require(root,label)
+            # A duplicate semantic node may be clipped while another is visible.
+            node=ui.visible_match(root,label,size=profile["size"])
+            if node is None:
+                candidate=original_require(root,label)  # missing-label diagnostics
+                raise AssertionError(f"{label}: target bounds not visible: {bounds(candidate)}")
             if state["first"]:
                 rect=bounds(node)
                 assert visible_bounds(rect,profile["size"]), f"{label}: target bounds not visible: {rect}"

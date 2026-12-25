@@ -1619,9 +1619,9 @@ class MainActivity : ComponentActivity(), DemoSession {
                         }
                     }
                 }
-                r.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(7)})
+                r.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(7)})
             }
-            repeat(columns-group.size){r.addView(View(this),LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(7)})}
+            repeat(columns-group.size){r.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{marginStart=dp(7)})}
             s24Place(content,r,topPx=18,insetPx=16)
         }
     }
@@ -1801,9 +1801,9 @@ class MainActivity : ComponentActivity(), DemoSession {
                     isSelected=on;isFocusable=true;isClickable=true
                     setOnClickListener{measurementMetric=item.title;render()}
                 }
-                r.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(i>0)marginStart=dp(7)})
+                r.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(7)})
             }
-            repeat(columns-keys.size){r.addView(View(this),LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(7)})}
+            repeat(columns-keys.size){r.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{marginStart=dp(7)})}
             s24Place(content,r,topPx=18)
         }
     }
@@ -3483,7 +3483,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             isClickable=true;isFocusable=true;contentDescription="$title, $subtitle"
             setOnClickListener{onTap()}
         }
-        parent.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(parent.childCount>0)marginStart=dp(5)})
+        parent.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{if(parent.childCount>0)marginStart=dp(5)})
     }
 
     // Measured primary content typography and optical positions, with normal accessibility fallback.
@@ -4772,7 +4772,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             items.chunked(columns).forEach{entries->
                 val tiles=row().apply{gravity=Gravity.TOP;minimumHeight=dp(74)}
                 entries.forEach{(icon,title,pair)->profileTile(tiles,title,pair.first,icon,pair.second)}
-                repeat(columns-entries.size){tiles.addView(View(this),LinearLayout.LayoutParams(0,-1,1f))}
+                repeat(columns-entries.size){tiles.addView(View(this),LinearLayout.LayoutParams(0,1,1f))}
                 content.addView(tiles,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5);if(resources.configuration.fontScale<=1.15f&&resources.configuration.screenWidthDp>=360){marginStart=-dp(4)-1;marginEnd=-dp(4)-2}})
             }
         }
