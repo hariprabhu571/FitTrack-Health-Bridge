@@ -85,7 +85,7 @@ internal class S24ActivityBars(
         val low=if(sleep)minOf(5.0,floor(vals.minOrNull()?:5.0)) else 0.0
         val high=if(sleep)maxOf(9.0,ceil(vals.maxOrNull()?:9.0)) else maxOf(60.0,ceil((vals.maxOrNull()?:0.0)/15)*15.0)
         left=29*d;right=width-3*d
-        val top=18*d;val bottom=height-(if(sleep)27 else 17)*d
+        val top=if(sleep)5*d else 10*d;val bottom=height-(if(sleep)27 else 17)*d
         if(bottom<=top||right<=left)return
         p.pathEffect=android.graphics.DashPathEffect(floatArrayOf(3*d,3*d),0f);p.strokeWidth=d*.6f;p.textSize=9*d
         val steps=4
@@ -145,4 +145,34 @@ internal class S24MeasureGlyph(context:Context,private val name:String,tint:Int)
         }
         c.restore()
     }
+}
+
+/** Native corner illumination on dark measurement tiles; clip to the reference rounded silhouette. */
+internal class S24MetricCornerDrawable(
+    private val radius:Float,private val stroke:Float,private val border:Int,private val accent:Int
+):android.graphics.drawable.Drawable(){
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun draw(canvas:Canvas){
+        val r=RectF(bounds);if(r.width()<=0f||r.height()<=0f)return
+        val clip=Path().apply{addRoundRect(r,radius,radius,Path.Direction.CW)}
+        canvas.save();canvas.clipPath(clip)
+        p.style=Paint.Style.FILL;p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,
+            intArrayOf(0xff151920.toInt(),0xff191e26.toInt(),0xff202935.toInt()),floatArrayOf(0f,.72f,1f),Shader.TileMode.CLAMP)
+        canvas.drawRect(r,p);p.shader=null
+        val corner=Path().apply{
+            moveTo(r.right,r.top+r.height()*.33f)
+            cubicTo(r.right-r.width()*.11f,r.top+r.height()*.90f,r.left+r.width()*.72f,r.bottom,r.left+r.width()*.45f,r.bottom)
+            lineTo(r.right,r.bottom);close()
+        }
+        p.shader=LinearGradient(r.left+r.width()*.45f,r.top,r.right,r.bottom,
+            intArrayOf(Color.TRANSPARENT,accent),null,Shader.TileMode.CLAMP)
+        canvas.drawPath(corner,p);p.shader=null
+        canvas.restore()
+        p.color=border;p.style=Paint.Style.STROKE;p.strokeWidth=stroke
+        val outline=RectF(r).apply{inset(stroke/2,stroke/2)}
+        canvas.drawRoundRect(outline,radius,radius,p);p.style=Paint.Style.FILL
+    }
+    override fun setAlpha(alpha:Int){p.alpha=alpha;invalidateSelf()}
+    override fun setColorFilter(filter:android.graphics.ColorFilter?){p.colorFilter=filter;invalidateSelf()}
+    @Suppress("DEPRECATION") override fun getOpacity():Int=android.graphics.PixelFormat.TRANSLUCENT
 }

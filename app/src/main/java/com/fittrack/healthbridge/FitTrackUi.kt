@@ -41,8 +41,9 @@ object FitTrackUi {
     fun brandHeader(activity:Activity,remindersAction:(()->Unit)?=null):LinearLayout{
         val p=FitTrackTheme.palette(activity)
         val header=LinearLayout(activity).apply{
-            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
-            setPadding(dp(activity,22),0,dp(activity,12),0);minimumHeight=dp(activity,28)
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.BOTTOM
+            val bodyScreen=activity is BodyModelActivity || activity is BodyMeasurementsActivity
+            setPadding(dp(activity,if(bodyScreen)8 else 22),0,dp(activity,12),0);minimumHeight=dp(activity,28)
         }
         header.addView(icon(activity,"brand",p.accent),LinearLayout.LayoutParams(dp(activity,18),dp(activity,18)).apply{marginEnd=dp(activity,7)})
         header.addView(label(activity,"FITTRACK AI",11.5f,false,true).apply{letterSpacing=.13f;isSingleLine=true},LinearLayout.LayoutParams(-2,-2))
@@ -58,7 +59,7 @@ object FitTrackUi {
         header.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
         val bell=FrameLayout(activity).apply{
             contentDescription="Reminders";isClickable=true;isFocusable=true
-            addView(icon(activity,"bell",p.text),FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),Gravity.CENTER))
+            addView(icon(activity,"bell",p.text),FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             setOnClickListener{
                 if(remindersAction!=null)remindersAction.invoke()
                 else activity.startActivity(android.content.Intent(activity,MainActivity::class.java).apply{
@@ -105,6 +106,7 @@ object FitTrackUi {
             fun circle(x:Float,y:Float,r:Float)=canvas.drawCircle(x,y,r,pen)
             when(name) {
                 "home" -> {path(3f,10f,12f,3f,21f,10f,21f,21f,15f,21f,15f,15f,9f,15f,9f,21f,3f,21f,3f,10f)}
+                "scaleReading" -> {rect(3f,3f,21f,21f,4f);rect(8f,6f,16f,11f,1.5f);line(11f,8.5f,13f,8.5f);circle(6.8f,16.5f,1f);circle(17.2f,16.5f,1f)}
                 "measure" -> {rect(3f,3f,21f,21f,4f);canvas.drawArc(7f,6f,17f,15f,190f,160f,false,pen);line(12f,10f,14f,7.5f)}
                 "timeline" -> {line(5f,4f,5f,20f);for(y in listOf(5f,12f,19f)){circle(5f,y,1.1f);line(10f,y,21f,y)}}
                 "brand" -> {val old=pen.strokeWidth;pen.strokeWidth=5.2f;line(3f,18f,12f,5f);line(12f,18f,21f,5f);pen.strokeWidth=old}
@@ -134,6 +136,8 @@ object FitTrackUi {
                 "protein" -> {path(7f,8f,17f,8f,17f,16f,7f,16f,7f,8f);rect(3f,6f,7f,18f,1f);rect(17f,6f,21f,18f,1f)}
                 "sleep","moon" -> {val p=Path();p.moveTo(18f,3f);p.cubicTo(5f,1f,1f,16f,10f,20f);p.cubicTo(15f,23f,21f,19f,22f,13f);p.cubicTo(12f,17f,8f,8f,18f,3f);canvas.drawPath(p,pen)}
                 "water" -> {val p=Path();p.moveTo(12f,3f);p.cubicTo(9f,8f,5f,11f,5f,15f);p.cubicTo(5f,24f,19f,24f,19f,15f);p.cubicTo(19f,11f,15f,8f,12f,3f);canvas.drawPath(p,pen)}
+                "habitcheck" -> {rect(3.5f,3.5f,20.5f,20.5f,3f);path(7f,12f,10.6f,15.6f,17f,8.5f)}
+                "moonfill" -> {val moon=Path();moon.moveTo(17.5f,3f);moon.cubicTo(6f,1f,1.4f,12f,7.1f,19.3f);moon.cubicTo(11.6f,25f,21.4f,21f,22f,13.1f);moon.cubicTo(13.4f,17.5f,9.8f,8.1f,17.5f,3f);moon.close();pen.style=Paint.Style.FILL;canvas.drawPath(moon,pen);pen.style=Paint.Style.STROKE}
                 "check" -> path(5f,12f,10f,17f,19f,7f)
                 "chevron" -> path(9f,5f,16f,12f,9f,19f)
                 "back" -> path(15f,5f,8f,12f,15f,19f)

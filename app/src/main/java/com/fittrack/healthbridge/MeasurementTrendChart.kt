@@ -68,8 +68,8 @@ internal class MeasurementTrendChart(
         paint.style=Paint.Style.FILL;paint.textSize=dp(9);paint.textAlign=Paint.Align.RIGHT
         val tickLabels=(0..steps).map{i->val v=high-(high-low)*i/steps;String.format(Locale.US,if(unit<1)"%.1f" else "%.0f",v)}
         val left=dp(5)+tickLabels.maxOf{paint.measureText(it)}+dp(8)
-        val right=(width-dp(5)).coerceAtLeast(left+dp(2))
-        val top=dp(12);val bottom=(height-dp(20)).coerceAtLeast(top+dp(2))
+        val right=(width-width*.036f).coerceAtLeast(left+dp(2))
+        val top=height*.034f;val bottom=(height-height*.132f).coerceAtLeast(top+dp(2))
         val start=points.first().axis;val end=points.last().axis
         xs=FloatArray(points.size){i->if(end-start<1e-9)(left+right)/2 else left+((points[i].axis-start)/(end-start)).toFloat()*(right-left)}
         ys=FloatArray(points.size){i->bottom-((points[i].value-low)/(high-low)).toFloat()*(bottom-top)}

@@ -25,8 +25,8 @@ object FitTrackQuickActions {
         Item("Meal","nutrition","Nutrition log"),
         Item("Water","water","Hydration"),
         Item("Workout","workout","Activity log"),
-        Item("Sleep","sleep","Sleep log"),
-        Item("Habit","check","Check in")
+        Item("Sleep","moonfill","Sleep log"),
+        Item("Habit","habitcheck","Check in")
     )
     fun show(activity:Activity,current:String=FitTrackBottomNav.defaultCurrent(activity),navigate:(String)->Unit){
         if(activity.isFinishing||activity.isDestroyed||openDialogs[activity]?.get()?.isShowing==true)return
@@ -57,7 +57,7 @@ object FitTrackQuickActions {
         }
         root.setOnClickListener{close()}
         val rowHeight=dp(if(compact)48 else 39)
-        val title=FitTrackUi.label(activity,"Quick add",21f,false,false).apply{
+        val title=FitTrackUi.label(activity,"Quick add",22f,false,false).apply{
             typeface=FitTrackUi.editorialRegular(activity);gravity=Gravity.CENTER
         }
         actionBlock.addView(title,LinearLayout.LayoutParams(-1,dp(30)).apply{bottomMargin=dp(3)})
@@ -90,15 +90,15 @@ object FitTrackQuickActions {
                 })
             }
             row.addView(pill,LinearLayout.LayoutParams(0,rowHeight-dp(3),1f))
-            menu.addView(row,LinearLayout.LayoutParams(-1,rowHeight).apply{if(i>0)topMargin=dp(if(compact)5 else 11)})
+            menu.addView(row,LinearLayout.LayoutParams(-1,rowHeight).apply{if(i>0)topMargin=dp(if(compact)5 else 12)})
         }
         val scroll=ScrollView(activity).apply{
             isFillViewport=false;isVerticalScrollBarEnabled=false;addView(menu)
         }
         val availableHeight=(metrics.heightPixels*.39f).toInt()
-        actionBlock.addView(scroll,LinearLayout.LayoutParams(-1,min(availableHeight,rowHeight*items.size+dp(if(compact)5 else 11)*(items.size-1))))
+        actionBlock.addView(scroll,LinearLayout.LayoutParams(-1,min(availableHeight,rowHeight*items.size+dp(if(compact)5 else 12)*(items.size-1))))
         root.addView(actionBlock,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{
-            bottomMargin=dp(if(compact)94 else 140)
+            bottomMargin=dp(if(compact)94 else 138)
         })
         val dock=FitTrackBottomNav.overlayBar(activity,current){page->
             if(page=="Close quick add")close() else close(page)
@@ -108,7 +108,7 @@ object FitTrackQuickActions {
         dialog.window?.apply{
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(.57f);setGravity(Gravity.BOTTOM)
+            setDimAmount(.545f);setGravity(Gravity.BOTTOM)
             attributes=attributes.apply{windowAnimations=0}
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }

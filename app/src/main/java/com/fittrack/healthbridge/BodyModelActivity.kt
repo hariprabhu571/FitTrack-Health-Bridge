@@ -103,14 +103,20 @@ class BodyModelActivity : Activity(), DemoSession {
         root=ui.col()
         ui.editorialHeader(root,"Body View","Body measurements overview · Illustrative model, not body scan.")
         val segment=ui.row().apply{
-            background=FitTrackUi.round(this@BodyModelActivity,palette.surface,14,palette.divider)
-            setPadding(dp(7),0,dp(7),0)
+            background=InsetDrawable(FitTrackUi.round(this@BodyModelActivity,palette.surface,14,palette.divider),0,dp(7),0,0)
+            setPadding(dp(11),0,dp(9),0)
         }
         val currentTab=action("Current","Your inputs"){applyComparison(false,false)}
         val previousTab=action("Previous","Previous inputs"){if(hasPreviousInputs())applyComparison(true,false)}
         val referenceTab=action("Reference","Reference form"){applyComparison(false,true)}
         comparisonTabs=listOf(currentTab,previousTab,referenceTab)
-        comparisonTabs.forEach{segment.addView(it,weighted().apply{height=dp(48)})}
+        comparisonTabs.forEachIndexed{index,tab->
+            // Match the joined reference capsules without shrinking their semantic hit areas.
+            tab.setPadding(dp(6),dp(5),dp(6),0)
+            segment.addView(tab,weighted().apply{
+                height=dp(48);marginStart=if(index==0)0 else dp(1);marginEnd=0
+            })
+        }
         ui.add(root,segment,10)
 
         // The approved composition: full interactive mesh at left, compact live key data at right.
@@ -130,12 +136,13 @@ class BodyModelActivity : Activity(), DemoSession {
         val captionHeight=if(largeCaption)48 else 24
         val caption=label("Illustrative model, not body scan.",8.8f,true).apply{
             gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if(!largeCaption)setPadding(0,dp(6),0,0)
             if(largeCaption)maxLines=2 else setSingleLine(true)
             minHeight=dp(captionHeight)
             contentDescription="Select region";isClickable=true;isFocusable=true;setOnClickListener{showRegions()}
         }
         modelColumn.addView(caption,LinearLayout.LayoutParams(-1,dp(captionHeight)))
-        composition.addView(modelColumn,LinearLayout.LayoutParams(0,-2,.40f).apply{marginEnd=dp(7)})
+        composition.addView(modelColumn,LinearLayout.LayoutParams(0,-2,.39f).apply{marginEnd=dp(7)})
         val right=ui.col()
         keyMeasurements=ui.card(12,9)
         ui.add(right,keyMeasurements)
@@ -175,9 +182,9 @@ class BodyModelActivity : Activity(), DemoSession {
         ui.add(detailCard,label("No regional fat measurement",11f,true),8)
         ui.add(detailCard,action("Done","Clear selection"){select(null)},5)
         ui.add(right,detailCard)
-        ratioCard=ui.card(12,8)
-        ui.add(right,ratioCard,7)
-        composition.addView(right,LinearLayout.LayoutParams(0,-2,.60f).apply{topMargin=dp(3)})
+        ratioCard=ui.card(12,12).apply{setPadding(dp(12),dp(16),dp(12),dp(16))}
+        ui.add(right,ratioCard,8)
+        composition.addView(right,LinearLayout.LayoutParams(0,-2,.61f).apply{topMargin=dp(11)})
         ui.add(root,composition,8)
 
         val orientation=ui.row().apply{
@@ -204,7 +211,7 @@ class BodyModelActivity : Activity(), DemoSession {
             v.setPadding(0,0,0,0);renderControls.add(v)
             orientation.addView(v,weighted().apply{height=dp(48);weight=if(index==1).91f else .72f})
         }
-        ui.add(root,orientation,if(largeCaption)8 else 0)
+        ui.add(root,orientation,8)
         datesCard=ui.card(14,9).apply{
             contentDescription="Measurements";isClickable=true;isFocusable=true
             setOnClickListener{closeEditor();startActivity(Intent(this@BodyModelActivity,BodyMeasurementsActivity::class.java))}
@@ -258,7 +265,7 @@ class BodyModelActivity : Activity(), DemoSession {
             tab.isSelected=selectedTab
             tab.isEnabled=index!=1||hasPreviousInputs()
             tab.setTextColor(if(selectedTab)palette.background else palette.text)
-            tab.background=controlPill(selectedTab,7,14)
+            tab.background=controlPill(selectedTab,14,14,6)
             tab.alpha=if(tab.isEnabled)1f else .55f
         }
     }
@@ -275,13 +282,13 @@ class BodyModelActivity : Activity(), DemoSession {
     }
 
     /** Reference-height visible capsules within full-height interaction targets. */
-    private fun controlPill(selected:Boolean,verticalInset:Int,radius:Int):Drawable {
+    private fun controlPill(selected:Boolean,topInset:Int,radius:Int,bottomInset:Int=topInset):Drawable {
         val fill=if(selected && FitTrackTheme.isDark(this)) GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(palette.accent,Color.rgb(170,181,245))
         ).apply{cornerRadius=dp(radius).toFloat();setStroke(dp(1),palette.divider)}
         else FitTrackUi.round(this,if(selected)palette.accent else palette.elevated,radius,palette.divider)
         val ripple=RippleDrawable(ColorStateList.valueOf((palette.accent and 0xffffff) or 0x26000000),fill,null)
-        return InsetDrawable(ripple,0,dp(verticalInset),0,dp(verticalInset))
+        return InsetDrawable(ripple,0,dp(topInset),0,dp(bottomInset))
     }
 
     /** Small original orientation icon; no artwork or measurements are embedded in it. */

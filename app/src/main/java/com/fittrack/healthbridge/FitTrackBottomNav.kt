@@ -48,7 +48,7 @@ object FitTrackBottomNav {
         val bar=LinearLayout(activity).apply{
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
             clipChildren=false;clipToPadding=false
-            setPadding(dp(6),dp(4),dp(6),dp(4))
+            setPadding(dp(2),dp(4),dp(2),dp(4))
             background=FitTrackUi.round(activity,dock,22,outline)
             minimumHeight=dp(75)
         }
@@ -62,7 +62,7 @@ object FitTrackBottomNav {
                 contentDescription=if(centre&&expanded)"Close quick add" else item.title
                 if(centre){
                     val disc=FrameLayout(activity).apply{
-                        background=FitTrackUi.round(activity,p.accent,32,if(dark)Color.rgb(67,100,125) else p.accent)
+                        background=FitTrackUi.round(activity,p.accent,32,if(dark)Color.rgb(67,100,125) else p.accent).apply{setStroke(dp(1),if(dark)Color.rgb(67,100,125) else p.accent)}
                         elevation=dp(2).toFloat()
                         addView(FitTrackUi.icon(activity,if(expanded)"close" else "plus",p.background),
                             FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER))

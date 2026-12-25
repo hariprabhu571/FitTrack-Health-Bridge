@@ -66,7 +66,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
     private val compact:Boolean get()=resources.configuration.screenWidthDp>=360 &&
         resources.configuration.fontScale<=1.12f &&
         !(getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager).isTouchExplorationEnabled
-    private val rowHeight:Int get()=if(compact)29 else 48
+    private val rowHeight:Int get()=if(compact)27 else 48
     private val formAccent:Int get()=if(FitTrackTheme.isDark(this))Color.rgb(165,145,229) else Color.rgb(119,101,169)
 
     override fun onCreate(savedInstanceState:Bundle?) {
@@ -77,13 +77,13 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.editorialHeader(root,"Tape Measurements","Record and track body circumference measurements (cm).")
 
         // Reference 14: paired saved-set dates, then compact editable previous/current/change table.
-        val overview=ui.card(13,8)
+        val overview=ui.card(13,7)
         val dates=ui.row()
         fun dateColumn(icon:String,title:String):Pair<LinearLayout,Pair<TextView,TextView>> {
             val cell=ui.row().apply{minimumHeight=dp(if(compact)43 else 48)}
             cell.addView(FitTrackUi.icon(this,icon,if(icon=="tape")formAccent else palette.accent),LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(7)})
             val content=ui.col()
-            ui.add(content,ui.text(title,11f,true,true))
+            ui.add(content,ui.text(title,11f,true))
             val heading=ui.text("",15f,false,true)
             ui.add(content,heading,2)
             val caption=ui.text("",10f,true)
@@ -95,27 +95,27 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         val second=dateColumn("timeline","Previous");previousDate=second.second.first;previousDays=second.second.second
         dates.addView(first.first,ui.weight());ui.divider(dates,40);dates.addView(second.first,ui.weight(.86f))
         ui.add(overview,dates)
-        ui.add(root,overview,9)
+        ui.add(root,overview,14)
 
-        val table=ui.card(12,6)
+        val table=ui.card(12,6).apply{setPadding(dp(6),dp(6),dp(6),dp(8))}
         val header=ui.row().apply{minimumHeight=dp(if(compact)29 else 36)}
-        header.addView(ui.text("Measurement",11f,true,true),LinearLayout.LayoutParams(0,-2,1.20f))
+        header.addView(ui.text("Measurement",11f,true),LinearLayout.LayoutParams(0,-2,1.20f))
         val prevHead=ui.col().apply{gravity=Gravity.CENTER}
-        prevHead.addView(ui.text("Previous",11f,false,true))
+        prevHead.addView(ui.text("Previous",11f))
         previousHeader=ui.text("",9.5f,true).apply{gravity=Gravity.CENTER}
         prevHead.addView(previousHeader,LinearLayout.LayoutParams(-1,-2))
         header.addView(prevHead,LinearLayout.LayoutParams(0,-2,.92f))
         val currentHead=ui.col().apply{gravity=Gravity.CENTER}
-        currentHead.addView(ui.text("Current",11f,false,true))
+        currentHead.addView(ui.text("Current",11f))
         currentHeader=ui.text("",9.5f,true).apply{gravity=Gravity.CENTER}
         currentHead.addView(currentHeader,LinearLayout.LayoutParams(-1,-2))
         header.addView(currentHead,LinearLayout.LayoutParams(0,-2,1.02f))
-        header.addView(ui.text("Change",11f,false,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,.92f))
+        header.addView(ui.text("Change",11f).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,.92f))
         ui.add(table,header)
         items.forEach{(key,title)->
             ui.line(table)
             val line=ui.row().apply{minimumHeight=dp(rowHeight)}
-            line.addView(ui.text(title,12.5f,false,true),LinearLayout.LayoutParams(0,-2,1.20f))
+            line.addView(ui.text(title,12.5f),LinearLayout.LayoutParams(0,-2,1.20f))
             val previousText=ui.text("",13.4f).apply{gravity=Gravity.CENTER}
             line.addView(previousText,LinearLayout.LayoutParams(0,-2,.92f))
             priorLabels[key]=previousText
@@ -151,11 +151,11 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         }
         ui.add(root,table,8)
 
-        val ratio=ui.card(13,8)
+        val ratio=ui.card(13,7)
         val ratioRow=ui.row()
         ratioRow.addView(FitTrackUi.icon(this,"measure",palette.accent),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(7)})
         val left=ui.col()
-        ui.add(left,ui.text("Waist-to-Hip Ratio",11.5f,true,true))
+        ui.add(left,ui.text("Waist-to-Hip Ratio",11.5f,true))
         val ratioScore=ui.row()
         ratioValue=ui.text("—",22f,false,true);ratioScore.addView(ratioValue)
         ratioChange=ui.text("",12f,true);ratioScore.addView(ratioChange,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
@@ -163,10 +163,10 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ratioRow.addView(left,ui.weight())
         ui.divider(ratioRow,37)
         val ref=ui.col()
-        ui.add(ref,ui.text("Previous set",11.5f,true,true))
+        ui.add(ref,ui.text("Previous set",11.5f,true))
         previousRatio=ui.text("—",18f,false,true)
         ui.add(ref,previousRatio,4)
-        ui.add(ref,ui.text("Recorded measurements",10f,true),3)
+        // Missing prior values stay explicitly unavailable; no decorative clinical reference is fabricated.
         ratioRow.addView(ref,ui.weight(.78f))
         ui.add(ratio,ratioRow)
         ui.add(root,ratio,8)
@@ -177,11 +177,11 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
             intArrayOf(Color.rgb(178,166,247),Color.rgb(156,141,232))
             else intArrayOf(Color.rgb(113,92,176),Color.rgb(90,73,149))
         ).apply{cornerRadius=dp(11).toFloat();setStroke(dp(1),formAccent)}
-        saveButton.background=InsetDrawable(RippleDrawable(ColorStateList.valueOf(0x33000000),gradient,null),0,dp(4),0,dp(4))
-        ui.add(root,saveButton,6)
+        saveButton.background=InsetDrawable(RippleDrawable(ColorStateList.valueOf(0x33000000),gradient,null),dp(3),dp(6),dp(3),dp(6))
+        ui.add(root,saveButton,3)
 
-        recent=ui.card(13,8)
-        ui.add(root,recent,7)
+        recent=ui.card(13,6)
+        ui.add(root,recent,4)
         ui.add(root,ui.text(if(Demo.enabled(this))"ⓘ  DEMO data only. Not a medical diagnosis or health advice."
             else "ⓘ  Tape measurements are not a medical diagnosis or health advice.",11f,true).apply{gravity=Gravity.CENTER},10)
 
@@ -247,9 +247,9 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         recent.removeAllViews()
         val title=ui.row()
         title.addView(FitTrackUi.icon(this,"timeline",palette.accent),LinearLayout.LayoutParams(dp(20),dp(20)).apply{marginEnd=dp(7)})
-        title.addView(ui.text("History (Recent)",14f,false,true),ui.weight())
-        val viewAll=ui.text("View All ›",12f,false,true).apply{
-            setTextColor(palette.accent);contentDescription="View all tape history";minHeight=dp(if(compact)30 else 48);gravity=Gravity.CENTER
+        title.addView(ui.text("History (Recent)",12.5f),ui.weight())
+        val viewAll=ui.text("View All ›",12f).apply{
+            setTextColor(formAccent);contentDescription="View all tape history";minHeight=dp(if(compact)27 else 48);gravity=Gravity.CENTER
             isClickable=true;isFocusable=true;setOnClickListener{showHistory(history)}
         }
         title.addView(viewAll)
@@ -257,11 +257,11 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.line(recent)
         val shown=previous?:history.firstOrNull()
         if(shown==null)ui.add(recent,ui.text("No saved measurement sets",12f,true),8)
-        else ui.add(recent,historyRow(shown),4)
+        else ui.add(recent,historyRow(shown),3)
     }
 
     private fun historyRow(item:TapeSnapshot)=ui.row().apply{
-        minimumHeight=dp(if(compact)39 else 50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
+        minimumHeight=dp(if(compact)34 else 50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
         setOnClickListener{showSnapshot(item)}
         val date=ui.col()
         ui.add(date,ui.text(ui.date(item.timestamp),12f,false,true));ui.add(date,ui.text(ui.time(item.timestamp),11f,true),3)

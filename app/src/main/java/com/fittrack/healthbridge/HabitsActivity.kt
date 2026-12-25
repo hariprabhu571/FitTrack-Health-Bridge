@@ -97,7 +97,7 @@ class HabitsActivity : Activity(), DemoSession {
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val shell = col().apply { background=FitTrackTheme.pageBackground(p);clipChildren=false;clipToPadding=true }
         shell.addView(FitTrackUi.brandHeader(this))
-        content = col().apply { setPadding(dp(19), dp(2), dp(16), dp(10)) }
+        content = col().apply { clipToPadding=false;setPadding(dp(if(detailId==null)19 else 15), dp(2), dp(if(detailId==null)16 else 19), dp(10)) }
         selectedDayPanel=null
         val scroll=ScrollView(this).apply { isFillViewport=false;clipChildren=true;clipToPadding=true;addView(content) }
         shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
@@ -113,12 +113,12 @@ class HabitsActivity : Activity(), DemoSession {
         if(icon!=null){
             val tile=FrameLayout(this).apply{background=FitTrackUi.gradientCard(this@HabitsActivity,11,true)}
             tile.addView(FitTrackUi.icon(this,icon,HabitNutritionCharts.violet(this)),FrameLayout.LayoutParams(dp(29),dp(29),Gravity.CENTER))
-            r.addView(tile,LinearLayout.LayoutParams(dp(45),dp(45)).apply{marginEnd=dp(10)})
+            r.addView(tile,LinearLayout.LayoutParams(dp(45),dp(45)).apply{marginStart=dp(10);marginEnd=dp(14)})
         }
         val box=col()
-        box.addView(label(text,30f,bold=true).apply{typeface=FitTrackUi.editorial(this@HabitsActivity);setPadding(0,dp(2),0,0)})
+        box.addView(label(text,if(back)27f else 30f,bold=true).apply{typeface=FitTrackUi.editorial(this@HabitsActivity);setPadding(0,dp(2),0,0)})
         box.addView(label(subtitle,12f,secondary=true).apply{setPadding(0,0,0,0)})
-        r.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{if(!back)marginStart=dp(8)});content.addView(r,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
+        r.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{if(!back)marginStart=dp(8)});content.addView(r,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(if(back)4 else 0);bottomMargin=dp(if(back)11 else 7)})
     }
     private fun habitIcon(h:FitTrackHabits.Habit)=when(h.mode){
         FitTrackHabits.Mode.STEPS->"shoe";FitTrackHabits.Mode.PROTEIN->"nutrition"
@@ -142,7 +142,7 @@ class HabitsActivity : Activity(), DemoSession {
         fun scheduled(date:LocalDate)=visible.map{snap.status(it,date)}.filter{it!=FitTrackHabits.Status.UNSCHEDULED && it!=FitTrackHabits.Status.FUTURE}
         val states=scheduled(selected)
         val completed=states.count{it==FitTrackHabits.Status.COMPLETE}
-        val overview=card().apply{setPadding(dp(9),dp(7),dp(9),dp(7))};val chart=row().apply{gravity=Gravity.CENTER_VERTICAL}
+        val overview=card().apply{setPadding(dp(9),dp(8),dp(9),dp(8))};val chart=row().apply{gravity=Gravity.CENTER_VERTICAL}
         val ring=FrameLayout(this)
         ring.addView(HabitNutritionCharts.Ring(this,if(states.isEmpty())null else completed*100/states.size),FrameLayout.LayoutParams(-1,-1))
         val center=col().apply{
@@ -152,15 +152,15 @@ class HabitsActivity : Activity(), DemoSession {
             addView(label("habits",11f).apply{gravity=Gravity.CENTER})
         }
         ring.addView(center,FrameLayout.LayoutParams(-1,-1))
-        chart.addView(ring,LinearLayout.LayoutParams(0,dp(126),.9f))
+        chart.addView(ring,LinearLayout.LayoutParams(0,dp(126),.94f))
         chart.addView(View(this).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(dp(1),dp(124)).apply{setMargins(dp(7),0,dp(8),0)})
         val trend=col()
-        trend.addView(label("Completion Trend",12f).apply{gravity=Gravity.CENTER})
+        trend.addView(label("Completion Trend",12f).apply{gravity=Gravity.START;setPadding(dp(12),dp(2),0,dp(2))})
         val trendDates=(6 downTo 0).map{selected.minusDays(it.toLong())}
         val rates=trendDates.map{d->val st=scheduled(d);if(st.isEmpty())null else st.count{it==FitTrackHabits.Status.COMPLETE}*100.0/st.size}
         trend.addView(HabitNutritionCharts.Bars(this,rates,100.0,trendDates.map{it.format(DateTimeFormatter.ofPattern("EEE",Locale.getDefault()))}),LinearLayout.LayoutParams(-1,dp(67)))
-        trend.addView(miniTabs(),LinearLayout.LayoutParams(-1,dp(29)).apply{topMargin=dp(4)})
-        chart.addView(trend,LinearLayout.LayoutParams(0,-2,1.1f));overview.addView(chart)
+        trend.addView(miniTabs(),LinearLayout.LayoutParams(-1,dp(29)).apply{topMargin=dp(8);marginStart=dp(6)})
+        chart.addView(trend,LinearLayout.LayoutParams(0,-2,1.06f));overview.addView(chart)
         val dateRow=row()
         if(overviewPeriod==2){
             dateRow.addView(action("‹"){month=month.minusMonths(1);render()},LinearLayout.LayoutParams(dp(35),dp(32)))
@@ -168,23 +168,32 @@ class HabitsActivity : Activity(), DemoSession {
             dateRow.addView(action("›"){if(month<YearMonth.now()){month=month.plusMonths(1);render()}},LinearLayout.LayoutParams(dp(35),dp(32)))
         }else{
             dateRow.addView(action("‹"){overviewDate=selected.minusDays(if(overviewPeriod==1)7 else 1);render()},LinearLayout.LayoutParams(dp(35),dp(32)))
-            dateRow.addView(action(if(overviewPeriod==1)"Week of "+FitTrackHabits.weekRange(selected).format(dateFmt) else "▣  "+selected.format(dateFmt)){
-                android.app.DatePickerDialog(this,{_,y,m,d->overviewDate=LocalDate.of(y,m+1,d);render()},selected.year,selected.monthValue-1,selected.dayOfMonth).apply{datePicker.maxDate=System.currentTimeMillis()}.show()
-            },LinearLayout.LayoutParams(0,dp(32),1f).apply{setMargins(dp(6),0,dp(6),0)})
+            val dateText=if(overviewPeriod==1)"Week of "+FitTrackHabits.weekRange(selected).format(dateFmt) else selected.format(dateFmt)
+            val dateButton=row().apply{
+                gravity=Gravity.CENTER;contentDescription=dateText
+                background=FitTrackUi.ripple(this@HabitsActivity,p.surface,9,p.divider)
+                addView(FitTrackUi.icon(this@HabitsActivity,"calendar"),LinearLayout.LayoutParams(dp(17),dp(20)).apply{marginEnd=dp(5)})
+                addView(label(dateText,13f,bold=true))
+                isClickable=true;isFocusable=true
+                setOnClickListener{
+                    android.app.DatePickerDialog(this@HabitsActivity,{_,y,m,d->overviewDate=LocalDate.of(y,m+1,d);render()},selected.year,selected.monthValue-1,selected.dayOfMonth).apply{datePicker.maxDate=System.currentTimeMillis()}.show()
+                }
+            }
+            dateRow.addView(dateButton,LinearLayout.LayoutParams(0,dp(30),1f).apply{setMargins(dp(6),0,dp(6),0)})
             dateRow.addView(action("›"){overviewDate=minOf(today,selected.plusDays(if(overviewPeriod==1)7 else 1));render()}.apply{isEnabled=selected<today},LinearLayout.LayoutParams(dp(35),dp(32)))
         }
-        content.addView(dateRow,LinearLayout.LayoutParams(-1,-2).apply{setMargins(dp(5),0,dp(5),dp(5))})
+        content.addView(dateRow,LinearLayout.LayoutParams(-1,-2).apply{setMargins(dp(5),0,dp(5),dp(2))})
         val heading=row().apply{setPadding(dp(4),0,dp(3),0)}
         heading.addView(label(if(showArchived)"Archived habits" else listOf("Daily Habits","Weekly Habits","Monthly Habits")[overviewPeriod],18f,bold=true).apply{typeface=FitTrackUi.editorial(this@HabitsActivity)},LinearLayout.LayoutParams(0,-2,1f))
         if(overviewPeriod==0)heading.addView(label("$completed/${states.size} complete",12f))
         content.addView(heading)
         if(visible.isEmpty())card().addView(label(if(showArchived)"No archived habits." else "Create your first habit.",secondary=true))
         visible.forEach{h->
-            val c=card().apply{setPadding(dp(9),dp(2),dp(7),dp(2));(layoutParams as LinearLayout.LayoutParams).bottomMargin=dp(3)}
+            val c=card().apply{setPadding(dp(9),dp(2),dp(7),dp(2));(layoutParams as LinearLayout.LayoutParams).apply{bottomMargin=dp(3);marginStart=dp(3);marginEnd=dp(4)}}
             val r=row().apply{minimumHeight=dp(28)}
-            r.addView(FitTrackUi.icon(this,habitIcon(h),if(h.mode==FitTrackHabits.Mode.PROTEIN)HabitNutritionCharts.violet(this) else p.accent),LinearLayout.LayoutParams(dp(28),dp(28)).apply{marginEnd=dp(8)})
+            r.addView(FitTrackUi.icon(this,habitIcon(h),if(h.mode==FitTrackHabits.Mode.PROTEIN)HabitNutritionCharts.violet(this) else p.accent),LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(17)})
             val labels=col()
-            labels.addView(label(h.name,11.5f,bold=true).apply{setPadding(0,0,0,0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+            labels.addView(label(h.name,10.75f,bold=true).apply{setPadding(0,0,0,0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
             val start=when(overviewPeriod){1->FitTrackHabits.weekRange(selected);2->month.atDay(1);else->selected}
             val end=when(overviewPeriod){1->minOf(today,start.plusDays(6));2->minOf(today,month.atEndOfMonth());else->selected}
             val summary=FitTrackHabits.summarize(generateSequence(start){it.plusDays(1)}.takeWhile{it<=end}.map{snap.status(h,it)}.toList())
@@ -226,10 +235,10 @@ class HabitsActivity : Activity(), DemoSession {
         if(!showArchived){
             val buttons=row();buttons.addView(action("+ Add habit"){edit(null)},LinearLayout.LayoutParams(0,dp(34),1f).apply{marginEnd=dp(7)})
             buttons.addView(action("Habit Details ›"){habitChooser(all,selected)},LinearLayout.LayoutParams(0,dp(34),1f))
-            content.addView(buttons,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+            content.addView(buttons,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3);bottomMargin=dp(17)})
             card().apply{
-                setPadding(dp(9),dp(6),dp(9),dp(6))
-                (layoutParams as LinearLayout.LayoutParams).apply{marginStart=-dp(8);marginEnd=-dp(5)}
+                setPadding(dp(9),dp(8),dp(9),dp(8))
+                (layoutParams as LinearLayout.LayoutParams).apply{marginStart=-dp(9);marginEnd=-dp(6)}
                 addView(label("Habit history",14.5f,bold=true))
                 addView(label("$completed / ${states.size} completed · Open a habit for its calendar",10.5f,secondary=true))
                 fun historyRow(name:String,value:String,hit:(()->Unit)?=null){
@@ -407,15 +416,18 @@ class HabitsActivity : Activity(), DemoSession {
             addView(FitTrackUi.icon(this@HabitsActivity,"chevron"),LinearLayout.LayoutParams(dp(20),dp(23)))
         }
         content.addView(editButton,LinearLayout.LayoutParams(-1,dp(36)).apply{bottomMargin=dp(8)})
-        val history=card()
-        history.addView(label("Recorded days",16f,bold=true))
+        val history=card().apply{
+            setPadding(dp(9),dp(6),dp(9),dp(6))
+            (layoutParams as LinearLayout.LayoutParams).apply{topMargin=dp(14);marginStart=-dp(4);marginEnd=-dp(9)}
+        }
+        history.addView(label("Recorded days",14.5f,bold=true))
         history.addView(label("Completed, missed and unknown shown separately.",10f,true))
         dates.filter{it<=today}.takeLast(3).asReversed().forEach{date->
-            history.addView(View(this).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(4);bottomMargin=dp(4)})
+            history.addView(View(this).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(2);bottomMargin=dp(2)})
             val line=row()
-            line.addView(label(date.format(dateFmt),12f,true),LinearLayout.LayoutParams(0,-2,1f))
+            line.addView(label(date.format(dateFmt),11f,true).apply{setPadding(0,dp(1),0,dp(1))},LinearLayout.LayoutParams(0,-2,1f))
             val st=snap.status(h,date)
-            line.addView(label(snap.value(h,date)?.let{format(it)+" "+h.mode.unit}?:stateLabel(st),12f,bold=true))
+            line.addView(label(snap.value(h,date)?.let{format(it)+" "+h.mode.unit}?:stateLabel(st),11f,bold=true).apply{setPadding(0,dp(1),0,dp(1))})
             line.setOnClickListener{selectedHabitDate=date;showSelectedDay=true;revealSelectedDay=true;render()};history.addView(line)
         }
         if(showSelectedDay){
