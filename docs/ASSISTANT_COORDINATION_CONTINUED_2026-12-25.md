@@ -41,3 +41,6 @@ Build58 consolidated main `3e5b95081d0c5120fa2d2e6c4feed2a26333f11e`, tree 39cb1
 
 ### 17:20 IST
 Build58 official actual Android signed compile PASS and 58/58 unit tests (0 failures/skips), v58 baseline49; APK SHA256 `ab3437eda92497074629149b5f73dbf955e387c7c65fda7b995d55e5b80e3597`, same original signer; Gradle115s. All 25 UI/reference groups launched/queued. Full typecheck after final Body merge no new application/test diagnostics. User 17:17 link/status, no final visual result yet. No APK delivered.
+
+### 17:25 IST
+Build58 signed compile+58 unit pass; all 24 actual reference captures PASS. 11/17 functional groups passed at check, dark Profile failed because Edit Profile explanatory string shortened to `For future scale estimates. Saved readings stay unchanged.`; restore full `Age, height and sex are used for future scale estimates. Saved readings stay unchanged.` (visible/accessibility and no harness relaxation, same font). Five functional groups still running. Release integrator prepares exact one-line correction, hold until remaining actual results. 5% comparison pending; no final APK. Next checkpoint 17:30 or completion.
