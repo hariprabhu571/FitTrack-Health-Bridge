@@ -164,3 +164,7 @@ Actual Build51 report compared 19 references, 0 strict passes. 12/17 functional 
 ### 2026-12-25 16:00 IST — Build53 signed compile and tests pass
 - CI actual Gradle/Kotlin compile and release signed APK PASS, 53/53 unit tests (0 fails or skips), Gradle 85s; package version53 and original signer, Build49 baseline. Candidate SHA256 `55147ad4e7e3d9eb510d3fdeda9804db7a8fd527b5ab99a1bbd28d0aad1f2075`. Run 51770308872; all remaining functional and flat reference groups starting. Do not confuse compile success with visual acceptance.
 - User notified of verified build trigger at 15:56; await complete test/comparison results, next checkpoint 16:05 or completion; no APK delivered. User wants final chat update on build completion.
+
+
+### 2026-12-25 16:05 IST — Build53 reference captures and regression progress
+- All eight independent reference capture groups PASS, 24 genuine signed-APK states captured. 13/17 functional groups PASS including both current Body groups and signed upgrade/history (confirmed by run job list), four remaining running at check; no failure observed. Exact visual acceptance still pending (independent PNG comparison in progress, official waits for functional matrix). No APK released. User requested chat update on build completion; latest 15:56 live build link sent. Continue compare without changing thresholds or scope.
