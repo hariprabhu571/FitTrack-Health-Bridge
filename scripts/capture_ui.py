@@ -1154,7 +1154,13 @@ def tour(root,theme,section="full"):
         assert "94 percent of goal" in desc and "Below goal" in desc,desc
         assert require(root,"Fri, 24 Jan 2025 · Future date").get("clickable")!="true"
         capture("steps-history-calendar","Thu, 23 Jan 2025 · 8,420 steps")
-        tap_node(previous);root=wait_ui();require(root,"Recorded steps");require(root,"7,518 steps");require(root,"241 kcal")
+        tap_node(previous);root=wait_ui();require(root,"Recorded steps");require(root,"7,518 steps")
+        # Jan 22's latest demo weight is its 07:30 manual 89.6 kg, after
+        # the 06:30 scale reading. Own-date walking estimate: 7518 steps,
+        # 178 cm height, 40% step length and 0.5 kcal/kg/km -> 239.806 -> 240.
+        expected_previous_kcal=round(7518*(178/100*.40)/1000*.50*89.6)
+        assert expected_previous_kcal==240
+        require(root,"Walking calories (estimated)");require(root,f"{expected_previous_kcal} kcal")
         root=scroll_until(root,"Daily step history");go("Previous steps history month");require(root,"December 2024")
         go("Next steps history month");require(root,"January 2025")
         root=scroll_until(root,"Thu, 23 Jan 2025 · 8,420 steps")
