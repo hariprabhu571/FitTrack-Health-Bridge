@@ -2719,138 +2719,84 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
     }
     private fun goals() {
-        referenceProfileTitle("Goals & Plan","Your targets, progress, and daily plan",7)
+        referenceProfileTitle("Goals & Plan","Set your personal targets",7)
         val goalPrefs=getSharedPreferences("fittrack_goals",MODE_PRIVATE)
-        val units=mapOf("steps" to "steps","calories" to "kcal","protein" to "g","sleepHours" to "h","water" to "L")
-        val domains=listOf(Triple("steps","Steps","shoe"),Triple("protein","Protein","nutrition"),
-            Triple("water","Water","water"),Triple("sleepHours","Sleep","moon"),Triple("calories","Energy","nutrition"))
         val now=Demo.today(this@MainActivity)
         val history=ScaleHistory.read(this).filter{it.date?.isAfter(now)==false}
         val current=compareSaved(history,"Weight",null)?.value
-        val target=goalPrefs.getFloat("target",0f).toDouble().takeIf{it.isFinite()&&it>0}
-        val start=goalPrefs.getFloat("start",0f).toDouble().takeIf{it.isFinite()&&it>0}
-        val weightProgress=recordedWeightProgress(start,current,target)
-        fun editWeight(){
-            valueDialog("Weight target (kg)",target?.toString().orEmpty()){n->
-                if(n in 25.0..350.0){
-                    goalPrefs.edit().putFloat("target",n.toFloat()).apply{
-                        if(current!=null)putFloat("start",current.toFloat()) else remove("start")
-                    }.apply()
-                    render()
-                }else toast("Enter a valid weight")
-            }
-        }
-        referenceProfilePanel(top=15,padding=11){
-            setPadding(dp(11),dp(8),dp(11),dp(8))
-            val hero=row()
-            hero.addView(profileRing(weightProgress?.percent,"Weight\nGoal Progress","reduced"),LinearLayout.LayoutParams(0,dp(160),1.15f))
-            profileVRule(hero,145)
-            val facts=col().apply{referenceBodyLift(this,y=0)}
-            fun fact(icon:String,name:String,value:Double?){
-                val r=row().apply{minimumHeight=dp(53)}
-                r.addView(referencePanelIcon(icon,if(icon=="flag")palette.accent else palette.text,24),LinearLayout.LayoutParams(dp(42),dp(35)).apply{marginEnd=dp(10)})
-                val txt=col().apply{
-                    addView(referenceBodyLabel(name,13f,ratio=.98f))
-                    add(this,referenceWeightText(value),2)
-                }
-                r.addView(txt,LinearLayout.LayoutParams(0,-2,1f))
-                facts.addView(r)
-            }
-            fact("measure","Starting Weight",start);profileDivider(facts)
-            fact("ring","Current Weight",current);profileDivider(facts)
-            fact("flag","Target Weight",target)
-            hero.addView(facts,LinearLayout.LayoutParams(0,-2,1f))
-            addView(hero);addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(4)});profileDivider(this)
-            val lower=row().apply{setPadding(dp(7),0,0,0)}
-            profileFact(lower,"Distance to Target",simpleValue(weightProgress?.remainingKg,"kg",1))
-            profileVRule(lower,37)
-            val reduce=col().apply{
-                addView(uiText(weightProgress?.let{"↓ ${it.percent}%"}?:"—",17f,bold=true))
-                add(this,uiText("of original distance",13f,true),1)
-            }
-            lower.addView(reduce,LinearLayout.LayoutParams(0,-2,1f))
-            add(this,lower,6)
-            if(weightProgress?.furtherAway==true)add(this,uiText("Current reading is further from the target.",13f,true),4)
-            else if(target==null)add(this,uiText("Set a target to calculate progress.",13f,true),4)
-            else if(weightProgress==null)add(this,uiText("Starting and current readings are needed.",13f,true),4)
-            contentDescription="Weight target"
-            isClickable=true;isFocusable=true;setOnClickListener{editWeight()}
-        }
-        val targetsHead=row().apply{setPadding(dp(7),0,0,0)}
-        targetsHead.addView(uiText("Your Daily Targets",18f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)},LinearLayout.LayoutParams(0,-2,1f))
-        val editButton=row().apply{background=referenceProfileAction(false);minimumHeight=dp(48);setPadding(dp(10),dp(2),dp(10),dp(2));isClickable=true;isFocusable=true;contentDescription="Set target";setOnClickListener{editWeight()}}
-        editButton.addView(smallIcon("edit",palette.text,18),LinearLayout.LayoutParams(dp(25),dp(23)))
-        editButton.addView(referenceBodyLabel("Edit Target",14f,bold=true,ratio=.98f,medium=true));targetsHead.addView(editButton)
-        add(content,targetsHead,6)
-        fun formatTarget(key:String,value:Double?):String {
-            if(key=="sleepHours" && value!=null){
-                val mins=kotlin.math.round(value*60).toInt()
-                return "${mins/60}h ${mins%60}m"
-            }
-            return simpleValue(value,if(key=="steps")"" else units.getValue(key),if(key=="water")1 else 0)
+        val domains=listOf(Triple("steps","Steps","shoe"),Triple("protein","Protein","nutrition"),
+            Triple("weight","Weight","scaleReading"),Triple("calories","Calories","flame"),
+            Triple("sleepHours","Sleep","moonstar"),Triple("water","Water","water"))
+        val units=mapOf("steps" to "steps","protein" to "g","weight" to "kg","calories" to "kcal","sleepHours" to "hours","water" to "L")
+        fun target(key:String):Double?=if(key=="weight")goalPrefs.getFloat("target",0f).toDouble().takeIf{it.isFinite()&&it>0} else data.target(key)
+        fun dueDate(key:String):LocalDate?=runCatching{LocalDate.parse(data.get("goal_due_"+key))}.getOrNull()
+        fun targetDisplay(key:String,value:Double?):String{
+            if(value==null)return "Not set"
+            if(key=="sleepHours")return homeDuration(value)
+            return simpleValue(value,units.getValue(key),if(key in listOf("weight","water"))1 else 0)
         }
         fun editTarget(key:String,title:String){
-            val currentTarget=data.target(key)
-            valueDialog("$title target",currentTarget?.toString().orEmpty()){n->
-                if(n>0){data.set("goal_"+key,n.toString());render()}else toast("Target must be positive")
+            val initial=target(key)
+            var due=dueDate(key)
+            val numeric=field("$title target ("+units.getValue(key)+")",initial?.toString().orEmpty())
+            val box=col().apply{setPadding(dp(18),dp(12),dp(18),dp(16));addView(numeric)}
+            val dateButton=action(due?.let{dateLabel(it)}?:"Set optional due date"){}
+            dateButton.contentDescription="Set due date"
+            dateButton.setOnClickListener{
+                val selected=(due?:now).coerceAtLeast(now)
+                android.app.DatePickerDialog(this@MainActivity,{_,y,m,d->
+                    due=LocalDate.of(y,m+1,d);dateButton.text=due?.let{dateLabel(it)}
+                },selected.year,selected.monthValue-1,selected.dayOfMonth).apply{
+                    datePicker.minDate=now.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }.show()
             }
-        }
-        val visible=domains.take(4)
-        visible.chunked(2).forEach{pair->
-            val grid=row()
-            pair.forEachIndexed{i,(key,title,icon)->
-                val value=data.target(key)
-                val tile=uiCard(12).apply{
-                    setPadding(dp(11),dp(4),dp(11),dp(4));minimumHeight=dp(82)
-                    background=referenceProfileSurface(10)
-                    val name=row();name.addView(smallIcon(icon,if(key=="protein"||key=="sleepHours")android.graphics.Color.rgb(186,171,236) else palette.accent,20),LinearLayout.LayoutParams(dp(35),dp(23)))
-                    name.addView(referenceBodyLabel(title,13f,ratio=.98f,dy=2));addView(name)
-                    val r=row().apply{gravity=Gravity.BOTTOM}
-                    val textBox=col().apply{
-                        addView(referenceBodyLabel(formatTarget(key,value),21f,bold=true,medium=true,ratio=.98f))
-                        add(this,uiText(if(value==null)"No target set" else "daily target",13f,true),2)
-                    }
-                    r.addView(textBox,LinearLayout.LayoutParams(0,-2,1f))
-                    r.addView(profileSpark((6 downTo 0).map{daily(now.minusDays(it.toLong()),key)},if(key=="protein"||key=="sleepHours"){
-                        if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(186,171,236) else palette.accent
-                    }else palette.accent,horizontal=key=="sleepHours"),LinearLayout.LayoutParams(dp(55),dp(29)).apply{marginStart=dp(4)})
-                    addView(r)
-                    contentDescription="$title, "+formatTarget(key,value)+", edit target";isClickable=true;isFocusable=true
-                    setOnClickListener{editTarget(key,title)}
+            add(box,uiText("Due date (optional)",13f,true),10)
+            add(box,dateButton,3)
+            add(box,action("Clear due date"){due=null;dateButton.text="Set optional due date"},3)
+            val dialog=AlertDialog.Builder(this@MainActivity).setTitle("$title target").setView(box)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save",null).show()
+            FitScreen.tint(this@MainActivity,dialog)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                val value=numeric.text.toString().replace(',','.').toDoubleOrNull()
+                val valid=value!=null&&value.isFinite()&&value>0&&when(key){
+                    "weight"->value in 25.0..350.0
+                    "steps"->value%1.0==0.0
+                    "sleepHours"->value<=24.0
+                    else->true
                 }
-                grid.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(i==1)marginStart=dp(10)})
-            }
-            add(content,grid,6)
-        }
-        // Preserve all available target and period information below the reference's four primary targets.
-        referenceProfileFooter("Progress detail","Start ${number(start)} kg • Current ${number(current)} kg • Target ${number(target)} kg",top=23){
-            referenceProfileFootRow(this,"Original distance",if(start!=null&&target!=null)simpleValue(kotlin.math.abs(start-target),"kg",1) else "—")
-            profileDivider(this);referenceProfileFootRow(this,"Remaining",simpleValue(weightProgress?.remainingKg,"kg",1))
-            profileDivider(this);referenceProfileFootRow(this,"Distance reduced",weightProgress?.let{"${it.percent}%"}?:"—")
-        }
-        content.addView(View(this),LinearLayout.LayoutParams(-1,dp(8)))
-        val energyTarget=data.target("calories")
-        profilePanel(top=10,padding=9){
-            profileInfoRow(this,"nutrition","Energy budget",formatTarget("calories",energyTarget),"Today "+formatTarget("calories",daily(now,"calories")))
-            add(this,profileButton("Edit energy target"){editTarget("calories","Energy (kcal)")},3)
-        }
-        profilePanel(top=8,padding=10){
-            addView(uiText("Today's plan",16f,bold=true))
-            caption(this,dateLabel(now))
-            domains.forEachIndexed{i,(key,title,icon)->
-                if(i>0)profileDivider(this)
-                val value=daily(now,key)
-                val tgt=data.target(key)
-                val desc=when{
-                    value==null->"No record today"
-                    tgt==null->source(now,key)
-                    key=="calories"->if(value>tgt)"${simpleValue(value-tgt,"kcal",0)} over" else "${simpleValue(tgt-value,"kcal",0)} remaining"
-                    else->"${(value/tgt*100).toInt()}% of target · "+source(now,key)
-                }
-                profileInfoRow(this,icon,title,formatTarget(key,value),desc)
+                if(!valid){numeric.error="Enter a valid positive target";return@setOnClickListener}
+                val n=value!!
+                if(key=="weight"){
+                    if(initial!=n)goalPrefs.edit().putFloat("target",n.toFloat()).apply{
+                        if(current!=null)putFloat("start",current.toFloat())else remove("start")
+                    }.apply()
+                }else data.set("goal_"+key,n.toString())
+                data.set("goal_due_"+key,due?.toString().orEmpty())
+                dialog.dismiss();render()
             }
         }
+        add(content,uiText("Your Targets",19f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);setPadding(dp(4),0,0,0)},15)
+        domains.forEach{(key,title,icon)->
+            val value=target(key)
+            val due=dueDate(key)
+            val card=referenceProfilePanel(top=8,padding=10,start=0,end=0){
+                val r=row().apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(64)}
+                r.addView(smallIcon(icon,if(key in listOf("protein","sleepHours","calories"))s24Violet else palette.accent,25),LinearLayout.LayoutParams(dp(37),dp(37)).apply{marginEnd=dp(8)})
+                r.addView(col().apply{
+                    addView(uiText(title,15f,bold=true))
+                    addView(uiText(if(key=="weight")"Target weight" else if(key=="calories")"Daily energy budget" else "Daily target",12f,true))
+                    if(due!=null)addView(uiText("Due "+dateLabel(due),12f,true))
+                },LinearLayout.LayoutParams(0,-2,1f))
+                r.addView(uiText(targetDisplay(key,value),20f,bold=true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1f))
+                r.addView(FitTrackUi.iconButton(this@MainActivity,"edit","Edit $title target"){editTarget(key,title)},LinearLayout.LayoutParams(dp(48),dp(48)))
+                addView(r)
+                contentDescription="$title target, "+targetDisplay(key,value)+(due?.let{", due "+dateLabel(it)}?:"")
+                isClickable=true;isFocusable=true;setOnClickListener{editTarget(key,title)}
+            }
+        }
+        add(content,uiText("Targets sync across your dashboard, history and reports. Due dates are optional planning milestones.",13f,true),10)
     }
+
     private var reportEnd=LocalDate.now()
     private var reportExpanded=false
     private fun reportSeries(name:String,days:Int,end:LocalDate):List<Pair<LocalDate,Double>>{

@@ -92,7 +92,7 @@ def capture_page(page, manifest):
     elif page=="15":
         home_tile("Sleep");expected=["Last 7 nights","Saved Sleep Logs"]
     elif page=="16":
-        profile("Goals & plan");expected=["Weight target","28 percent"]
+        profile("Goals & plan");expected=["Steps target","Protein target","Weight target","Calories target","Sleep target","Water target"]
     elif page=="17":
         profile("Reports");go("Weekly");expected=["Weekly highlights","Last 7 days"]
     elif page=="19":

@@ -577,11 +577,12 @@ def tour(root,theme,section="full"):
             root=scroll_until(root,title);require(root,title)
         go("Profile")
         go("Goals & plan");capture("goals","Weight target")
-        require(root,"28 percent")  # The top progress ring exposes the accessible percentage.
-        root=scroll_until(root,"Distance reduced")
-        capture("goals-weight-progress","Distance reduced");require(root,"28%");require(root,"28 percent")
-        root=scroll_until(root,"Set target",up=True)
-        go("Set target");capture("target","Save");back();back()
+        for label in ("Steps target","Protein target","Weight target","Calories target","Sleep target","Water target"):
+            root=scroll_until(root,label);require(root,label)
+        capture("goals-targets","Water target")
+        assert not any("Today's plan" in (n.get("text") or "") for n in root.iter("node")), "Duplicate daily plan must not remain"
+        root=scroll_until(root,"Weight target",up=True);require(root,"80.0 kg")
+        go("Weight target");capture("target","Save");require(root,"Set due date");back();back()
     if contains_section("profile"):
         go("Profile");go("Edit profile");capture("display-name","Edit profile")
         for label in ("Display name","Age (years)","Height (cm)","Sex","Female","Male","Not set","Save profile"):
@@ -811,7 +812,7 @@ SCREENSHOT_GROUPS={
     "habits": ("habits","habit-new","habits-week","habits-month","habit-detail","habit-range",
                "habit-selected-day","habit-colors","habit-edit","habit-detail-reference"),
     "analytics": ("analytics","manual-chart","steps-history","calories-history","reports","weekly","monthly-report",
-                  "goals","goals-weight-progress","target"),
+                  "goals","goals-targets","target"),
     "profile": ("display-name","scale-profile","profile-saved","settings","privacy","advanced"),
     "sync": ("reminders","reminders-water","reminders-workout","sync","nutrition",
              "nutrition-protein-goal","nutrition-monthly","nutrition-monthly-day",
