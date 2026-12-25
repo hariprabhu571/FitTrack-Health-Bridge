@@ -16,9 +16,10 @@ object FitTrackBottomNav {
     private data class Item(val title:String,val icon:String)
     private val items=listOf(Item("Home","home"),Item("Habits","habitcheck"),Item("Quick add","plus"),Item("Measure","measure"),Item("Profile","profile"))
     val tabDestinations=setOf("Home","Habits","Measure","Profile")
-    val externalDestinations=tabDestinations+setOf("Quick add","Timeline","Analytics","Nutrition","Log Water","Log Workout","Log Sleep","Habits","Manual entries","Reminders")
+    val externalDestinations=tabDestinations+setOf("Quick add","Timeline","Analytics","Nutrition","Log Water","Log Workout","Log Sleep","Sleep","Habits","Manual entries","Reminders","Goals")
     fun quickDestination(action:String):String=when(action){
-        "Meal"->"Nutrition";"Water"->"Log Water";"Workout"->"Log Workout";"Sleep"->"Log Sleep";"Habit"->"Habits"
+        "Meal"->"Nutrition";"Water"->"Log Water";"Workout"->"Log Workout";"Sleep"->"Sleep";"Habit"->"Habits"
+        "Goals & Plan"->"Goals"
         else->action
     }
     fun defaultCurrent(activity:Activity)=when(activity){
@@ -42,65 +43,61 @@ object FitTrackBottomNav {
 
     private fun bar(activity:Activity,current:String,expanded:Boolean,navigate:(String)->Unit):LinearLayout{
         val p=FitTrackTheme.palette(activity);val dark=FitTrackTheme.isDark(activity)
-        val refCompact=activity.resources.configuration.screenWidthDp>=360 && activity.resources.configuration.fontScale<=1.15f
+        val fontScale=activity.resources.configuration.fontScale.coerceAtLeast(1f)
+        val widthDp=activity.resources.configuration.screenWidthDp
+        // Five equal, full-height targets; only the caption can wrap for large text.
+        val labelLines=if(fontScale>1.30f || widthDp<330 || (widthDp<360 && fontScale>1.15f))2 else 1
+        val labelHeight=kotlin.math.ceil(15.5f*fontScale*labelLines).toInt()
+        val tabHeight=(30+labelHeight+4).coerceAtLeast(48)
         fun dp(n:Int)=FitTrackUi.dp(activity,n)
-        val dock=if(dark)Color.rgb(20,26,35) else p.surface
-        val selectedFill=if(dark)Color.rgb(34,51,69) else p.elevated
-        val outline=if(dark)Color.rgb(56,69,82) else p.divider
+        val dock=if(dark)Color.rgb(18,24,32) else p.surface
+        val outline=if(dark)Color.rgb(44,55,68) else p.divider
+        val selectedTint=Color.argb(if(dark)29 else 17,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
         val bar=LinearLayout(activity).apply{
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
             clipChildren=false;clipToPadding=false
-            setPadding(dp(1),dp(4),dp(1),dp(4))
-            background=FitTrackUi.round(activity,dock,22,outline)
-            minimumHeight=dp(if(refCompact)71 else 75)
+            setPadding(dp(3),dp(3),dp(3),dp(3))
+            background=FitTrackUi.round(activity,dock,18,outline)
+            elevation=dp(2).toFloat()
+            minimumHeight=dp(tabHeight+6)
         }
         items.forEach{item->
             val centre=item.title=="Quick add";val selected=item.title==current&&!centre
-            val tint=if(selected)p.accent else p.secondaryText
+            val tint=if(selected||centre)p.accent else p.secondaryText
             val tab=LinearLayout(activity).apply{
-                orientation=LinearLayout.VERTICAL;gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                clipChildren=false;clipToPadding=false;minimumHeight=dp(if(refCompact)62 else 66)
+                orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
                 isClickable=true;isFocusable=true;isSelected=selected
                 contentDescription=if(centre&&expanded)"Close quick add" else item.title
-                if(centre){
-                    val disc=FrameLayout(activity).apply{
-                        background=FitTrackUi.round(activity,p.accent,32,if(dark)Color.rgb(67,100,125) else p.accent).apply{setStroke(dp(2),if(dark)Color.rgb(44,68,86) else p.accent)}
-                        elevation=dp(2).toFloat()
-                        addView(FitTrackUi.icon(activity,if(expanded)"nav-close" else "nav-plus",if(dark)Color.rgb(12,22,32) else p.background),
-                            FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER))
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                background=FitTrackUi.ripple(activity,Color.TRANSPARENT,13)
+                val symbol=FrameLayout(activity).apply{
+                    // Same icon shelf/baseline for every tab; no oversized floating circle.
+                    if(centre){
+                        background=FitTrackUi.round(activity,p.accent,15)
+                        addView(FitTrackUi.icon(activity,if(expanded)"close" else "plus",p.background),
+                            FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER))
+                    }else{
+                        if(selected)background=FitTrackUi.round(activity,selectedTint,10)
+                        // Use the normal rounded 1.65-unit vector stroke, not the old heavy nav variant.
+                        addView(FitTrackUi.icon(activity,item.icon,tint),FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER))
                     }
-                    addView(disc,LinearLayout.LayoutParams(dp(60),dp(60)).apply{topMargin=dp(if(refCompact)-11 else -12);bottomMargin=dp(1)})
-                    addView(FitTrackUi.label(activity,"Quick add",if(refCompact)10.2f else 12f,false,true).apply{
-                        if(refCompact){typeface=FitTrackUi.overlaySans(activity,true);translationX=dp(1).toFloat();translationY=dp(1).toFloat()}
-                        setTextColor(p.accent);gravity=Gravity.CENTER;isSingleLine=true
-                        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    })
-                } else {
-                    val panel=LinearLayout(activity).apply{
-                        orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
-                        background=FitTrackUi.ripple(activity,if(selected)selectedFill else Color.TRANSPARENT,13)
-                        addView(FitTrackUi.icon(activity,"nav-"+item.icon,tint).apply{
-                            if(refCompact&&item.icon=="measure"){scaleX=.96f;scaleY=.94f;translationY=dp(1).toFloat()}
-                            if(refCompact&&item.icon=="timeline"){scaleY=.91f;translationY=dp(1).toFloat()}
-                        },LinearLayout.LayoutParams(dp(28),dp(28)).apply{bottomMargin=dp(2)})
-                        addView(FitTrackUi.label(activity,item.title,if(refCompact)10.9f else 12f,!selected,selected).apply{
-                            if(refCompact){typeface=FitTrackUi.overlaySans(activity,selected);translationY=dp(1).toFloat();textScaleX=1.05f}
-                            setTextColor(tint);gravity=Gravity.CENTER;isSingleLine=true
-                            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        })
-                    }
-                    addView(panel,LinearLayout.LayoutParams(dp(minOf(61,(activity.resources.configuration.screenWidthDp-34)/5)),dp(if(refCompact)53 else 55)).apply{topMargin=dp(2)})
-                    addView(View(activity).apply{
-                        background=FitTrackUi.round(activity,if(selected)p.accent else Color.TRANSPARENT,3)
-                    },LinearLayout.LayoutParams(dp(18),dp(4)).apply{topMargin=dp(5)})
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
-                if(ValueAnimator.areAnimatorsEnabled()){
-                    val symbol=getChildAt(0)
-                    setOnTouchListener{_,event->
-                        val scale=if(event.actionMasked==MotionEvent.ACTION_DOWN).94f else 1f
-                        if(event.actionMasked!=MotionEvent.ACTION_MOVE)symbol.animate().scaleX(scale).scaleY(scale).setDuration(100).start()
-                        false
+                addView(symbol,LinearLayout.LayoutParams(dp(if(centre)32 else 36),dp(30)))
+                val caption=FitTrackUi.label(activity,if(centre&&expanded)"Close" else item.title,11.3f,false,false).apply{
+                    setTextColor(tint);gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    maxLines=labelLines;ellipsize=android.text.TextUtils.TruncateAt.END
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                addView(caption,LinearLayout.LayoutParams(-1,dp(labelHeight)).apply{topMargin=dp(3)})
+                if(ValueAnimator.areAnimatorsEnabled())setOnTouchListener{_,event->
+                    if(event.actionMasked!=MotionEvent.ACTION_MOVE){
+                        val scale=if(event.actionMasked==MotionEvent.ACTION_DOWN).93f else 1f
+                        symbol.animate().cancel()
+                        symbol.animate().scaleX(scale).scaleY(scale).setDuration(100)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                     }
+                    false
                 }
                 setOnClickListener{
                     performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
@@ -108,7 +105,7 @@ object FitTrackBottomNav {
                 }
                 if(centre)setOnLongClickListener{navigate("Manual entries");true}
             }
-            bar.addView(tab,LinearLayout.LayoutParams(0,dp(if(refCompact)64 else 68),if(!refCompact&&centre)1.08f else 1f).apply{marginStart=dp(1);marginEnd=dp(1)})
+            bar.addView(tab,LinearLayout.LayoutParams(0,dp(tabHeight),1f))
         }
         return bar
     }

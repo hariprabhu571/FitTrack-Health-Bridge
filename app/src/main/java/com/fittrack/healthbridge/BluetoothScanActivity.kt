@@ -365,12 +365,16 @@ class BluetoothScanActivity : Activity(), DemoSession {
   profile.addView(FitTrackUi.label(this,"Profile for composition estimates",18f,false,true))
       ageInput = EditText(this).apply { hint = "Age (years)"; inputType = 2 }
   heightInput = EditText(this).apply { hint = "Height (cm)"; inputType = 2 }
-  sexInput = Spinner(this).apply { adapter = ArrayAdapter(this@BluetoothScanActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Male", "Female")) }
+  sexInput = Spinner(this).apply { adapter = ArrayAdapter(this@BluetoothScanActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Male", "Female", "Not set")) }
   profile.addView(FitTrackUi.label(this,"Age · years",14f,true));profile.addView(ageInput)
   profile.addView(FitTrackUi.label(this,"Height · cm",14f,true));profile.addView(heightInput)
   profile.addView(FitTrackUi.label(this,"Sex used for estimates",14f,true));profile.addView(sexInput)
   restoreProfile()
   profile.addView(Button(this).apply { text = "Save profile"; setOnClickListener { saveProfile() } })
+  advanced.addView(Button(this).apply {
+   text = "Scale history import / export"
+   setOnClickListener { startActivity(Intent(this@BluetoothScanActivity,BluetoothScanActivity::class.java).putExtra("section","history")) }
+  })
   advanced.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
   compositionOutput = TextView(this).apply { text = "Body composition: scan first, then calculate."; textSize = 17f }
   advanced.addView(compositionOutput)
@@ -425,13 +429,13 @@ class BluetoothScanActivity : Activity(), DemoSession {
   val prefs = getSharedPreferences("hb411_profile", Context.MODE_PRIVATE)
   if (prefs.contains("age")) ageInput.setText(prefs.getInt("age", 0).toString())
   if (prefs.contains("height")) heightInput.setText(prefs.getInt("height", 0).toString())
-  sexInput.setSelection(prefs.getInt("sex", 0).coerceIn(0, 1))
+  sexInput.setSelection(when(prefs.getInt("sex", -1)){0->0;1->1;else->2})
  }
  private fun saveProfile(): Boolean {
   val age = ageInput.text.toString().toIntOrNull()
   val height = heightInput.text.toString().toIntOrNull()
-  if (age == null || age !in 1..120 || height == null || height !in 80..250) {
-   Toast.makeText(this, "Enter valid age and height first.", Toast.LENGTH_SHORT).show()
+  if (age == null || age !in 1..120 || height == null || height !in 80..250 || sexInput.selectedItemPosition !in 0..1) {
+   Toast.makeText(this, "Enter valid age, height and sex first.", Toast.LENGTH_SHORT).show()
    return false
   }
   getSharedPreferences("hb411_profile", Context.MODE_PRIVATE).edit()
@@ -445,8 +449,8 @@ class BluetoothScanActivity : Activity(), DemoSession {
   val reading = lastReading ?: run { compositionOutput.text = "No decoded HB-411 reading. Capture advertising first."; return }
   val age = ageInput.text.toString().toIntOrNull()
   val height = heightInput.text.toString().toIntOrNull()
-  if (age == null || height == null || age !in 1..120 || height !in 80..250) {
-   compositionOutput.text = "Enter valid age (1–120) and height (80–250 cm)."
+  if (age == null || height == null || age !in 1..120 || height !in 80..250 || sexInput.selectedItemPosition !in 0..1) {
+   compositionOutput.text = "Enter valid age (1–120), height (80–250 cm) and sex."
    return
   }
   if (reading.adc !in 1..1000) {
@@ -485,7 +489,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
    if(entries.isEmpty())historyList.addView(FitTrackUi.label(this,"No saved measurements yet.",14f,true))
    entries.take(60).forEach{entry->
     val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(34,32,34,32);background=FitTrackUi.round(this@BluetoothScanActivity,p.surface,15,p.divider)}
-    box.addView(FitTrackUi.label(this,displayScaleTimestamp(entry.timestamp),13f,true))
+    box.addView(FitTrackUi.label(this,FitTrackDisplayFormat.scaleTimestamp(this,entry.timestamp),13f,true))
     box.addView(FitTrackUi.label(this,"%.2f kg".format(Locale.US,entry.metrics.getValue("Weight")),23f,false,true))
     box.addView(FitTrackUi.label(this,entry.metrics.filterKeys{it!="Weight"}.entries.joinToString("   ·   "){(k,v)->"$k $v"+ScaleHistory.units[k].orEmpty()},14f,true))
     historyList.addView(box,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=FitTrackUi.dp(this@BluetoothScanActivity,8)})

@@ -29,7 +29,7 @@ object FitTrackSync {
  private val types = listOf(
   StepsRecord::class, SleepSessionRecord::class, NutritionRecord::class,
   WeightRecord::class, BodyFatRecord::class, HydrationRecord::class,
-  ExerciseSessionRecord::class
+  ExerciseSessionRecord::class, DistanceRecord::class, ActiveCaloriesBurnedRecord::class
  )
  val permissions: Set<String> = types.map { HealthPermission.getReadPermission(it) }.toSet()
 
@@ -127,6 +127,42 @@ object FitTrackSync {
      val d = row.startTime.toLocalDate()
      if (value != null && included(d)) {
       put(day(d), "steps", value.toDouble(), row.result.dataOrigins.map { it.packageName }.sorted().joinToString(", ").ifBlank { "Health Connect" })
+      count++
+     }
+    }
+    count
+   }
+
+   // Distances and active energy are distinct from steps and dietary energy.
+   // Health Connect arbitrates aggregate source priority. Missing permission or
+   // unavailable data must never manufacture a calculated walking-only value.
+   domain(DistanceRecord::class, "distanceKm") {
+    val result = client.aggregateGroupByPeriod(
+     AggregateGroupByPeriodRequest(setOf(DistanceRecord.DISTANCE_TOTAL), localRange, Period.ofDays(1))
+    )
+    clear(listOf("distanceKm"))
+    var count = 0
+    result.forEach { row ->
+     val value = row.result[DistanceRecord.DISTANCE_TOTAL]?.inKilometers
+     val d = row.startTime.toLocalDate()
+     if (value != null && value.isFinite() && value >= 0 && included(d)) {
+      put(day(d), "distanceKm", value, row.result.dataOrigins.map { it.packageName }.sorted().joinToString(", ").ifBlank { "Health Connect" })
+      count++
+     }
+    }
+    count
+   }
+   domain(ActiveCaloriesBurnedRecord::class, "activeCalories") {
+    val result = client.aggregateGroupByPeriod(
+     AggregateGroupByPeriodRequest(setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL), localRange, Period.ofDays(1))
+    )
+    clear(listOf("activeCalories"))
+    var count = 0
+    result.forEach { row ->
+     val value = row.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+     val d = row.startTime.toLocalDate()
+     if (value != null && value.isFinite() && value >= 0 && included(d)) {
+      put(day(d), "activeCalories", value, row.result.dataOrigins.map { it.packageName }.sorted().joinToString(", ").ifBlank { "Health Connect" })
       count++
      }
     }

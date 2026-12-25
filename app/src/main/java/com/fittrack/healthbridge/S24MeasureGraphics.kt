@@ -69,6 +69,12 @@ internal class S24MetricIcon(context:Context,private val metric:String,private v
             "Body fat"->{p.style=Paint.Style.FILL;listOf(5f to 8f,11f to 5f,17f to 9f,9f to 12f,15f to 15f,5f to 17f,20f to 16f,12f to 20f).forEach{(x,y)->c.drawCircle(x,y,1.55f,p)};p.style=Paint.Style.STROKE}
             "Muscle"->{val path=Path().apply{moveTo(3f,18f);lineTo(6f,10f);quadTo(8f,4f,12f,3f);quadTo(15f,2f,17f,4f);lineTo(17f,7f);lineTo(14f,9f);lineTo(12f,7f);lineTo(10f,12f);quadTo(17f,9f,21f,14f);quadTo(24f,20f,17f,21f);lineTo(5f,21f);quadTo(2f,21f,3f,18f)};c.drawPath(path,p)}
             "BMI"->{c.drawArc(3f,3f,21f,21f,180f,180f,false,p);c.drawRoundRect(3f,12f,21f,21f,4f,4f,p);c.drawLine(12f,12f,17f,7f,p);p.style=Paint.Style.FILL;c.drawCircle(12f,12f,1.6f,p);p.style=Paint.Style.STROKE}
+            "Visceral fat index"->{c.drawCircle(12f,12f,9f,p);c.drawCircle(12f,12f,5.5f,p);p.style=Paint.Style.FILL;c.drawCircle(12f,12f,2f,p);p.style=Paint.Style.STROKE}
+            "Subcutaneous fat"->{val path=Path().apply{moveTo(3f,8f);quadTo(12f,2f,21f,8f);moveTo(3f,13f);quadTo(12f,7f,21f,13f);moveTo(3f,18f);quadTo(12f,12f,21f,18f)};c.drawPath(path,p)}
+            "Protein"->{c.drawLine(7f,7f,12f,12f,p);c.drawLine(12f,12f,19f,7f,p);c.drawLine(12f,12f,12f,19f,p);listOf(5.5f to 5.5f,19.5f to 5.5f,12f to 12f,12f to 19.5f).forEach{(x,y)->c.drawCircle(x,y,2.6f,p)}}
+            "Bone mass"->{val path=Path().apply{moveTo(5f,9f);cubicTo(0f,8f,1f,2f,5f,3f);cubicTo(7f,0f,12f,3f,10f,7f);lineTo(17f,14f);cubicTo(21f,12f,24f,17f,21f,19f);cubicTo(22f,23f,16f,24f,15f,20f);lineTo(5f,9f);close()};c.drawPath(path,p)}
+            "BMR"->{val path=Path().apply{moveTo(12f,2f);cubicTo(13f,8f,19f,9f,20f,15f);cubicTo(21f,24f,3f,24f,4f,15f);quadTo(4f,11f,8f,8f);quadTo(8f,12f,11f,13f);quadTo(14f,9f,12f,2f);close()};c.drawPath(path,p)}
+            "Body age"->{c.drawCircle(12f,12f,9f,p);c.drawLine(12f,6f,12f,12f,p);c.drawLine(12f,12f,16f,15f,p)}
             else->{val path=Path().apply{moveTo(12f,2f);cubicTo(9f,6f,4f,12f,4f,16f);cubicTo(4f,24f,20f,24f,20f,16f);cubicTo(20f,12f,15f,6f,12f,2f)};c.drawPath(path,p)}
         }
         c.restore()

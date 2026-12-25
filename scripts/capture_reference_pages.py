@@ -63,21 +63,21 @@ def capture_page(page, manifest):
     if page=="01":
         expected=["Daily habit consistency","Today's habits"]
     elif page=="02":
-        go("Measure");expected=["Latest saved","89.60 kg"]
+        go("Measure");expected=["Saved measurement ·","89.60 kg"]
     elif page=="03":
-        go("Measure");go("Trends & History");expected=["Weight · 7 days","Sample scale readings · 7 of 7 recorded days","Selected point: 89.6 kg"]
+        go("Measure");go("Trends & History");expected=["Weight · 7 days","Sample scale readings · 7 of 7 recorded days","Weight chart. No point selected"]
     elif page=="04":
-        go("Daily timeline");expected=["Timeline","Weight","Breakfast","Workout","Wearable (Demo)"]
+        go("Daily timeline");expected=["Timeline","Weight","Breakfast","Strength training","Water","Lunch","Snack","Dinner","Day Summary","Wearable (Demo)"]
     elif page=="05":
-        quick("Habit");expected=["Daily Habits","4/5"]
+        go("Habits");expected=["Daily Completion","4/5","80% complete","Weekly Completion Trend","List of Habits","Daily Habits"]
     elif page=="06":
-        quick("Habit");go("Details Hit protein goal (130 g)");expected=["Habit Detail","130 g","Fixed status colors"]
+        go("Habits");go("Details Hit protein goal (130 g)");expected=["Habit Detail","130 g","Fixed status colors"]
     elif page=="07":
-        go("Quick add");expected=["Close quick add","Measure","Meal","Water","Workout","Sleep","Habit"]
+        go("Quick add");ui.assert_quick_actions(root);expected=["Close quick add","Meal","Water","Workout","Sleep","Timeline","Goals & Plan"]
     elif page=="08":
-        quick("Water");expected=["Today's Intake","Log custom water amount","Water Log"]
+        quick("Water");expected=["Today's Intake","75% of goal","Log custom water amount","Water Log","3 individual entries"]
     elif page=="09":
-        quick("Workout");expected=["Today's Workout","Log Workout","Workout History"]
+        quick("Workout");expected=["Today's Workout","Duration goal","Weekly Recorded Minutes","Add Workout","Workout History"]
     elif page=="10":
         quick("Meal");expected=["Energy","Protein","Target 130.0 g"]
     elif page=="11":
@@ -90,27 +90,27 @@ def capture_page(page, manifest):
     elif page=="14":
         profile("Body measurements");expected=["Waist","Save measurements"]
     elif page=="15":
-        home_tile("Sleep");expected=["Last 7 nights","Saved Sleep Logs"]
+        home_tile("Sleep");expected=["Sleep Duration","7h 20m","Target 7h 30m","Edit sleep goal","Saved Sleep Logs"]
     elif page=="16":
-        profile("Goals & plan");expected=["Steps target","Protein target","Weight target","Calories target","Sleep target","Water target"]
+        quick("Goals & Plan");expected=["Weight target","Steps target","Water target","Protein target","Sleep target","Calories target","Workout target"]
     elif page=="17":
         profile("Reports");go("Weekly");expected=["Weekly highlights","Last 7 days"]
     elif page=="19":
-        go("Profile");expected=["FitTrack User","Edit profile"]
+        go("Profile");expected=["FitTrack User","Edit profile","Age, 32 years","Height, 178 cm","Sex, Male"]
     elif page=="20":
-        profile("Settings");expected=["Appearance","Time, Date & Units"]
+        profile("Settings");expected=["Appearance","Time, Date & Units","Time format, AM/PM","Date format, Jan 23, 2025","Saved weight display, Kilograms"]
     elif page=="21":
-        profile("Devices & data sync");expected=["Sample data","Demo session · no live sync"]
+        profile("Devices & data sync");expected=["Sample data","Demo session · no live sync","Refresh records","Activity & Steps","Nutrition sources","Advanced Diagnostics"]
     elif page=="22":
         profile("Reminders");expected=["Weigh-in","Water","Workout"]
     elif page=="23":
-        profile("Edit profile");expected=["Edit profile","Display name","Age (years)","Height (cm)","Sex","Save profile"]
+        profile("Edit profile");expected=["Edit profile","Change profile photo","Display name","Age (years)","Height (cm)","Sex","Save profile"]
     elif page=="24":
         go("Measure");go("Add manual weight");expected=["Manual Weight Entry","Weight (kg)","89.2","Save entry"]
     elif page=="steps-history":
-        home_tile("Steps");expected=["Steps trend","8,420 steps","Daily step history","Open reports"]
+        home_tile("Steps");expected=["Open reports","8,420 steps","Active calories burned","No shared record","Steps trend","Daily step history"]
     elif page=="calories-history":
-        home_tile("Calories");expected=["Calories trend","920 kcal","Daily calorie history","Open reports"]
+        home_tile("Steps");go("Select metric, Steps");go("Calories");expected=["Open reports","920 kcal","Calories trend","Daily calorie history"]
     else:
         raise ValueError(page)
     # Capture the first actual target viewport before scrolling. If semantic

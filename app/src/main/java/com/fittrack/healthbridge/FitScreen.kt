@@ -5,7 +5,99 @@ import android.view.*
 import android.widget.*
 
 object FitScreen {
+    /**
+     * Polish standard native alerts and option lists without replacing their adapters,
+     * callbacks, focus behavior or validation. Custom forms/sheets and system date/
+     * time pickers keep the established tint; their owning layout controls the UI.
+     */
     fun tint(a:Activity,d:android.app.AlertDialog){
+        fun androidView(name:String):View? {
+            val id=a.resources.getIdentifier(name,"id","android")
+            return if(id==0)null else d.findViewById<View>(id)
+        }
+        val customPanel=androidView("customPanel")
+        val customFrame=androidView("custom") as? ViewGroup
+        if(d is android.app.DatePickerDialog || d is android.app.TimePickerDialog ||
+            customPanel?.visibility==View.VISIBLE || (customFrame?.childCount?:0)>0){
+            legacyTint(a,d)
+            return
+        }
+        val p=FitTrackTheme.palette(a)
+        fun dp(n:Int)=FitTrackUi.dp(a,n)
+        d.window?.apply{
+            setBackgroundDrawable(FitTrackUi.round(a,p.surface,18,p.divider))
+            setDimAmount(.50f)
+        }
+        d.findViewById<TextView>(android.R.id.message)?.apply{
+            setTextColor(p.text);textSize=15f;typeface=FitTrackUi.sans(a)
+            setLineSpacing(0f,1.13f)
+        }
+        (androidView("alertTitle") as? TextView)?.apply{
+            setTextColor(p.text);textSize=21f;typeface=FitTrackUi.editorial(a)
+            setLineSpacing(0f,1.06f)
+        }
+        for(i in -3..-1)d.getButton(i)?.takeIf{it.visibility==View.VISIBLE}?.apply{
+            val primary=i==android.app.AlertDialog.BUTTON_POSITIVE
+            setTextColor(if(primary)p.background else p.accent)
+            typeface=FitTrackUi.sans(a,primary);isAllCaps=false;textSize=14f
+            minHeight=dp(48);minimumHeight=dp(48);minWidth=maxOf(minWidth,dp(48))
+            backgroundTintList=null;stateListAnimator=null;elevation=0f
+            background=FitTrackUi.ripple(a,if(primary)p.accent else android.graphics.Color.TRANSPARENT,10)
+            setPaddingRelative(dp(12),dp(5),dp(12),dp(5))
+        }
+        d.listView?.let { list ->
+            // Framework list items are recycled. Keep the adapter and native checked/
+            // click state, but style each actual row once as it becomes visible.
+            list.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            list.divider=android.graphics.drawable.ColorDrawable(p.divider)
+            list.dividerHeight=dp(1)
+            list.selector=android.graphics.drawable.StateListDrawable().apply{
+                addState(intArrayOf(android.R.attr.state_pressed),FitTrackUi.round(a,p.elevated,8))
+                addState(intArrayOf(android.R.attr.state_focused),FitTrackUi.round(a,p.elevated,8))
+                addState(intArrayOf(android.R.attr.state_selected),FitTrackUi.round(a,p.elevated,8))
+                addState(intArrayOf(),android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            }
+            val rowColors=android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf()),
+                intArrayOf(p.secondaryText,p.accent,p.text))
+            val checkColors=android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_checked),intArrayOf()),
+                intArrayOf(p.secondaryText,p.accent,p.secondaryText))
+            val styled=java.util.WeakHashMap<TextView,Boolean>()
+            fun styleVisibleRows(){
+                for(i in 0 until list.childCount){
+                    val row=list.getChildAt(i) as? TextView ?:continue
+                    if(styled.put(row,true)!=null)continue
+                    row.setTextColor(rowColors);row.typeface=FitTrackUi.sans(a);row.textSize=15f
+                    row.setSingleLine(false);row.ellipsize=null;row.maxLines=Int.MAX_VALUE
+                    row.gravity=Gravity.CENTER_VERTICAL or Gravity.START
+                    row.minHeight=dp(48);row.minimumHeight=dp(48)
+                    row.setPaddingRelative(dp(24),dp(7),dp(20),dp(7))
+                    row.layoutParams?.let{params->
+                        if(params.height!=ViewGroup.LayoutParams.WRAP_CONTENT){
+                            params.height=ViewGroup.LayoutParams.WRAP_CONTENT
+                            row.layoutParams=params
+                        }
+                    }
+                    if(row is CheckedTextView)row.checkMarkTintList=checkColors
+                }
+            }
+            styleVisibleRows()
+            val observer=list.viewTreeObserver
+            val listener=ViewTreeObserver.OnPreDrawListener{styleVisibleRows();true}
+            if(observer.isAlive)observer.addOnPreDrawListener(listener)
+            list.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
+                override fun onViewAttachedToWindow(v:View){}
+                override fun onViewDetachedFromWindow(v:View){
+                    if(observer.isAlive)observer.removeOnPreDrawListener(listener)
+                    list.removeOnAttachStateChangeListener(this)
+                    styled.clear()
+                }
+            })
+        }
+    }
+
+    private fun legacyTint(a:Activity,d:android.app.AlertDialog){
         val p=FitTrackTheme.palette(a)
         val win=d.window
         win?.setBackgroundDrawable(FitTrackUi.round(a,p.surface,24,p.divider))

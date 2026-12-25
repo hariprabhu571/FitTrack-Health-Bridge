@@ -30,4 +30,42 @@ class FitTrackHabitsTest {
         assertEquals(1,summary.current)
         assertNull(FitTrackHabits.summarize(listOf(Status.NO_DATA,Status.FUTURE)).percentage)
     }
+    @Test fun amountGoalsUseActualValuesAndDates() {
+        fun amount(date:LocalDate=today,target:Double=1.0,value:Double?=null)=
+            FitTrackHabits.evaluateAmount(date,today,created,days,target,value)
+        assertEquals(Status.PENDING,amount())
+        assertEquals(Status.NO_DATA,amount(today.minusDays(1)))
+        assertEquals(Status.PENDING,amount(value=0.0))
+        assertEquals(Status.PENDING,amount(value=0.75))
+        assertEquals(Status.MISSED,amount(today.minusDays(1),value=0.75))
+        assertEquals(Status.COMPLETE,amount(value=1.0))
+        assertEquals(Status.COMPLETE,amount(value=1.5))
+        assertEquals(Status.PENDING,amount(target=2.0,value=1.0))
+        assertEquals(Status.FUTURE,amount(today.plusDays(1),value=1.0))
+        assertEquals(Status.UNSCHEDULED,amount(today.minusDays(8),value=1.0))
+        assertEquals(Status.NO_DATA,amount(today.minusDays(1),value=Double.NaN))
+        assertEquals(Status.NO_DATA,amount(today.minusDays(1),value=-1.0))
+    }
+    @Test fun quantityExtendsLegacyHabitWithoutChangingItsIdentity() {
+        val checkbox=FitTrackHabits.Habit(id="same-id",name="Swimming")
+        assertFalse(checkbox.isQuantitative)
+        assertEquals("checks",checkbox.unitLabel)
+        val quantitative=checkbox.copy(target=1.25,customUnit="km")
+        assertTrue(quantitative.isQuantitative)
+        assertEquals("km",quantitative.unitLabel)
+        val edited=quantitative.copy(target=2.5)
+        assertEquals(checkbox.id,edited.id)
+        assertEquals("km",edited.customUnit)
+        assertEquals(2.5,edited.target,0.0)
+        assertFalse(edited.copy(customUnit="").isQuantitative)
+    }
+    @Test fun customUnitsMustBeCompactAndExplicit() {
+        assertTrue(FitTrackHabits.validCustomUnit("km"))
+        assertTrue(FitTrackHabits.validCustomUnit("minutes"))
+        assertTrue(FitTrackHabits.validCustomUnit("%"))
+        assertFalse(FitTrackHabits.validCustomUnit(""))
+        assertFalse(FitTrackHabits.validCustomUnit(" km "))
+        assertFalse(FitTrackHabits.validCustomUnit("a".repeat(25)))
+        assertFalse(FitTrackHabits.validCustomUnit("bad\nunit"))
+    }
 }

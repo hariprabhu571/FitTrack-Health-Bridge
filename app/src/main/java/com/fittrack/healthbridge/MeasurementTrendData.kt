@@ -22,7 +22,7 @@ internal fun formatMeasurementDate(date:LocalDate,time:LocalTime?):String {
     return if(time==null)day else "$day · "+time.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US))
 }
 
-private fun scaleDateTime(raw:String):LocalDateTime? =
+internal fun scaleDateTime(raw:String):LocalDateTime? =
     listOf("uuuu-MM-dd HH:mm:ss","uuuu-MM-dd HH:mm").firstNotNullOfOrNull{pattern->
         runCatching{LocalDateTime.parse(raw.trim(),DateTimeFormatter.ofPattern(pattern,Locale.US))}.getOrNull()
     }

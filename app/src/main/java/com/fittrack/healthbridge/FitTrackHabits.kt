@@ -14,6 +14,9 @@ object FitTrackHabits {
     const val PREFS = "fittrack_habits"
     private const val HABITS = "items"
     private const val LOGS = "logs"
+    // Actual user-entered totals are separate from legacy checkbox markers.
+    // Both live in the same Habits store and share the original habit ID.
+    private const val AMOUNTS = "amounts"
     enum class Mode(val label: String, val unit: String) {
         MANUAL("Manual checkbox", "checks"), STEPS("Steps", "steps"),
         SLEEP("Sleep", "hours"), WEIGHT("Weight measurement", "readings"),
@@ -32,8 +35,12 @@ object FitTrackHabits {
         val weekdays: Set<Int> = (1..7).toSet(),
         val created: LocalDate = LocalDate.now(),
         val archived: Boolean = false,
-        val reminder: String = ""
-    )
+        val reminder: String = "",
+        val customUnit: String = ""
+    ) {
+        val isQuantitative:Boolean get()=mode==Mode.MANUAL && customUnit.isNotBlank()
+        val unitLabel:String get()=if(isQuantitative)customUnit else mode.unit
+    }
     data class DailyItem(val id: String, val name: String, val status: Status, val mode: Mode)
     data class Summary(val complete: Int, val missed: Int, val unknown: Int, val current: Int, val best: Int) {
         val percentage: Int? get() = if (complete + missed == 0) null else (100.0 * complete / (complete + missed)).toInt()
@@ -52,7 +59,7 @@ object FitTrackHabits {
                     j.optString("icon", "✓"), Mode.valueOf(j.optString("mode", "MANUAL")),
                     j.optDouble("target", 1.0), j.optInt("weeklyTarget", 0), days,
                     LocalDate.parse(j.getString("created")), j.optBoolean("archived"),
-                    j.optString("reminder"))
+                    j.optString("reminder"), j.optString("customUnit").takeIf(::validCustomUnit).orEmpty())
             }.getOrNull()
         }
     }
@@ -64,12 +71,14 @@ object FitTrackHabits {
                 .put("mode", item.mode.name).put("target", item.target)
                 .put("weeklyTarget", item.weeklyTarget).put("weekdays", JSONArray(item.weekdays.sorted()))
                 .put("created", item.created.toString()).put("archived", item.archived)
-                .put("reminder", item.reminder))
+                .put("reminder", item.reminder).put("customUnit",item.customUnit))
         }
         prefs(c).edit().putString(HABITS, a.toString()).apply()
     }
+    fun validCustomUnit(unit:String):Boolean=unit.isNotBlank()&&unit==unit.trim()&&unit.length<=24&&unit.none{it.isISOControl()}
     fun save(c: Context, h: Habit) {
         require(h.name.isNotBlank() && h.target.isFinite() && h.target > 0 && h.weekdays.isNotEmpty())
+        require(h.customUnit.isEmpty() || (h.mode==Mode.MANUAL&&validCustomUnit(h.customUnit)))
         require(h.weeklyTarget in 0..h.weekdays.size)
         val all = list(c)
         write(c, if (all.any { it.id == h.id }) all.map { if (it.id == h.id) h else it } else all + h)
@@ -78,10 +87,12 @@ object FitTrackHabits {
         write(c, list(c).filterNot { it.id == id })
         val log = obj(prefs(c).getString(LOGS, null))
         log.remove(id)
-        prefs(c).edit().putString(LOGS, log.toString()).apply()
+        val amounts=obj(prefs(c).getString(AMOUNTS,null))
+        amounts.remove(id)
+        prefs(c).edit().putString(LOGS, log.toString()).putString(AMOUNTS,amounts.toString()).apply()
     }
     /** Seeded demo goals model a manual logging check independently of numeric progress. */
-    fun usesManualCheckIn(c:Context,h:Habit):Boolean = h.mode==Mode.MANUAL ||
+    fun usesManualCheckIn(c:Context,h:Habit):Boolean = (h.mode==Mode.MANUAL&&!h.isQuantitative) ||
         (Demo.enabled(c) && NutritionHabitReferenceFixture.usesManualGoalCheckIn(h))
     fun setManual(c: Context, h: Habit, date: LocalDate, status: Status) {
         require(usesManualCheckIn(c,h) && !date.isAfter(Demo.today(c)) && !date.isBefore(h.created) && date.dayOfWeek.value in h.weekdays)
@@ -94,11 +105,31 @@ object FitTrackHabits {
         all.put(h.id, log)
         prefs(c).edit().putString(LOGS, all.toString()).apply()
     }
+    /** Store a declared actual total for a scheduled date. Zero is a real
+     * observation; null removes it. No status marker can substitute for a value. */
+    fun setAmount(c:Context,h:Habit,date:LocalDate,amount:Double?){
+        require(h.isQuantitative&&!h.archived&&validCustomUnit(h.customUnit))
+        require(!date.isAfter(Demo.today(c))&&!date.isBefore(h.created)&&date.dayOfWeek.value in h.weekdays)
+        require(amount==null||(amount.isFinite()&&amount>=0.0))
+        val all=obj(prefs(c).getString(AMOUNTS,null))
+        val habitAmounts=all.optJSONObject(h.id)?:JSONObject()
+        if(amount==null)habitAmounts.remove(date.toString())
+        else habitAmounts.put(date.toString(),JSONObject().put("value",amount).put("unit",h.customUnit))
+        if(habitAmounts.length()==0)all.remove(h.id) else all.put(h.id,habitAmounts)
+        prefs(c).edit().putString(AMOUNTS,all.toString()).apply()
+    }
+    /** Do not treat an earlier value in a changed unit as the current goal's
+     * quantity. Older unit records remain stored until deliberately replaced. */
+    internal fun readAmount(entry:JSONObject?,unit:String):Double?{
+        if(entry==null||!validCustomUnit(unit)||entry.optString("unit")!=unit)return null
+        return entry.optDouble("value",Double.NaN).takeIf{it.isFinite()&&it>=0.0}
+    }
     /** Reads a snapshot once; calendar rendering never repeatedly parses preferences per day. */
     class Snapshot(c: Context) {
         private val sampleSession=Demo.enabled(c)
         private val logicalToday=Demo.today(c)
         private val logs = obj(prefs(c).getString(LOGS, null))
+        private val amounts=obj(prefs(c).getString(AMOUNTS,null))
         private val syncPrefs = c.getSharedPreferences("fittrack_sync", Context.MODE_PRIVATE)
         private val synced = obj(syncPrefs.getString("days", null))
         private val nutritionPreference = syncPrefs.getString("nutrition_source",null)
@@ -109,6 +140,7 @@ object FitTrackHabits {
                 ?.takeIf { Regex("""\|\s*[0-9.]+ kg""").containsMatchIn(line) } }
             .groupingBy { it }.eachCount()
         fun value(h: Habit, date: LocalDate): Double? {
+            if(h.isQuantitative)return readAmount(amounts.optJSONObject(h.id)?.optJSONObject(date.toString()),h.customUnit)
             val day = synced.optJSONObject(date.toString())
             val key = when (h.mode) {
                 Mode.STEPS -> "steps"
@@ -130,6 +162,7 @@ object FitTrackHabits {
         }
         /** Source of the available observation, not a claim of a successful fresh sync. */
         fun sourceOf(h:Habit,date:LocalDate):String? {
+            if(h.isQuantitative)return if(value(h,date)==null)null else if(sampleSession)"Sample manual amount" else "Manual amount"
             val day=synced.optJSONObject(date.toString())
             if(sampleSession && NutritionHabitReferenceFixture.usesManualGoalCheckIn(h)){
                 val marker=logs.optJSONObject(h.id)?.optString(date.toString())
@@ -171,6 +204,7 @@ object FitTrackHabits {
             return "Manual entry"
         }
         fun status(h: Habit, date: LocalDate, today: LocalDate = logicalToday): Status {
+            if(h.isQuantitative)return evaluateAmount(date,today,h.created,h.weekdays,h.target,value(h,date))
             if(sampleSession && NutritionHabitReferenceFixture.usesManualGoalCheckIn(h))
                 return evaluate(date,today,h.created,h.weekdays,Mode.MANUAL,h.target,logs.optJSONObject(h.id)?.optString(date.toString()),null)
             var observed = value(h, date)
@@ -191,6 +225,16 @@ object FitTrackHabits {
             return evaluate(date, today, h.created, h.weekdays, h.mode, h.target,
                 logs.optJSONObject(h.id)?.optString(date.toString()), observed)
         }
+    }
+    /** Manual amount is an explicit daily total. No entry stays pending/no-data;
+     * only the user-entered quantity may satisfy or miss a quantitative goal. */
+    fun evaluateAmount(date:LocalDate,today:LocalDate,created:LocalDate,weekdays:Set<Int>,target:Double,observed:Double?):Status{
+        if(date.isAfter(today))return Status.FUTURE
+        if(date.isBefore(created)||date.dayOfWeek.value !in weekdays)return Status.UNSCHEDULED
+        if(!target.isFinite()||target<=0.0)return Status.NO_DATA
+        if(observed==null||!observed.isFinite()||observed<0.0)return if(date==today)Status.PENDING else Status.NO_DATA
+        if(observed>=target)return Status.COMPLETE
+        return if(date==today)Status.PENDING else Status.MISSED
     }
     /** No-data is neither success nor failure; only a valid observation or explicit manual mark counts. */
     fun evaluate(date: LocalDate, today: LocalDate, created: LocalDate, weekdays: Set<Int>,

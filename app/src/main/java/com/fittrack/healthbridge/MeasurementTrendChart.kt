@@ -25,14 +25,17 @@ internal class MeasurementTrendChart(
     private val metric:String,
     private val palette:FitTrackTheme.Palette,
     private val formatValue:(Double)->String={measurementValue(metric,it)},
+    private val categoryLabels:List<String> = emptyList(),
     private val chosen:(Int)->Unit
 ):View(context) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private val density=resources.displayMetrics.density
     private fun dp(n:Int)=n*density
-    private var selected=points.lastIndex
+    private var selected=-1
     private var xs=FloatArray(0)
     private var ys=FloatArray(0)
+    private var downX=0f;private var downY=0f;private var moved=false
+    private val touchSlop=android.view.ViewConfiguration.get(context).scaledTouchSlop
     private val dateFmt=DateTimeFormatter.ofPattern("d MMM",Locale.US)
     init {
         isClickable=true;isFocusable=true;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -40,8 +43,11 @@ internal class MeasurementTrendChart(
     }
     private fun updateDescription(){
         val point=points.getOrNull(selected)
-        contentDescription=if(point==null)"No recorded points" else
-            "$metric chart. Selected point: ${formatValue(point.value)} · ${point.dateText}. Tap or use previous/next accessibility actions."
+        contentDescription=when{
+            points.isEmpty()->"$metric chart. No recorded points"
+            point==null->"$metric chart. No point selected. Tap a plotted point or use previous/next accessibility actions."
+            else->"$metric chart. Selected point: ${formatValue(point.value)} · ${point.dateText}. Tap or use previous/next accessibility actions."
+        }
     }
     fun selectPoint(index:Int){
         if(index !in points.indices)return
@@ -63,13 +69,17 @@ internal class MeasurementTrendChart(
             rawSpan<100->20.0
             else->ceil(rawSpan/5)
         }
-        val low=(floor((min-padding)/unit)*unit).coerceAtLeast(0.0)
-        val high=maxOf(low+unit,ceil((max+padding)/unit)*unit)
-        val steps=((high-low)/unit).toInt().coerceIn(2,7)
+        val categorical=categoryLabels.size>1
+        val low=if(categorical)0.0 else (floor((min-padding)/unit)*unit).let{if(min>=0)it.coerceAtLeast(0.0) else it}
+        val high=if(categorical)categoryLabels.lastIndex.toDouble() else maxOf(low+unit,ceil((max+padding)/unit)*unit)
+        val steps=if(categorical)categoryLabels.lastIndex else ((high-low)/unit).toInt().coerceIn(2,7)
         val fontScale=resources.configuration.fontScale.coerceIn(1f,1.6f)
         val axisSize=dp(11)*fontScale
         paint.style=Paint.Style.FILL;paint.textSize=axisSize;paint.typeface=android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.NORMAL);paint.textAlign=Paint.Align.RIGHT
-        val tickLabels=(0..steps).map{i->val v=high-(high-low)*i/steps;String.format(Locale.US,if(unit<1)"%.1f" else "%.0f",v)}
+        val tickLabels=if(categorical)categoryLabels.asReversed() else (0..steps).map{i->val v=high-(high-low)*i/steps;String.format(Locale.US,if(unit<1)"%.1f" else "%.0f",v)}
+        val widestLabel=tickLabels.maxOf{paint.measureText(it)}
+        val labelLimit=width*.36f
+        if(widestLabel>labelLimit)paint.textSize=axisSize*labelLimit/widestLabel
         val left=dp(5)+tickLabels.maxOf{paint.measureText(it)}+dp(8)
         val right=(width-dp(1)).coerceAtLeast(left+dp(2))
         val top=maxOf(height*.034f,axisSize*.6f);val bottom=(height-maxOf(height*.132f,axisSize*1.6f)).coerceAtLeast(top+dp(2))
@@ -85,6 +95,7 @@ internal class MeasurementTrendChart(
             canvas.drawLine(left,y,right,y,paint);paint.pathEffect=null
             paint.color=palette.secondaryText;canvas.drawText(text,left-dp(4),y+axisSize*.33f,paint)
         }
+        paint.textSize=axisSize
         val axisCapacity=((right-left)/(axisSize*3.2f)).toInt().coerceIn(2,7)
         val labelIndexes=if(points.size<=axisCapacity)points.indices.toList() else (0 until axisCapacity).map{it*points.lastIndex/(axisCapacity-1)}.distinct()
         labelIndexes.forEach{i->
@@ -97,14 +108,17 @@ internal class MeasurementTrendChart(
             fun buildLine(closed:Boolean)=Path().apply{
                 moveTo(xs[0],ys[0]);for(i in 1 until xs.size){
                     // Monotone smooth joins stay between real adjacent observations.
-                    val middle=(xs[i-1]+xs[i])/2;cubicTo(middle,ys[i-1],middle,ys[i],xs[i],ys[i])
+                    if(categorical){lineTo(xs[i],ys[i-1]);lineTo(xs[i],ys[i])}
+                    else{val middle=(xs[i-1]+xs[i])/2;cubicTo(middle,ys[i-1],middle,ys[i],xs[i],ys[i])}
                 }
                 if(closed){lineTo(xs.last(),bottom);lineTo(xs.first(),bottom);close()}
             }
+            if(!categorical&&min>=0){
             paint.shader=LinearGradient(0f,top,0f,bottom,
                 Color.argb(78,Color.red(palette.accent),Color.green(palette.accent),Color.blue(palette.accent)),
                 Color.argb(0,Color.red(palette.accent),Color.green(palette.accent),Color.blue(palette.accent)),Shader.TileMode.CLAMP)
             canvas.drawPath(buildLine(true),paint);paint.shader=null
+            }
             paint.style=Paint.Style.STROKE;paint.strokeWidth=density*1.15f
             paint.strokeJoin=Paint.Join.ROUND;paint.strokeCap=Paint.Cap.ROUND;paint.color=palette.accent
             canvas.drawPath(buildLine(false),paint);paint.style=Paint.Style.FILL
@@ -117,34 +131,43 @@ internal class MeasurementTrendChart(
             paint.color=palette.surface;canvas.drawCircle(x,y,dp(6),paint)
             paint.style=Paint.Style.STROKE;paint.color=palette.accent;paint.strokeWidth=dp(2);canvas.drawCircle(x,y,dp(6),paint);paint.style=Paint.Style.FILL
             paint.color=palette.text;canvas.drawCircle(x,y,dp(3),paint)
-            val point=points[selected];val tip=point.date.format(dateFmt)+" · "+formatValue(point.value)
+            val point=points[selected];val tip=formatValue(point.value);val dateTip=point.dateText
             paint.textSize=dp(12)*fontScale;paint.textAlign=Paint.Align.LEFT
             val maxTextWidth=(width-dp(20)).coerceAtLeast(dp(20))
-            if(paint.measureText(tip)>maxTextWidth)paint.textSize*=maxTextWidth/paint.measureText(tip)
-            val w=paint.measureText(tip)+dp(12);val h=maxOf(dp(23),paint.textSize*1.9f)
+            val widest=maxOf(paint.measureText(tip),paint.measureText(dateTip))
+            if(widest>maxTextWidth)paint.textSize*=maxTextWidth/widest
+            val w=maxOf(paint.measureText(tip),paint.measureText(dateTip))+dp(14);val h=maxOf(dp(43),paint.textSize*3.2f)
             val x1=(x-w/2).coerceIn(2*density,(width-w-dp(2)).coerceAtLeast(dp(2)))
             val y1=(y-h-dp(18)).coerceAtLeast(0f)
             paint.color=palette.secondaryText;paint.strokeWidth=density*.5f;canvas.drawLine(x,y1+h,x,y-dp(5),paint)
             paint.color=palette.elevated;canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint)
             paint.style=Paint.Style.STROKE;paint.color=palette.secondaryText;paint.strokeWidth=dp(1);canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint);paint.style=Paint.Style.FILL
-            paint.color=palette.text;canvas.drawText(tip,x1+dp(6),y1+h*.67f,paint)
+            paint.color=palette.text;canvas.drawText(tip,x1+dp(7),y1+h*.36f,paint)
+            paint.color=palette.secondaryText;canvas.drawText(dateTip,x1+dp(7),y1+h*.77f,paint)
         }
     }
     override fun onTouchEvent(event:MotionEvent):Boolean{
         if(points.isEmpty())return false
-        if(event.actionMasked==MotionEvent.ACTION_DOWN)return true
-        if(event.actionMasked==MotionEvent.ACTION_UP&&xs.size==points.size){
+        if(event.actionMasked==MotionEvent.ACTION_DOWN){downX=event.x;downY=event.y;moved=false;return true}
+        if(event.actionMasked==MotionEvent.ACTION_MOVE){if(abs(event.x-downX)>touchSlop||abs(event.y-downY)>touchSlop)moved=true;return true}
+        if(event.actionMasked==MotionEvent.ACTION_CANCEL){moved=true;return true}
+        if(event.actionMasked==MotionEvent.ACTION_UP&&!moved&&xs.size==points.size){
             val index=points.indices.minByOrNull{i->val dx=xs[i]-event.x;val dy=ys[i]-event.y;dx*dx+dy*dy}
-            if(index!=null)selectPoint(index)
+            // A scroll or tap on empty plot area must not select an unrelated point.
+            val hitRadius=dp(30)
+            if(index!=null&&abs(xs[index]-event.x)<=hitRadius&&abs(ys[index]-event.y)<=hitRadius)selectPoint(index)
             performClick();return true
         }
         return true
     }
     override fun performClick():Boolean{super.performClick();return true}
-    private fun step(delta:Int):Boolean{val i=selected+delta;if(i !in points.indices)return false;selectPoint(i);return true}
+    private fun step(delta:Int):Boolean{
+        val i=if(selected<0){if(delta>0)0 else points.lastIndex}else selected+delta
+        if(i !in points.indices)return false;selectPoint(i);return true
+    }
     override fun onInitializeAccessibilityNodeInfo(info:AccessibilityNodeInfo){
         super.onInitializeAccessibilityNodeInfo(info)
-        if(selected>0)info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        if(points.isNotEmpty()&&(selected<0||selected>0))info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
         if(selected<points.lastIndex)info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
     }
     override fun performAccessibilityAction(action:Int,args:android.os.Bundle?):Boolean=when(action){

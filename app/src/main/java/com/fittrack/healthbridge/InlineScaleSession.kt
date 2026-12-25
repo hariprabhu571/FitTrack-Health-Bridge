@@ -1,0 +1,319 @@
+package com.fittrack.healthbridge
+
+import android.Manifest
+import android.app.Activity
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Existing HB-411 broadcast acceptance rule, isolated for repeatable tests.
+ * Software-settled completion is not proof of the optional hardware stable bit.
+ * Repeated completion advertisements alone, without an active phase in this
+ * session, must not create a new history row.
+ */
+internal class InlineScaleCompletionGate {
+    private var candidate: Double? = null
+    private var first = 0L
+    private var last = 0L
+    private var samples = 0
+    private var sawActive = false
+    private var completed = false
+
+    fun observe(weight: Double, status: Int, adc: Int, now: Long): Boolean {
+        if (completed || !weight.isFinite() || weight !in 5.0..250.0 ||
+            status !in setOf(0, 1, 2, 3, 255)) return false
+        if (candidate == null || abs(candidate!! - weight) > 0.01 || now < last || now - last > 3000L) {
+            candidate = weight
+            first = now
+            samples = 1
+        } else samples++
+        last = now
+        if (status in 0..3) sawActive = true
+        // Do not consume the eligible candidate until the estimated composition
+        // is valid and a record is actually saved.
+        return sawActive && status == 255 && adc in 1..1000 && samples >= 5 && now - first >= 2000L
+    }
+
+    fun markSaved() { completed = true }
+}
+
+/**
+ * Single foreground Measure-page session. HB-411 emits encrypted BLE
+ * advertisements; there is no claim of a successful GATT connection here.
+ * Advanced scan/diagnostic/history Activity stays independent.
+ */
+internal class InlineScaleSession(
+    private val activity: Activity,
+    private val demo: Boolean,
+    private val requestPermissions: (Array<String>) -> Unit,
+    private val onChange: () -> Unit,
+    private val onError: (String) -> Unit
+) {
+    private enum class Phase(val title: String) {
+        IDLE(""), CONNECTING("Connecting"), MEASURING("Measuring"), MEASURED("Measured")
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var phase = Phase.IDLE
+    val active: Boolean get() = phase != Phase.IDLE
+    val label: String get() = phase.title
+    var message: String = ""
+        private set
+    var entry: ScaleEntry? = null
+        private set
+    var awaitingPermission = false
+        private set
+    private var scanner: BluetoothLeScanner? = null
+    private var callback: ScanCallback? = null
+    private var gate = InlineScaleCompletionGate()
+    private var profile: Profile? = null
+    private var compositionKey: Pair<Double, Int>? = null
+    private var compositionValue: BodyComposition? = null
+    private val timestampFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private var lastRender = 0L
+    private var lastRenderedMetrics: Map<String, Double>? = null
+    private val targetAddress = "FF:FF:00:20:15:EC"
+    private data class Profile(val age: Int, val heightCm: Int, val sex: Sex)
+    private data class Observation(val entry: ScaleEntry, val line: String?)
+
+    private fun permissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun hasPermission(permission: String): Boolean =
+        activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    fun start() {
+        if (active || activity.isFinishing || activity.isDestroyed) return
+        gate = InlineScaleCompletionGate()
+        entry = null
+        lastRender = 0L
+        lastRenderedMetrics = null
+        phase = Phase.CONNECTING
+        message = if (demo) "Demo preview only · Bluetooth is off" else "Wake the scale and step on it"
+        onChange()
+        if (demo) {
+            // Same illustrative demo value as the previous preview action. This
+            // never touches either the isolated sample or real history store.
+            handler.postDelayed({
+                if (phase == Phase.CONNECTING) {
+                    phase = Phase.MEASURING
+                    entry = ScaleEntry(timestamp(), mapOf("Weight" to 90.0))
+                    message = "Demo reading · not saved"
+                    onChange()
+                }
+            }, 450L)
+            handler.postDelayed({
+                if (phase == Phase.MEASURING) {
+                    phase = Phase.MEASURED
+                    message = "Demo reading · not saved"
+                    onChange()
+                    handler.postDelayed({ cancel() }, 5000L)
+                }
+            }, 1100L)
+            return
+        }
+        val missing = permissions().filterNot(::hasPermission)
+        if (missing.isNotEmpty()) {
+            awaitingPermission = true
+            runCatching { requestPermissions(missing.toTypedArray()) }
+                .onFailure { fail("Bluetooth permission needed to scan.") }
+        } else beginScan()
+    }
+
+    fun permissionResult(granted: Boolean) {
+        if (!awaitingPermission || phase != Phase.CONNECTING) return
+        awaitingPermission = false
+        if (!granted || permissions().any { !hasPermission(it) }) {
+            fail("Bluetooth permission needed to scan.")
+        } else beginScan()
+    }
+
+    @Suppress("MissingPermission")
+    private fun beginScan() {
+        if (demo || phase != Phase.CONNECTING || activity.isFinishing || activity.isDestroyed) {
+            cancel()
+            return
+        }
+        if (permissions().any { !hasPermission(it) }) {
+            fail("Bluetooth permission needed to scan.")
+            return
+        }
+        val savedProfile = activity.getSharedPreferences("hb411_profile", Context.MODE_PRIVATE)
+        val age = savedProfile.getInt("age", 0)
+        val height = savedProfile.getInt("height", 0)
+        val sexCode = savedProfile.getInt("sex", -1)
+        if (age !in 1..120 || height !in 80..250 || sexCode !in 0..1) {
+            fail("Add age, height and sex in My profile first.")
+            return
+        }
+        profile = Profile(age, height, if (sexCode == 0) Sex.Male else Sex.Female)
+        try {
+            val adapter = (activity.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+            if (adapter == null || !adapter.isEnabled) { fail("Enable Bluetooth first."); return }
+            val platformScanner = adapter.bluetoothLeScanner
+            if (platformScanner == null) { fail("BLE scanner unavailable."); return }
+            val freshCallback = object : ScanCallback() {
+                override fun onScanResult(callbackType: Int, result: ScanResult) {
+                    val owner = this
+                    // Keep session mutations and history writes serialized on the
+                    // UI thread; stale callbacks cannot update a restarted session.
+                    handler.post { consume(owner, result) }
+                }
+
+                override fun onScanFailed(errorCode: Int) {
+                    val owner = this
+                    handler.post {
+                        if (owns(owner)) fail("Scan failed (code $errorCode). Try again.")
+                    }
+                }
+            }
+            scanner = platformScanner
+            callback = freshCallback
+            platformScanner.startScan(null, ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), freshCallback)
+            handler.postDelayed({
+                if (owns(freshCallback)) fail("No new reading. Wake the scale and try again.")
+            }, 25000L)
+        } catch (_: Exception) {
+            fail("Bluetooth scan could not start. Check Bluetooth and retry.")
+        }
+    }
+
+    private fun owns(owner: ScanCallback): Boolean =
+        callback === owner && !demo && (phase == Phase.CONNECTING || phase == Phase.MEASURING) &&
+            !activity.isFinishing && !activity.isDestroyed
+
+    @Suppress("MissingPermission")
+    private fun consume(owner: ScanCallback, result: ScanResult) {
+        if (!owns(owner)) return
+        val reading = try {
+            if (!result.device.address.equals(targetAddress, ignoreCase = true)) return
+            Hb411BroadcastDecoder.decode(result.scanRecord).reading ?: return
+        } catch (_: Exception) {
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val accepted = gate.observe(reading.weightKg, reading.status, reading.adc, now)
+        val observed = observation(reading, accepted)
+        val parsed = observed.line?.let { line ->
+            ScaleHistory.parse(line).singleOrNull()?.takeIf { it.metrics.keys == observed.entry.metrics.keys }
+        }
+        if (parsed != null && observed.line != null && owns(owner)) {
+            // Match the prior live Activity's validated local history format.
+            // Never persist connecting zeros or an unsettled observation.
+            val saved = runCatching {
+                val prefs = activity.getSharedPreferences("hb411_history", Context.MODE_PRIVATE)
+                val old = prefs.getString("records", "").orEmpty()
+                prefs.edit().putString("records", observed.line + "\n" + old).apply()
+            }.isSuccess
+            if (!saved) {
+                fail("Measurement could not be saved. Try again.")
+                return
+            }
+            gate.markSaved()
+            stopPlatformScan()
+            handler.removeCallbacksAndMessages(null)
+            phase = Phase.MEASURED
+            entry = parsed
+            message = "Reading saved on this phone"
+            onChange()
+            handler.postDelayed({ cancel() }, 2500L)
+            return
+        }
+        val wasConnecting = phase == Phase.CONNECTING
+        val changed = lastRenderedMetrics != observed.entry.metrics
+        phase = Phase.MEASURING
+        entry = observed.entry
+        message = if (observed.entry.metrics.size <= 1) "Stand still · waiting for body composition" else "Stand still"
+        // Avoid rebuilding the full composition grid for every advertisement.
+        if (wasConnecting || (changed && now - lastRender >= 200L)) {
+            lastRender = now
+            lastRenderedMetrics = observed.entry.metrics
+            onChange()
+        }
+    }
+
+    private fun observation(reading: Hb411BroadcastDecoder.Reading, prepareSave: Boolean): Observation {
+        val at = timestamp()
+        val weightOnly = Observation(ScaleEntry(at, mapOf("Weight" to reading.weightKg)), null)
+        val p = profile ?: return weightOnly
+        val key = reading.weightKg to reading.adc
+        if (compositionKey != key) {
+            compositionKey = key
+            compositionValue = runCatching {
+                JinghuaweiAlgorithm.calculate(reading.weightKg, reading.adc, p.sex, p.age, p.heightCm)
+            }.getOrNull()
+        }
+        val value = compositionValue ?: return weightOnly
+        val metrics = linkedMapOf(
+            "Weight" to reading.weightKg,
+            "BMI" to value.bmi,
+            "Body fat" to value.bodyFatPercent,
+            "Muscle" to value.musclePercent,
+            "Body water" to value.waterPercent,
+            "Protein" to value.proteinPercent,
+            "Bone mass" to value.boneMassKg,
+            "BMR" to value.bmrKcal.toDouble(),
+            "Visceral fat index" to value.visceralFat.toDouble(),
+            "Subcutaneous fat" to value.subcutaneousFatPercent,
+            "Body age" to value.bodyAge.toDouble()
+        )
+        if (metrics.values.any { !it.isFinite() || it < 0.0 }) return weightOnly
+        val current = ScaleEntry(at, metrics)
+        if (!prepareSave) return Observation(current, null)
+        val line = "$at | %.2f kg | BMI %.1f | Fat %.1f%% | Muscle %.1f%% | Water %.1f%% | Protein %.1f%% | Bone %.1f kg | BMR %d | Visceral %d | Subcutaneous %.1f%% | Body age %d".format(
+            Locale.US, reading.weightKg, value.bmi, value.bodyFatPercent, value.musclePercent,
+            value.waterPercent, value.proteinPercent, value.boneMassKg, value.bmrKcal,
+            value.visceralFat, value.subcutaneousFatPercent, value.bodyAge
+        )
+        // Parse exactly what will be saved in consume(), only at the eligible
+        // completion rather than on every identical advertising packet.
+        return Observation(current, line)
+    }
+
+    private fun timestamp(): String = timestampFormat.format(Date())
+
+    @Suppress("MissingPermission")
+    private fun stopPlatformScan() {
+        val oldScanner = scanner
+        val oldCallback = callback
+        // Invalidate before calling platform to guard queued scan callbacks.
+        scanner = null
+        callback = null
+        if (oldScanner != null && oldCallback != null) runCatching { oldScanner.stopScan(oldCallback) }
+    }
+
+    private fun fail(reason: String) {
+        cancel()
+        if (!activity.isFinishing && !activity.isDestroyed) onError(reason)
+    }
+
+    fun cancel(notify: Boolean = true) {
+        val wasActive = active
+        stopPlatformScan()
+        handler.removeCallbacksAndMessages(null)
+        phase = Phase.IDLE
+        entry = null
+        profile = null
+        compositionKey = null
+        compositionValue = null
+        lastRenderedMetrics = null
+        message = ""
+        awaitingPermission = false
+        if (wasActive && notify) onChange()
+    }
+}
