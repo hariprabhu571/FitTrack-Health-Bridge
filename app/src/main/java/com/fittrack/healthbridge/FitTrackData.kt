@@ -40,9 +40,11 @@ class FitTrackData(context: Context) {
             LocalLog(item.optString("id"), item.optString("date"), item.optLong("timestamp"), item.optString("kind"), item.optString("title"), values.keys().asSequence().mapNotNull { k -> values.optDouble(k).takeIf { it.isFinite() }?.let { k to it } }.toMap())
         }.sortedByDescending { it.timestamp }
     }
-    fun saveLog(kind: String, title: String, values: Map<String, Double>, date: LocalDate = LocalDate.now()) {
+    fun saveLog(kind: String, title: String, values: Map<String, Double>, date: LocalDate = LocalDate.now()):String {
         require(title.isNotBlank() && values.isNotEmpty() && values.values.all { it.isFinite() && it >= 0 })
-        write(logs() + LocalLog(UUID.randomUUID().toString(), date.toString(), System.currentTimeMillis(), kind, title, values))
+        val id=UUID.randomUUID().toString()
+        write(logs() + LocalLog(id, date.toString(), System.currentTimeMillis(), kind, title, values))
+        return id
     }
     fun removeLog(id:String) = write(logs().filterNot { it.id == id })
     private fun write(logs:List<LocalLog>) {

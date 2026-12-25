@@ -78,9 +78,9 @@ object HumanBodyMesh {
                 ring(-.085f,0f,-.008f,.025f,.035f),
                 ring(-.035f,0f,-.018f,.135f,.102f,hip),
                 ring(.065f,0f,-.023f,.182f,.115f,hip),
-                ring(.145f,0f,-.010f,.168f,.107f,hip),
+                ring(.145f,0f,-.010f,.168f,.107f,(hip+waist)/2f),
                 ring(.25f,0f,.004f,.145f,.098f,waist),
-                ring(.34f,0f,.005f,.157f,.103f,waist),
+                ring(.34f,0f,.005f,.157f,.103f,(waist*2+chest)/3),
                 ring(.435f,0f,.003f,.186f,.116f,chest),
                 ring(.53f,0f,0f,.205f,.118f,chest),
                 ring(.595f,0f,-.008f,.218f,.102f,(chest+1f)/2f),
@@ -93,11 +93,11 @@ object HumanBodyMesh {
                 ring(.675f,0f,-.010f,.054f,.052f,neck),
                 ring(.715f,0f,-.008f,.052f,.052f,neck),
                 ring(.743f,0f,.016f,.049f,.061f),
-                ring(.78f,0f,.003f,.070f,.078f),
-                ring(.826f,0f,-.004f,.080f,.084f),
-                ring(.878f,0f,-.013f,.078f,.078f),
-                ring(.917f,0f,-.015f,.056f,.055f),
-                ring(.942f,0f,-.015f,.008f,.010f)
+                ring(.78f,0f,.003f,.075f,.084f),
+                ring(.826f,0f,-.004f,.088f,.091f),
+                ring(.878f,0f,-.013f,.085f,.085f),
+                ring(.917f,0f,-.015f,.061f,.060f),
+                ring(.947f,0f,-.015f,.008f,.010f)
             )),
             // Subtle forward nose and paired ears, integrated into the head surface.
             Profile(listOf(
@@ -125,7 +125,7 @@ object HumanBodyMesh {
                 ring(.34f,.280f,-.009f,.055f,.050f,arm),
                 ring(.435f,.260f,-.008f,.060f,.057f,arm),
                 ring(.520f,.230f,-.011f,.066f,.072f,(arm+1f)/2f),
-                ring(.595f,.200f,-.010f,.061f,.058f),
+                ring(.595f,.201f,-.010f,.061f,.058f,(arm+1f)/2f),
                 ring(.626f,.174f,-.005f,.023f,.028f)
             ),true),
             // Thumb ridge on each hand.

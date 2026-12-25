@@ -50,6 +50,19 @@ class MainActivity : ComponentActivity() {
             }?:error("File unavailable")
         }.onSuccess{toast("Report exported")}.onFailure{toast("Export failed")}
     }
+    private var mealPhoto:android.graphics.Bitmap?=null
+    private var photoLabel:TextView?=null
+    private fun photoFile(id:String)=java.io.File(filesDir,"meal-"+java.util.UUID.fromString(id)+".jpg")
+    private val photoPicker=registerForActivityResult(ActivityResultContracts.GetContent()){uri->
+        if(uri!=null && screen=="Log Meal")runCatching{
+            mealPhoto=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(contentResolver,uri)){decoder,info,_->
+                val size=maxOf(info.size.width,info.size.height)
+                decoder.setTargetSampleSize((size/800).coerceAtLeast(1))
+                decoder.allocator=android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+            photoLabel?.text="Photo attached · Choose another"
+        }.onFailure{toast("Could not open photo")}
+    }
     private val avatarPicker=registerForActivityResult(ActivityResultContracts.GetContent()){ uri->
         if(uri!=null) {
             runCatching {
@@ -418,7 +431,7 @@ class MainActivity : ComponentActivity() {
         heading("Manual meals")
         val meals=data.logs().filter { it.date==day.toString() && it.kind=="food" }
         if(meals.isEmpty()) caption(content,"No manual meals on this date.")
-        meals.forEach { meal -> card { addView(label(meal.title,17f,bold=true)); caption(this,meal.values.entries.joinToString(" · ") { "${it.key} ${number(it.value)}" }); link(this,"Remove meal") { confirmDelete(meal) } } }
+        meals.forEach { meal -> card { addView(label(meal.title,17f,bold=true));runCatching{val file=photoFile(meal.id);if(file.isFile)addView(ImageView(this@MainActivity).apply{setImageURI(android.net.Uri.fromFile(file));contentDescription=meal.title},LinearLayout.LayoutParams(-1,dp(140)))}; caption(this,meal.values.entries.joinToString(" · ") { "${it.key} ${number(it.value)}" }); link(this,"Remove meal") { confirmDelete(meal) } } }
         button("Nutrition trends") { metric="Calories";open("Analytics") }
     }
     private fun sleep() {
@@ -652,7 +665,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val forms=mapOf("food" to "Meal","water" to "Water","exercise" to "Workout","sleep" to "Sleep","weight" to "Manual weight")
-    private fun logDialog(kind:String)=open("Log "+forms.getValue(kind))
+    private fun logDialog(kind:String){mealPhoto=null;open("Log "+forms.getValue(kind))}
     private fun entry(kind:String) {
         val fields=when(kind){"food"->linkedMapOf("calories" to "Energy (kcal)","protein" to "Protein (g)","carbs" to "Carbohydrates (g)","fat" to "Fat (g)");"water"->linkedMapOf("water" to "Water (L)");"exercise"->linkedMapOf("exerciseMinutes" to "Duration (minutes)");"sleep"->linkedMapOf("sleepHours" to "Hours");else->linkedMapOf("manualWeight" to "Weight (kg)")}
         val saved=data.logs().filter{it.kind==kind && it.date==day.toString()}
@@ -664,7 +677,11 @@ class MainActivity : ComponentActivity() {
             caption(this,"Name");add(this,name,4)
             inputs.forEach{(k,f)->add(this,label(fields.getValue(k),13f,true),8);add(this,f,3)}
         }
-        if(kind=="food")caption(content,"Enter at least one value. Leave unknown nutrients blank.")
+        if(kind=="food"){
+            caption(content,"Enter at least one value. Leave unknown nutrients blank.")
+            val attach=action("Attach meal photo"){photoPicker.launch("image/*")}
+            photoLabel=attach;add(content,attach,6)
+        }
         if(kind=="weight")caption(content,"Manual weight is tracked separately from completed HB-411 readings.")
         primary("Save entry"){
             val values=mutableMapOf<String,Double>()
@@ -679,11 +696,15 @@ class MainActivity : ComponentActivity() {
                 values[k]=n
             }
             if(values.isEmpty()){inputs.values.first().error="Add a value";return@primary}
-            data.saveLog(kind,name.text.toString().trim(),values,day)
+            val id=data.saveLog(kind,name.text.toString().trim(),values,day)
+            if(kind=="food")mealPhoto?.let{bitmap->
+                runCatching{photoFile(id).outputStream().use{check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,it))}}.onFailure{toast("Meal saved without photo")}
+                mealPhoto=null
+            }
             screen=back.removeLastOrNull()?:"Quick add";render(true);toast("Saved on this phone")
         }
     }
-    private fun confirmDelete(log:LocalLog) { AlertDialog.Builder(this).setTitle("Remove "+log.title+"?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->data.removeLog(log.id);render()}.show() }
+    private fun confirmDelete(log:LocalLog) { AlertDialog.Builder(this).setTitle("Remove "+log.title+"?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->data.removeLog(log.id);if(log.kind=="food")runCatching{photoFile(log.id).delete()};render()}.show() }
     private fun backup():JSONObject {
         val result=JSONObject().put("schema",1)
         listOf("hb411_history","hb411_profile","fittrack_body_measurements","fittrack_goals","fittrack_appearance","fittrack_local_v3","fittrack_sync","fittrack_habits").forEach { name -> result.put(name,JSONObject(getSharedPreferences(name,MODE_PRIVATE).all)) }

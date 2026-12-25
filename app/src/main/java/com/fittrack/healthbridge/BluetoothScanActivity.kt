@@ -294,6 +294,7 @@ class BluetoothScanActivity : Activity() {
    feedback("Scan failed (code $errorCode)");measureButton.isEnabled=true;measureButton.text="Try again"
   }
  }
+ private lateinit var historyList:LinearLayout
  private lateinit var savedPanel:LinearLayout
  private var normal=false
  private lateinit var measureButton:Button
@@ -335,9 +336,10 @@ class BluetoothScanActivity : Activity() {
   advanced.addView(Button(this).apply { text = "Calculate body composition from latest scale reading"; setOnClickListener { calculateComposition() } })
   compositionOutput = TextView(this).apply { text = "Body composition: scan first, then calculate."; textSize = 17f }
   advanced.addView(compositionOutput)
-  history.addView(TextView(this).apply { text = "Measurement history (stored on this phone)"; textSize = 19f })
-  historyOutput = TextView(this)
+  history.addView(TextView(this).apply { text = "Saved on this phone"; textSize = 19f })
+  historyOutput = TextView(this).apply{visibility=android.view.View.GONE}
   history.addView(historyOutput)
+  historyList=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};history.addView(historyList)
   history.addView(Button(this).apply { text = "Refresh history"; setOnClickListener { refreshHistory() } })
   history.addView(Button(this).apply { text = "Export history to file"; setOnClickListener { exportHistory() } })
   history.addView(Button(this).apply { text = "Import history from file"; setOnClickListener { importHistory() } })
@@ -425,7 +427,20 @@ class BluetoothScanActivity : Activity() {
  private fun refreshHistory() {
   savedPanel.removeAllViews();savedPanel.addView(SavedMetrics.panel(this,true))
   val history = getSharedPreferences("hb411_history", Context.MODE_PRIVATE).getString("records", "").orEmpty()
-  historyOutput?.text = history.ifBlank { "No saved measurements yet." }
+  historyList.removeAllViews()
+  if(intent.getStringExtra("section")=="history"){
+   val p=FitTrackTheme.palette(this)
+   val entries=ScaleHistory.parse(history)
+   if(entries.isEmpty())historyList.addView(FitTrackUi.label(this,"No saved measurements yet.",14f,true))
+   entries.take(60).forEach{entry->
+    val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(34,32,34,32);background=FitTrackUi.round(this@BluetoothScanActivity,p.surface,15,p.divider)}
+    box.addView(FitTrackUi.label(this,entry.timestamp,13f,true))
+    box.addView(FitTrackUi.label(this,"%.2f kg".format(Locale.US,entry.metrics.getValue("Weight")),23f,false,true))
+    box.addView(FitTrackUi.label(this,entry.metrics.filterKeys{it!="Weight"}.entries.joinToString("   ·   "){(k,v)->"$k $v"+ScaleHistory.units[k].orEmpty()},14f,true))
+    historyList.addView(box,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=FitTrackUi.dp(this@BluetoothScanActivity,8)})
+   }
+   if(entries.size>60)historyList.addView(FitTrackUi.label(this,"Showing the latest 60. Export includes all saved records.",13f,true))
+  }
  }
  private fun exportHistory() {
   val records = getSharedPreferences("hb411_history", Context.MODE_PRIVATE).getString("records", "").orEmpty()

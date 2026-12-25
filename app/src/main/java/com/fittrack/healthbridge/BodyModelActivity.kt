@@ -51,6 +51,7 @@ class BodyModelActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if(FitTrackTheme.isDark(this))setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
         window.statusBarColor = palette.background
         window.navigationBarColor = palette.background
@@ -248,8 +249,17 @@ class BodyModelActivity : Activity() {
             queueEvent { scene.yaw=y; scene.pitch=p; scene.zoom=z }
             requestRender()
         }
-        fun setAngle(value: Float) { yaw=value; pitch=0f; refresh() }
-        fun reset() { yaw=0f; pitch=0f; zoom=1f; refresh() }
+        private var rotationAnim:android.animation.ValueAnimator?=null
+        fun setAngle(value:Float){
+            rotationAnim?.cancel()
+            pitch=0f
+            if(!android.animation.ValueAnimator.areAnimatorsEnabled()){yaw=value;refresh();return}
+            val turn=((value-yaw+540f)%360f)-180f
+            rotationAnim=android.animation.ValueAnimator.ofFloat(yaw,yaw+turn).apply{
+                duration=240;addUpdateListener{yaw=it.animatedValue as Float;refresh()};start()
+            }
+        }
+        fun reset() { rotationAnim?.cancel();yaw=0f; pitch=0f; zoom=1f; refresh() }
         fun adjustZoom(factor: Float) { zoom=(zoom*factor).coerceIn(.7f,2.4f); refresh() }
         fun updateMesh(mesh: HumanBodyMesh.Mesh) { queueEvent { scene.updateMesh(mesh) }; requestRender() }
         fun selectRegion(region: HumanBodyMesh.Region?) {
@@ -261,7 +271,7 @@ class BodyModelActivity : Activity() {
             scale.onTouchEvent(event)
             when(event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX=event.x; downY=event.y; previousX=event.x; previousY=event.y; moved=false
+                    rotationAnim?.cancel();downX=event.x; downY=event.y; previousX=event.x; previousY=event.y; moved=false
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> moved=true
                 MotionEvent.ACTION_MOVE -> {
