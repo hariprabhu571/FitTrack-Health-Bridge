@@ -3238,7 +3238,13 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun referenceProfileFootRow(parent:LinearLayout,title:String,value:String,click:(()->Unit)?=null){
         val r=row().apply{minimumHeight=dp(if(click!=null)48 else 32);gravity=Gravity.CENTER_VERTICAL;setPadding(0,0,0,0)}
         r.addView(referenceFooterText(title,35f,false),LinearLayout.LayoutParams(0,-2,1f))
-        r.addView(referenceFooterText(value.replace("  ›"," →"),35f,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1.1f))
+        r.addView(referenceFooterText(value.replace("  ›"," →"),35f,true).apply{
+            gravity=Gravity.END
+            if(value.endsWith("%") && value.dropLast(1).toDoubleOrNull()!=null){
+                contentDescription="$title, ${value.dropLast(1)} percent"
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+        },LinearLayout.LayoutParams(0,-2,1.1f))
         if(click!=null){r.isClickable=true;r.isFocusable=true;r.contentDescription="$title, $value";r.setOnClickListener{click()}}
         parent.addView(r)
     }

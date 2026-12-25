@@ -564,9 +564,10 @@ def tour(root,theme,section="full"):
         go("Weekly / monthly reports");capture("reports","Weekly");go("Weekly");capture("weekly","Last 7 days");back()
         go("Insights");capture("insights","Weight trend");back()
         go("Goals & plan");capture("goals","Weight target")
+        require(root,"28 percent")  # The top progress ring exposes the accessible percentage.
         root=scroll_until(root,"Distance reduced")
-        capture("goals-weight-progress","Distance reduced");require(root,"28 percent")
-        root=scroll_until(root,"Set target")
+        capture("goals-weight-progress","Distance reduced");require(root,"28%");require(root,"28 percent")
+        root=scroll_until(root,"Set target",up=True)
         go("Set target");capture("target","Save");back();back()
     if contains_section("profile"):
         go("Profile");go("Edit profile");capture("display-name","Edit profile")
