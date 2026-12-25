@@ -2905,7 +2905,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 if(demoSession)"Tertiary" else if(scale!=null)"Saved" else "No record"){open("Measure")}
             val sleepDate=latest("sleepHours")
             val sleepSource=if(demoSession)"Sample data" else latestHealthWriter("sleepHours")?.second?.split(',')?.map{writerName(it.trim(),true)}?.distinct()?.joinToString(", ")?:availability.optString("sleep","No cached records")
-            if(demoSession)sourceTile("heart","Heart Rate (Optional)","Sample • Not connected","Off"){Demo.blocked(this)}
+            if(demoSession)sourceTile("heart","Heart Rate (Optional)","Sample • Not connected","Off"){Demo.blocked(this@MainActivity)}
             else sourceTile("moon","Sleep",sleepSource+(sleepDate?.let{" · "+it.format(DateTimeFormatter.ofPattern("d MMM"))}?:""),"Read only"){open("Sleep")}
         }
         val pair=row()
