@@ -134,11 +134,11 @@ class BodyModelActivity : Activity(), DemoSession {
         // Keep the reference caption typography, but explicitly reserve its clickable height.
         val largeCaption=resources.configuration.fontScale>1.15f ||
             (getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
-        val captionHeight=if(largeCaption)48 else 24
-        val caption=label("Illustrative model, not body scan.",8.8f,true).apply{
+        val captionHeight=if(largeCaption)48 else 30
+        val caption=label("Illustrative model, not body scan.",10f,true).apply{
             gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            if(!largeCaption){setPadding(0,dp(6),0,0);textScaleX=.9f}
-            if(largeCaption)maxLines=2 else setSingleLine(true)
+            if(!largeCaption){setPadding(0,dp(5),0,0);maxLines=2}
+            maxLines=2
             minHeight=dp(captionHeight)
             contentDescription="Select region";isClickable=true;isFocusable=true;setOnClickListener{showRegions()}
         }
@@ -201,7 +201,7 @@ class BodyModelActivity : Activity(), DemoSession {
             !(getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
         fun orientationButton(value:String,angle:Float){
             val control=action(value){modelView?.setAngle(angle);showAngle(angle)}
-            control.textSize=11.5f;control.compoundDrawablePadding=dp(3)
+            control.textSize=12.5f;control.compoundDrawablePadding=dp(3)
             if(compactOrientation)control.typeface=Typeface.create(FitTrackUi.sans(this,false),600,false)
             control.setPadding(dp(if(compactOrientation)12 else 6),0,dp(3),0)
             angleButtons[angle]=control;renderControls.add(control)
@@ -256,7 +256,7 @@ class BodyModelActivity : Activity(), DemoSession {
     private fun weighted()=LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) }
     private fun label(value: String,size: Float,muted: Boolean=false) = FitTrackUi.label(this,value,size,muted)
     private fun action(value: String,description: String=value,click: () -> Unit)=Button(this).apply {
-        backgroundTintList=null;stateListAnimator=null;elevation=0f;background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,14,palette.divider);text=value; contentDescription=description; textSize=12f; typeface=FitTrackUi.sans(this@BodyModelActivity,true);isAllCaps=false
+        backgroundTintList=null;stateListAnimator=null;elevation=0f;background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,14,palette.divider);text=value; contentDescription=description; textSize=13.5f; typeface=FitTrackUi.sans(this@BodyModelActivity,true);isAllCaps=false
         setTextColor(palette.text); minHeight=dp(48)
         minimumWidth=0; minWidth=0; setPadding(dp(6),0,dp(6),0)
         setOnClickListener { click() }
@@ -362,13 +362,12 @@ class BodyModelActivity : Activity(), DemoSession {
         }
         header.addView(ui.referenceIcon("tape_reel",if(FitTrackTheme.isDark(this))Color.rgb(177,158,245) else Color.rgb(116,94,177)),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(13);if(compactHeader)topMargin=dp(3)})
         val heading=ui.col().apply{if(compactHeader)setPadding(0,dp(1),0,0)}
-        ui.add(heading,label("Key Measurements",12.7f).apply{
+        ui.add(heading,label("Key Measurements",14f).apply{
             typeface=if(compactHeader)Typeface.create(FitTrackUi.sans(this@BodyModelActivity,false),600,false) else FitTrackUi.sans(this@BodyModelActivity,true)
         })
-        ui.add(heading,label(when{reference->"Generic reference form";previous->"Previous measurements · vs. prior";else->"Circumference · Current vs. Previous"},9f,true).apply{
+        ui.add(heading,label(when{reference->"Generic reference form";previous->"Previous measurements · vs. prior";else->"Circumference · Current vs. Previous"},10.5f,true).apply{
             if(resources.configuration.fontScale<=1.15f){
-                maxLines=1
-                setAutoSizeTextTypeUniformWithConfiguration(8,9,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                maxLines=2
             }
         },2)
         header.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
@@ -377,35 +376,35 @@ class BodyModelActivity : Activity(), DemoSession {
             val key=requireNotNull(region.key);val v=values[key]
             ui.line(keyMeasurements)
             val row=ui.row().apply{
-                minimumHeight=dp(if(resources.configuration.fontScale>1.15f)48 else 39);isClickable=true;isFocusable=true
+                minimumHeight=dp(if(resources.configuration.fontScale>1.15f)48 else 42);isClickable=true;isFocusable=true
                 contentDescription=region.label+" "+(v?.let{formatCm(it)}?:"Not recorded")
                 background=FitTrackUi.ripple(this@BodyModelActivity,Color.TRANSPARENT,4)
                 setOnClickListener{select(region)}
             }
-            row.addView(label(if(region==HumanBodyMesh.Region.UPPER_ARM)"Upper Arm" else region.label,12f).apply{maxLines=2},LinearLayout.LayoutParams(0,-2,1.03f))
-            row.addView(label("",16f).apply{
+            row.addView(label(if(region==HumanBodyMesh.Region.UPPER_ARM)"Upper Arm" else region.label,13.5f).apply{maxLines=2},LinearLayout.LayoutParams(0,-2,1.0f))
+            row.addView(label("",17.5f).apply{
                 val measurement=v?.let{formatCm(it)}?:"—"
                 text=SpannableString(measurement).apply{if(measurement.endsWith(" cm"))setSpan(RelativeSizeSpan(.76f),measurement.length-3,measurement.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
                 typeface=FitTrackUi.sans(this@BodyModelActivity,true);gravity=Gravity.END
                 if(compactHeader)textScaleX=1f
             },LinearLayout.LayoutParams(0,-2,1.04f))
-            row.addView(label(ui.delta(v,prior[key]),10f,true).apply{
+            row.addView(label(ui.delta(v,prior[key]),11.5f,true).apply{
                 gravity=Gravity.END;setPadding(dp(2),0,0,0)
                 if(Demo.enabled(this@BodyModelActivity)&&BodyReferenceFixture.isSampleDecrease(key,v,prior[key]))
                     setTextColor(palette.success)
-            },LinearLayout.LayoutParams(0,-2,.94f))
+            },LinearLayout.LayoutParams(0,-2,1.0f))
             ui.add(keyMeasurements,row)
         }
         ratioCard.removeAllViews()
         val ratio=ui.ratio(values);val earlierRatio=ui.ratio(prior)
         val ratioRow=ui.row().apply{gravity=Gravity.TOP}
         val leftRatio=ui.col().apply{setPadding(0,dp(if(compactHeader)0 else 3),0,0)}
-        ui.add(leftRatio,label("Waist-to-Hip Ratio",10.6f,true).apply{
-            if(resources.configuration.fontScale<=1.15f){maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(9,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
+        ui.add(leftRatio,label("Waist-to-Hip Ratio",12f,true).apply{
+            maxLines=2
         })
         val score=ui.row()
         score.addView(label(ui.number(ratio,2),21f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)})
-        score.addView(label(ui.delta(ratio,earlierRatio,"",2),11f,true).apply{
+        score.addView(label(ui.delta(ratio,earlierRatio,"",2),12.5f,true).apply{
             setPadding(dp(5),0,0,0)
             if(Demo.enabled(this@BodyModelActivity)&&BodyReferenceFixture.isSampleDecrease("ratio",ratio,earlierRatio))
                 setTextColor(palette.success)
@@ -413,24 +412,23 @@ class BodyModelActivity : Activity(), DemoSession {
         ui.add(leftRatio,score,3)
         ratioRow.addView(leftRatio,ui.weight(1.20f))
         ui.divider(ratioRow,44)
-        val priorRatio=ui.col().apply{if(compactHeader)setPadding(dp(2),0,0,0)}
+        val priorRatio=ui.col()
         val demo=Demo.enabled(this)
-        ui.add(priorRatio,label(if(demo)"Reference (Demo)" else if(reference)"Reference form" else "Previous set",10.6f,true).apply{
+        ui.add(priorRatio,label(if(demo)"Reference (Demo)" else if(reference)"Reference form" else "Previous set",12f,true).apply{
             if(resources.configuration.fontScale<=1.15f){
-                maxLines=1
-                setAutoSizeTextTypeUniformWithConfiguration(8,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                maxLines=2
             }
         })
         ui.add(priorRatio,label(ui.number(if(demo)BodyReferenceFixture.ratioTarget else earlierRatio,2),15f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)},3)
-        if(demo)ui.add(priorRatio,label("Target ≤ "+ui.number(BodyReferenceFixture.ratioTarget,2),10f,true),2)
+        if(demo)ui.add(priorRatio,label("Target ≤ "+ui.number(BodyReferenceFixture.ratioTarget,2),11.5f,true),2)
         ratioRow.addView(priorRatio,ui.weight(.82f));ui.add(ratioCard,ratioRow)
         datesCard.removeAllViews()
         val dateRow=ui.row()
         fun dateCell(title:String,value:String,icon:String):LinearLayout=ui.row().apply{
             addView(FitTrackUi.icon(this@BodyModelActivity,icon,palette.secondaryText),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(if(compactHeader){if(icon=="calendar")9 else 16}else 7)})
             val col=ui.col()
-            ui.add(col,label(title,11f,true))
-            ui.add(col,label(value,12.3f).apply{typeface=Typeface.create(FitTrackUi.sans(this@BodyModelActivity,false),500,false);if(compactHeader&&icon=="calendar")textScaleX=1.05f},3)
+            ui.add(col,label(title,12.5f,true))
+            ui.add(col,label(value,13.5f).apply{typeface=Typeface.create(FitTrackUi.sans(this@BodyModelActivity,false),500,false);if(compactHeader&&icon=="calendar")textScaleX=1.05f},3)
             addView(col,LinearLayout.LayoutParams(0,-2,1f))
         }
         dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.dateWithWeekday(selectedSnapshot.timestamp),"calendar"),ui.weight(if(compactHeader)1.05f else 1.08f))

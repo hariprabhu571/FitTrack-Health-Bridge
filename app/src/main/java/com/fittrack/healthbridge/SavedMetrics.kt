@@ -69,7 +69,7 @@ object SavedMetrics {
             }
             val tint=when(c?.progress){1->p.success;-1->p.missed;else->p.secondaryText}
             val title=when(key){"Weight"->"Latest saved";"Visceral fat index"->"Visceral index";"Subcutaneous fat"->"Under-skin fat";else->key}
-            line(title,13f,true,true)
+            line(title,if(compact)15f else 13f,true,true)
             if(hero && columns>1){
                 val main=LinearLayout(a).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
                 main.addView(FitTrackUi.label(a,c?.let{format(it.value)}?:"—",32f,false,true),LinearLayout.LayoutParams(0,-2,1f))
@@ -78,12 +78,12 @@ object SavedMetrics {
                 })
                 addView(main)
             }else{
-                line(c?.let{format(it.value)}?:"—",if(hero)31f else 19f,false,true)
-                if(change!=null)line(change,13f,false,true,tint)
+                line(c?.let{format(it.value)}?:"—",if(hero)31f else if(compact)22f else 19f,false,true)
+                if(change!=null)line(change,if(compact)15f else 13f,false,true,tint)
             }
             if(c!=null){
                 val recorded=displayScaleTimestamp(c.latest.timestamp)
-                if(hero || c.latest.timestamp!=weight?.latest?.timestamp)line(recorded,12f,true)
+                if(hero || c.latest.timestamp!=weight?.latest?.timestamp)line(recorded,if(compact)14f else 12f,true)
                 val note=listOfNotNull(key+" · "+format(c.value),recorded,change).joinToString("\n")
                 contentDescription=title+" · "+note
                 isFocusable=true
@@ -94,7 +94,7 @@ object SavedMetrics {
                       (if(hero)"" else "\n\nBody composition is estimated from your scale and profile."))
                       .setPositiveButton("Close",null).show().also{FitScreen.tint(a,it)}
                 }
-            }else line(if(hero)"No saved measurements" else "Not recorded",12f,true)
+            }else line(if(hero)"No saved measurements" else "Not recorded",if(compact)14f else 12f,true)
         }
         root.addView(tile("Weight"))
         if(weight!=null)keys.drop(1).chunked(columns).forEach{group->

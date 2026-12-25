@@ -340,7 +340,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
   }
   dial.addView(waiting,android.widget.FrameLayout.LayoutParams(side,side,android.view.Gravity.CENTER))
   liveOutput!!.apply{
-    textSize=17f;setPadding(0,0,0,0);background=null
+    textSize=20f;setPadding(0,0,0,0);background=null
     addTextChangedListener(object:android.text.TextWatcher{
       override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
       override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
@@ -352,9 +352,9 @@ class BluetoothScanActivity : Activity(), DemoSession {
       }
     })
   }
-  dial.addView(liveOutput,android.widget.FrameLayout.LayoutParams(FitTrackUi.dp(this,146),-2,android.view.Gravity.CENTER))
+  dial.addView(liveOutput,android.widget.FrameLayout.LayoutParams(FitTrackUi.dp(this,174),-2,android.view.Gravity.CENTER))
   layout.addView(dial)
-  layout.addView(FitTrackUi.label(this,if(demoSession)"Sample preview only. Bluetooth is off in demo." else "Step on the scale after starting. Stay still until saved.",14f,true))
+  layout.addView(FitTrackUi.label(this,if(demoSession)"Sample preview only. Bluetooth is off in demo." else "Step on the scale after starting. Stay still until saved.",16f,true))
   measureButton=Button(this).apply{text=if(demoSession)"Preview measurement" else "Start measurement · 25 s"
     setOnClickListener{
       if(demoSession)liveOutput?.text="Demo reading · 90.00 kg" else {diagnosticMode=true;scan()}
@@ -416,7 +416,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
    else->"Measure now" to layout
   }
   FitScreen.style(this,body)
-  measureButton.background=FitTrackUi.ripple(this,palette.accent,16);measureButton.setTextColor(palette.background)
+  measureButton.background=FitTrackUi.ripple(this,palette.accent,16);measureButton.setTextColor(palette.background);measureButton.textSize=16f;measureButton.minimumHeight=FitTrackUi.dp(this,48)
   FitScreen.show(this,title,body)
  }
  override fun onResume(){super.onResume();if(::savedPanel.isInitialized && !scanning){restoreProfile();refreshHistory()}}

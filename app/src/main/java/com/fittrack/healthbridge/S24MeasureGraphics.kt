@@ -98,16 +98,20 @@ internal class S24ActivityBars(
         val low=if(sleep)minOf(5.0,floor(vals.minOrNull()?:5.0)) else 0.0
         val high=if(sleep)maxOf(9.0,ceil(vals.maxOrNull()?:9.0)) else maxOf(60.0,ceil((vals.maxOrNull()?:0.0)/15)*15.0)
         left=(if(sleep)35 else 42)*d;right=width-3*d
-        val top=if(sleep)5*d else 8*d;val bottom=height-(if(sleep)27 else 17)*d
+        val fontScale=resources.configuration.fontScale.coerceIn(1f,1.6f)
+        val axisSize=10.5f*d*fontScale
+        val valueSize=9.5f*d*fontScale
+        val top=maxOf(if(sleep)5*d else 8*d,axisSize*.65f)
+        val bottom=height-(if(sleep)axisSize*2.7f else axisSize*1.55f)
         if(bottom<=top||right<=left)return
         val dark=Color.red(palette.background)<100
         val axisText=if(dark)Color.rgb(218,222,229) else palette.secondaryText
-        p.pathEffect=android.graphics.DashPathEffect(floatArrayOf(3*d,3*d),0f);p.strokeWidth=d*.6f;p.textSize=9*d
+        p.pathEffect=android.graphics.DashPathEffect(floatArrayOf(3*d,3*d),0f);p.strokeWidth=d*.6f;p.textSize=axisSize
         val steps=4
         for(i in 0..steps){val y=bottom-(bottom-top)*i/steps;p.color=palette.divider;c.drawLine(left,y,right,y,p)
             p.pathEffect=null;p.color=axisText;p.textAlign=Paint.Align.RIGHT
             val tick=low+(high-low)*i/steps
-            c.drawText((if(sleep)"%.0fh".format(Locale.US,tick) else "%.0f".format(Locale.US,tick)),left-(if(sleep||dark)8 else 4)*d,y+3*d,p)
+            c.drawText((if(sleep)"%.0fh".format(Locale.US,tick) else "%.0f".format(Locale.US,tick)),left-(if(sleep||dark)7 else 4)*d,y+axisSize*.33f,p)
             p.pathEffect=android.graphics.DashPathEffect(floatArrayOf(3*d,3*d),0f)
         }
         p.pathEffect=null
@@ -115,6 +119,8 @@ internal class S24ActivityBars(
         barLeft=left+(if(sleep)4*d else 0f);barRight=right-(if(sleep)1.5f*d else 0f)
         val step=(barRight-barLeft)/values.size
         val bar=step*(if(sleep).72f else .68f)
+        val selectedIndex=values.indexOfFirst{it.first==selectedDate}
+        val labelEvery=maxOf(if(values.size>7)5 else 1,ceil(axisSize*3.2f/step).toInt())
         val violet=if(dark){if(sleep)Color.rgb(127,118,179) else Color.rgb(113,110,154)} else Color.rgb(130,111,184)
         values.forEachIndexed{i,(date,value)->
             val x=barLeft+step*(i+.5f)
@@ -132,12 +138,15 @@ internal class S24ActivityBars(
                 c.drawPath(shape,p);p.shader=null
                 p.color=blend(color,palette.text,.18f);p.strokeWidth=.45f*d;p.style=Paint.Style.STROKE
                 c.drawPath(shape,p);p.style=Paint.Style.FILL
-                if(sleep&&values.size<=7){p.color=palette.text;p.textAlign=Paint.Align.CENTER;p.textSize=8*d;c.drawText(duration(value),x,(y-4*d).coerceAtLeast(9*d),p)}
+                if(sleep&&values.size<=7){
+                    p.color=palette.text;p.textAlign=Paint.Align.CENTER;p.textSize=valueSize
+                    if(active||p.measureText(duration(value))<=step-d)c.drawText(duration(value),x,(y-4*d).coerceAtLeast(valueSize),p)
+                }
             }else{p.color=palette.secondaryText;p.strokeWidth=d;c.drawLine(x-2*d,bottom-1*d,x+2*d,bottom-1*d,p)}
-            if(values.size<=7||i%5==0||i==values.lastIndex){
-                p.color=if(date==selectedDate)palette.accent else axisText;p.textAlign=Paint.Align.CENTER;p.textSize=9*d
-                c.drawText(date.format(dayFmt),x,bottom+11*d,p)
-                if(sleep&&values.size<=7)c.drawText(date.format(dateFmt),x,bottom+21*d,p)
+            if(i==selectedIndex || (i%labelEvery==0 && (labelEvery==1||kotlin.math.abs(i-selectedIndex)>=labelEvery)) || (i==values.lastIndex&&kotlin.math.abs(i-selectedIndex)>=labelEvery)){
+                p.color=if(date==selectedDate)palette.accent else axisText;p.textAlign=Paint.Align.CENTER;p.textSize=axisSize
+                c.drawText(date.format(dayFmt),x,bottom+axisSize*1.15f,p)
+                if(sleep&&values.size<=7)c.drawText(date.format(dateFmt),x,bottom+axisSize*2.25f,p)
             }
         }
         p.textAlign=Paint.Align.LEFT

@@ -66,11 +66,13 @@ internal class MeasurementTrendChart(
         val low=(floor((min-padding)/unit)*unit).coerceAtLeast(0.0)
         val high=maxOf(low+unit,ceil((max+padding)/unit)*unit)
         val steps=((high-low)/unit).toInt().coerceIn(2,7)
-        paint.style=Paint.Style.FILL;paint.textSize=dp(9);paint.typeface=android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.NORMAL);paint.textAlign=Paint.Align.RIGHT
+        val fontScale=resources.configuration.fontScale.coerceIn(1f,1.6f)
+        val axisSize=dp(11)*fontScale
+        paint.style=Paint.Style.FILL;paint.textSize=axisSize;paint.typeface=android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.NORMAL);paint.textAlign=Paint.Align.RIGHT
         val tickLabels=(0..steps).map{i->val v=high-(high-low)*i/steps;String.format(Locale.US,if(unit<1)"%.1f" else "%.0f",v)}
         val left=dp(5)+tickLabels.maxOf{paint.measureText(it)}+dp(8)
         val right=(width-dp(1)).coerceAtLeast(left+dp(2))
-        val top=height*.034f;val bottom=(height-height*.132f).coerceAtLeast(top+dp(2))
+        val top=maxOf(height*.034f,axisSize*.6f);val bottom=(height-maxOf(height*.132f,axisSize*1.6f)).coerceAtLeast(top+dp(2))
         val start=points.first().axis;val end=points.last().axis
         val insetStart=(left+dp(16)).coerceAtMost(right)
         val insetEnd=(right-dp(13)).coerceAtLeast(insetStart)
@@ -81,13 +83,14 @@ internal class MeasurementTrendChart(
         tickLabels.forEachIndexed{i,text->
             val y=top+(bottom-top)*i/steps;paint.color=palette.divider;paint.pathEffect=dash
             canvas.drawLine(left,y,right,y,paint);paint.pathEffect=null
-            paint.color=palette.secondaryText;canvas.drawText(text,left-dp(4),y+dp(3),paint)
+            paint.color=palette.secondaryText;canvas.drawText(text,left-dp(4),y+axisSize*.33f,paint)
         }
-        val labelIndexes=if(points.size<=7)points.indices.toList() else (0..5).map{it*(points.lastIndex)/5}.distinct()
+        val axisCapacity=((right-left)/(axisSize*3.2f)).toInt().coerceIn(2,7)
+        val labelIndexes=if(points.size<=axisCapacity)points.indices.toList() else (0 until axisCapacity).map{it*points.lastIndex/(axisCapacity-1)}.distinct()
         labelIndexes.forEach{i->
             val x=xs[i];paint.color=palette.divider;paint.pathEffect=dash;canvas.drawLine(x,top,x,bottom,paint);paint.pathEffect=null
             val label=points[i].date.format(dateFmt);paint.color=palette.secondaryText;paint.textAlign=Paint.Align.CENTER
-            canvas.drawText(label,x.coerceIn(paint.measureText(label)/2,width-paint.measureText(label)/2),bottom+dp(13),paint)
+            canvas.drawText(label,x.coerceIn(paint.measureText(label)/2,width-paint.measureText(label)/2),bottom+axisSize*1.15f,paint)
         }
         paint.color=palette.divider;canvas.drawLine(left,bottom,right,bottom,paint);canvas.drawLine(left,top,left,bottom,paint)
         if(points.size>1){
@@ -115,14 +118,16 @@ internal class MeasurementTrendChart(
             paint.style=Paint.Style.STROKE;paint.color=palette.accent;paint.strokeWidth=dp(2);canvas.drawCircle(x,y,dp(6),paint);paint.style=Paint.Style.FILL
             paint.color=palette.text;canvas.drawCircle(x,y,dp(3),paint)
             val point=points[selected];val tip=point.date.format(dateFmt)+" · "+formatValue(point.value)
-            paint.textSize=dp(10);paint.textAlign=Paint.Align.LEFT
-            val w=paint.measureText(tip)+dp(12);val h=dp(20)
+            paint.textSize=dp(12)*fontScale;paint.textAlign=Paint.Align.LEFT
+            val maxTextWidth=(width-dp(20)).coerceAtLeast(dp(20))
+            if(paint.measureText(tip)>maxTextWidth)paint.textSize*=maxTextWidth/paint.measureText(tip)
+            val w=paint.measureText(tip)+dp(12);val h=maxOf(dp(23),paint.textSize*1.9f)
             val x1=(x-w/2).coerceIn(2*density,(width-w-dp(2)).coerceAtLeast(dp(2)))
             val y1=(y-h-dp(18)).coerceAtLeast(0f)
             paint.color=palette.secondaryText;paint.strokeWidth=density*.5f;canvas.drawLine(x,y1+h,x,y-dp(5),paint)
             paint.color=palette.elevated;canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint)
             paint.style=Paint.Style.STROKE;paint.color=palette.secondaryText;paint.strokeWidth=dp(1);canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint);paint.style=Paint.Style.FILL
-            paint.color=palette.text;canvas.drawText(tip,x1+dp(6),y1+dp(13),paint)
+            paint.color=palette.text;canvas.drawText(tip,x1+dp(6),y1+h*.67f,paint)
         }
     }
     override fun onTouchEvent(event:MotionEvent):Boolean{

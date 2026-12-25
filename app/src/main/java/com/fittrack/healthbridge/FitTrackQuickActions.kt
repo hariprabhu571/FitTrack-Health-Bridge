@@ -58,49 +58,49 @@ object FitTrackQuickActions {
             else actionBlock.animate().alpha(0f).translationY(dp(8).toFloat()).setDuration(120).withEndAction{finish()}.start()
         }
         root.setOnClickListener{close()}
-        val rowHeight=if(compact)dp(48) else dp(39)-1
+        val rowHeight=if(compact)dp(Math.round(50f*activity.resources.configuration.fontScale.coerceIn(1f,1.65f))) else dp(45)
         val title=FitTrackUi.label(activity,"Quick add",if(compact)22f else 19.3f,false,false).apply{
-            typeface=if(compact)FitTrackUi.editorialRegular(activity) else FitTrackUi.overlaySerif(activity);gravity=Gravity.CENTER
+            typeface=if(compact)FitTrackUi.editorialRegular(activity) else FitTrackUi.overlaySerif(activity);gravity=Gravity.CENTER;minimumHeight=dp(30)
         }
-        actionBlock.addView(title,LinearLayout.LayoutParams(-1,dp(30)).apply{bottomMargin=dp(3)})
+        actionBlock.addView(title,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
         val menu=LinearLayout(activity).apply{
             orientation=LinearLayout.VERTICAL
-            setPadding((metrics.widthPixels*.295f).toInt(),0,(metrics.widthPixels*.089f).toInt(),0)
+            setPadding((metrics.widthPixels*(if(compact).10f else .245f)).toInt(),0,(metrics.widthPixels*(if(compact).055f else .075f)).toInt(),0)
         }
         items.forEachIndexed{i,item->
             val row=LinearLayout(activity).apply{
-                orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+                orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;minimumHeight=rowHeight
                 isClickable=true;isFocusable=true;contentDescription=item.name
                 setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);close(item.name)}
             }
             val disc=FrameLayout(activity).apply{
                 background=FitTrackUi.round(activity,p.accent,100)
-                addView(FitTrackUi.icon(activity,item.icon,referenceInk),FrameLayout.LayoutParams(dp(25),dp(25),Gravity.CENTER))
+                addView(FitTrackUi.icon(activity,item.icon,referenceInk),FrameLayout.LayoutParams(dp(28),dp(28),Gravity.CENTER))
             }
             row.addView(disc,LinearLayout.LayoutParams(rowHeight,rowHeight).apply{marginEnd=dp(10)})
             val pill=LinearLayout(activity).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL
-                setPadding(dp(if(compact)10 else 11),dp(3),dp(10),dp(3))
+                setPadding(dp(if(compact)11 else 12),dp(5),dp(11),dp(5));minimumHeight=rowHeight-dp(3)
                 background=FitTrackUi.round(activity,p.elevated,30,referenceOutline)
-                addView(FitTrackUi.label(activity,item.name,if(compact)11.5f else 11.65f,false,true).apply{
+                addView(FitTrackUi.label(activity,item.name,13.2f,false,true).apply{
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     if(!compact)typeface=FitTrackUi.overlaySans(activity,true)
-                    maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
+                    if(!compact){maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
                 })
-                addView(FitTrackUi.label(activity,item.hint,if(compact)9.5f else 8.85f,true).apply{
+                addView(FitTrackUi.label(activity,item.hint,10.5f,true).apply{
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     if(!compact)typeface=FitTrackUi.overlaySans(activity)
-                    maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
+                    if(!compact){maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END}
                 })
             }
-            row.addView(pill,LinearLayout.LayoutParams(0,rowHeight-dp(3),1f))
-            menu.addView(row,LinearLayout.LayoutParams(-1,rowHeight).apply{if(i>0)topMargin=dp(if(compact)5 else 12)})
+            row.addView(pill,LinearLayout.LayoutParams(0,-2,1f))
+            menu.addView(row,LinearLayout.LayoutParams(-1,-2).apply{if(i>0)topMargin=dp(if(compact)6 else 10)})
         }
         val scroll=ScrollView(activity).apply{
             isFillViewport=false;isVerticalScrollBarEnabled=false;addView(menu)
         }
-        val availableHeight=(metrics.heightPixels*.39f).toInt()
-        actionBlock.addView(scroll,LinearLayout.LayoutParams(-1,min(availableHeight,rowHeight*items.size+dp(if(compact)5 else 12)*(items.size-1))))
+        val availableHeight=(metrics.heightPixels*(if(compact).54f else .48f)).toInt()
+        actionBlock.addView(scroll,LinearLayout.LayoutParams(-1,min(availableHeight,rowHeight*items.size+dp(if(compact)6 else 10)*(items.size-1))))
         root.addView(actionBlock,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{
             bottomMargin=dp(if(compact)94 else 140)
         })

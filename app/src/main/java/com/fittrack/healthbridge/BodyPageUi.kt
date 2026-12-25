@@ -57,11 +57,11 @@ internal class BodyPageUi(private val a:Activity) {
             textScaleX=if(title=="Body View")1.075f else .96f
             setPadding(dp(8),0,dp(5),0)
         },if(compact)2 else 0)
-        add(parent,text(Demo.today(a).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),12f,true).apply{
+        add(parent,text(Demo.today(a).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),13.5f,true).apply{
             setPadding(dp(11),0,dp(5),0)
             if(compact)textScaleX=.89f
         },if(compact)2 else 4)
-        add(parent,text(subtitle,if(a.resources.configuration.fontScale>1.15f)12f else 10.5f,true).apply{
+        add(parent,text(subtitle,12.5f,true).apply{
             setPadding(dp(11),0,dp(3),0)
             if(compact)textScaleX=.96f
         },4)

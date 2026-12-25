@@ -66,7 +66,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
     private val compact:Boolean get()=resources.configuration.screenWidthDp>=360 &&
         resources.configuration.fontScale<=1.12f &&
         !(getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager).isTouchExplorationEnabled
-    private val rowHeight:Int get()=if(compact)27 else 48
+    private val rowHeight:Int get()=if(compact)34 else 48
     // At 1080px reference density the evenly spaced table rows need one extra px.
     private val rowHeightPx:Int get()=dp(rowHeight)+(if(compact) (resources.displayMetrics.density*.35f).toInt().coerceAtLeast(1) else 0)
     private val formAccent:Int get()=if(FitTrackTheme.isDark(this))Color.rgb(165,145,229) else Color.rgb(119,101,169)
@@ -88,16 +88,14 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
             cell.addView(if(tapeIcon)ui.referenceIcon("tape_reel",formAccent) else FitTrackUi.icon(this,"calendar",palette.secondaryText),
                 LinearLayout.LayoutParams(dp(if(tapeIcon)27 else 18),dp(if(tapeIcon)27 else 18)).apply{marginEnd=dp(if(tapeIcon)16 else 11)})
             val content=ui.col()
-            ui.add(content,ui.text(title,11f,true))
-            val heading=ui.text("",if(compact && !tapeIcon)14f else 15f,false,true).apply{
+            ui.add(content,ui.text(title,12.5f,true))
+            val heading=ui.text("",16f,false,true).apply{
                 if(compact){
-                    maxLines=1
-                    textScaleX=if(tapeIcon).95f else .92f
-                    setAutoSizeTextTypeUniformWithConfiguration(10,if(tapeIcon)15 else 14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                    maxLines=2
                 }
             }
             ui.add(content,heading,2)
-            val caption=ui.text("",10f,true)
+            val caption=ui.text("",11.5f,true)
             ui.add(content,caption,2)
             cell.addView(content,LinearLayout.LayoutParams(0,-2,1f))
             return cell to (heading to caption)
@@ -114,32 +112,32 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
             if(FitTrackTheme.isDark(this@BodyMeasurementsActivity))background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(23,27,34),Color.rgb(14,17,22))).apply{cornerRadius=dp(7).toFloat()}
         }
-        header.addView(ui.text("Measurement",11f).apply{setPadding(dp(4),0,0,0);if(compact)textScaleX=.95f},LinearLayout.LayoutParams(0,-2,1.18f))
+        header.addView(ui.text("Measurement",12f).apply{setPadding(dp(4),0,0,0);if(compact)textScaleX=.95f},LinearLayout.LayoutParams(0,-2,1.18f))
         val prevHead=ui.col().apply{gravity=Gravity.CENTER}
-        prevHead.addView(ui.text("Previous",11f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
-        previousHeader=ui.text("",9.5f,true).apply{gravity=Gravity.CENTER}
+        prevHead.addView(ui.text("Previous",12.5f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
+        previousHeader=ui.text("",11f,true).apply{gravity=Gravity.CENTER}
         prevHead.addView(previousHeader,LinearLayout.LayoutParams(-1,-2))
         header.addView(prevHead,LinearLayout.LayoutParams(0,-2,.92f))
         val currentHead=ui.col().apply{gravity=Gravity.CENTER}
-        currentHead.addView(ui.text("Current",11f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
-        currentHeader=ui.text("",9.5f,true).apply{gravity=Gravity.CENTER}
+        currentHead.addView(ui.text("Current",12.5f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
+        currentHeader=ui.text("",11f,true).apply{gravity=Gravity.CENTER}
         currentHead.addView(currentHeader,LinearLayout.LayoutParams(-1,-2))
         header.addView(currentHead,LinearLayout.LayoutParams(0,-2,.98f))
-        header.addView(ui.text("Change",11f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,.98f))
+        header.addView(ui.text("Change",12.5f).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,.98f))
         ui.add(table,header)
         items.forEach{(key,title)->
             ui.line(table)
             val line=ui.row().apply{minimumHeight=rowHeightPx}
-            line.addView(ui.text(title,12.5f).apply{
+            line.addView(ui.text(title,14f).apply{
                 setPadding(dp(6),0,0,0);typeface=android.graphics.Typeface.create(FitTrackUi.sans(this@BodyMeasurementsActivity,false),500,false)
             },LinearLayout.LayoutParams(0,-2,1.18f))
-            val previousText=ui.text("",13.4f).apply{gravity=Gravity.CENTER;if(compact)textScaleX=.94f}
+            val previousText=ui.text("",15f).apply{gravity=Gravity.CENTER;if(compact)textScaleX=.94f}
             line.addView(previousText,LinearLayout.LayoutParams(0,-2,.92f))
             priorLabels[key]=previousText
             val field=EditText(this).apply{
                 inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 setSingleLine(true);setTextColor(palette.text);setHintTextColor(palette.secondaryText)
-                textSize=13.5f;typeface=FitTrackUi.sans(this@BodyMeasurementsActivity,true)
+                textSize=15f;typeface=FitTrackUi.sans(this@BodyMeasurementsActivity,true)
                 hint="—";contentDescription="$title in centimeters";gravity=Gravity.CENTER
                 includeFontPadding=false
                 minHeight=rowHeightPx
@@ -168,7 +166,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 field.requestFocus()
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT)
             }
-            val change=ui.text("",11f,true).apply{gravity=Gravity.END;setPadding(dp(3),0,dp(if(compact)7 else 0),0)}
+            val change=ui.text("",12.5f,true).apply{gravity=Gravity.END;setPadding(dp(3),0,dp(if(compact)7 else 0),0)}
             deltaLabels[key]=change
             line.addView(change,LinearLayout.LayoutParams(0,-2,.98f))
             ui.add(table,line)
@@ -182,25 +180,25 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         val ratioRow=ui.row()
         ratioRow.addView(ui.referenceIcon("balance",palette.secondaryText),LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(14)})
         val left=ui.col()
-        ui.add(left,ui.text("Waist-to-Hip Ratio",11.5f,true))
+        ui.add(left,ui.text("Waist-to-Hip Ratio",13f,true))
         val ratioScore=ui.row()
         ratioValue=ui.text("—",22f,false,true);ratioScore.addView(ratioValue)
-        ratioChange=ui.text("",12f,true);ratioScore.addView(ratioChange,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
+        ratioChange=ui.text("",13.5f,true);ratioScore.addView(ratioChange,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
         ui.add(left,ratioScore,3)
         ratioRow.addView(left,ui.weight(.84f))
         ui.divider(ratioRow,37)
         val ref=ui.col().apply{setPadding(dp(13),0,0,0)}
         val demoReference=Demo.enabled(this)
-        ui.add(ref,ui.text(if(demoReference)"Reference (Demo)" else "Previous set",11f,true))
+        ui.add(ref,ui.text(if(demoReference)"Reference (Demo)" else "Previous set",12.5f,true))
         previousRatio=ui.text("—",if(demoReference)15f else 18f,false,true)
         ui.add(ref,previousRatio,3)
         // This exact sample goal exists only in the explicitly synthetic reference scenario.
-        if(demoReference)ui.add(ref,ui.text("Target ≤ "+value(BodyReferenceFixture.ratioTarget,2),10f,true),2)
+        if(demoReference)ui.add(ref,ui.text("Target ≤ "+value(BodyReferenceFixture.ratioTarget,2),11.5f,true),2)
         ratioRow.addView(ref,ui.weight(.82f))
         ui.add(ratio,ratioRow)
         ui.add(root,ratio,if(compact)6 else 8)
         saveButton=ui.action("✓  Save Measurements","Save measurements",true){save()}
-        saveButton.textSize=14.5f
+        saveButton.textSize=16f
         if(compact){saveButton.typeface=android.graphics.Typeface.create(FitTrackUi.sans(this,false),600,false);saveButton.textScaleX=.93f}
         val dark=FitTrackTheme.isDark(this)
         val gradient=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,if(dark)
@@ -287,9 +285,9 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         recent.removeAllViews()
         val title=ui.row()
         title.addView(ui.referenceIcon("history",formAccent),LinearLayout.LayoutParams(dp(20),dp(20)).apply{marginEnd=dp(7)})
-        title.addView(ui.text("History (Recent)",12.5f),ui.weight())
-        val viewAll=ui.text("View All ›",12f).apply{
-            setTextColor(formAccent);contentDescription="View all tape history";minHeight=dp(if(compact)27 else 48);gravity=Gravity.CENTER
+        title.addView(ui.text("History (Recent)",14.5f),ui.weight())
+        val viewAll=ui.text("View All ›",13.5f).apply{
+            setTextColor(formAccent);contentDescription="View all tape history";minHeight=dp(if(compact)34 else 48);gravity=Gravity.CENTER
             isClickable=true;isFocusable=true;setOnClickListener{showHistory(history)}
         }
         title.addView(viewAll)
@@ -305,12 +303,12 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         minimumHeight=dp(if(compact)34 else 50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
         setOnClickListener{showSnapshot(item)}
         val date=ui.col()
-        ui.add(date,ui.text(ui.date(item.timestamp),12f,false,true).apply{if(compact)textScaleX=.9f});ui.add(date,ui.text(ui.time(item.timestamp),11f,true),3)
+        ui.add(date,ui.text(ui.date(item.timestamp),13.5f,false,true).apply{if(compact)textScaleX=.9f});ui.add(date,ui.text(ui.time(item.timestamp),12.5f,true),3)
         addView(date,ui.weight(1.03f));ui.divider(this,34)
         fun cell(title:String,v:String){
             val col=ui.col()
-            ui.add(col,ui.text(title,10.5f,true))
-            ui.add(col,ui.text(v,12f,false,true),3)
+            ui.add(col,ui.text(title,12f,true))
+            ui.add(col,ui.text(v,13.5f,false,true),3)
             addView(col,ui.weight())
         }
         cell("Waist",item.values["waist"]?.let{value(it)+" cm"}?:"—")

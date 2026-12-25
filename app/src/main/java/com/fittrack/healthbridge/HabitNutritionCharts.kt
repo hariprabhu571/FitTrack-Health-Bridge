@@ -55,15 +55,18 @@ internal object HabitNutritionCharts {
             if(adjacent)pen.alpha=100
             c.drawRoundRect(rect,5*d,5*d,pen);pen.alpha=255
             val hasMarker=state!=null && state!=FitTrackHabits.Status.UNSCHEDULED
-            val x=width*if(hasMarker).33f else .50f
-            val y=height*.5f
             pen.style=Paint.Style.FILL;pen.textAlign=Paint.Align.CENTER;pen.typeface=regular
-            pen.textSize=10.5f*resources.displayMetrics.scaledDensity
+            pen.textSize=12.4f*resources.displayMetrics.scaledDensity
+            val stacked=hasMarker && (resources.configuration.fontScale>=1.30f || pen.measureText(dayText)>width*.42f)
+            if(pen.measureText(dayText)>width-d*4)pen.textSize*=((width-d*4).coerceAtLeast(1f)/pen.measureText(dayText))
+            val x=width*if(hasMarker&&!stacked).33f else .50f
+            val y=height*if(stacked).30f else .50f
             pen.color=if(selectedDay)palette.background else if(adjacent||state==FitTrackHabits.Status.FUTURE||state==FitTrackHabits.Status.UNSCHEDULED)palette.secondaryText else palette.text
             if(adjacent)pen.alpha=115
             c.drawText(dayText,x,y-(pen.ascent()+pen.descent())*.5f,pen);pen.alpha=255
             if(!hasMarker)return
-            val mx=width*.72f
+            val mx=width*if(stacked).50f else .72f
+            val markerY=height*if(stacked).76f else .50f
             pen.style=Paint.Style.STROKE;pen.strokeWidth=d*1.55f;pen.strokeCap=Paint.Cap.ROUND;pen.strokeJoin=Paint.Join.ROUND
             pen.color=if(selectedDay)palette.background else when(state){
                 FitTrackHabits.Status.COMPLETE->palette.success
@@ -71,10 +74,10 @@ internal object HabitNutritionCharts {
                 else->palette.secondaryText
             }
             when(state){
-                FitTrackHabits.Status.COMPLETE->{val path=Path();path.moveTo(mx-4.5f*d,y);path.lineTo(mx-1.3f*d,y+3f*d);path.lineTo(mx+4.9f*d,y-3.9f*d);c.drawPath(path,pen)}
-                FitTrackHabits.Status.MISSED->{c.drawLine(mx-3.5f*d,y-3.5f*d,mx+3.5f*d,y+3.5f*d,pen);c.drawLine(mx+3.5f*d,y-3.5f*d,mx-3.5f*d,y+3.5f*d,pen)}
-                FitTrackHabits.Status.NO_DATA,FitTrackHabits.Status.FUTURE->{if(state==FitTrackHabits.Status.FUTURE)pen.alpha=145;pen.strokeWidth=d*1.05f;c.drawCircle(mx,y,4.1f*d,pen)}
-                FitTrackHabits.Status.PENDING->{pen.strokeWidth=d*1.05f;c.drawCircle(mx,y,4.1f*d,pen);pen.style=Paint.Style.FILL;c.drawArc(mx-4.1f*d,y-4.1f*d,mx+4.1f*d,y+4.1f*d,-90f,180f,true,pen)}
+                FitTrackHabits.Status.COMPLETE->{val path=Path();path.moveTo(mx-4.5f*d,markerY);path.lineTo(mx-1.3f*d,markerY+3f*d);path.lineTo(mx+4.9f*d,markerY-3.9f*d);c.drawPath(path,pen)}
+                FitTrackHabits.Status.MISSED->{c.drawLine(mx-3.5f*d,markerY-3.5f*d,mx+3.5f*d,markerY+3.5f*d,pen);c.drawLine(mx+3.5f*d,markerY-3.5f*d,mx-3.5f*d,markerY+3.5f*d,pen)}
+                FitTrackHabits.Status.NO_DATA,FitTrackHabits.Status.FUTURE->{if(state==FitTrackHabits.Status.FUTURE)pen.alpha=145;pen.strokeWidth=d*1.05f;c.drawCircle(mx,markerY,4.1f*d,pen)}
+                FitTrackHabits.Status.PENDING->{pen.strokeWidth=d*1.05f;c.drawCircle(mx,markerY,4.1f*d,pen);pen.style=Paint.Style.FILL;c.drawArc(mx-4.1f*d,markerY-4.1f*d,mx+4.1f*d,markerY+4.1f*d,-90f,180f,true,pen)}
                 else->Unit
             }
             pen.alpha=255
@@ -87,6 +90,7 @@ internal object HabitNutritionCharts {
             c.save();c.translate((width-d)/2,(height-d)/2);c.scale(d/24f,d/24f)
             paint.color=tint;paint.style=Paint.Style.STROKE;paint.strokeWidth=1.65f;paint.strokeCap=Paint.Cap.ROUND
             when(name){
+                "recorded"->{paint.style=Paint.Style.FILL;c.drawCircle(12f,12f,10.5f,paint);paint.style=Paint.Style.STROKE;paint.strokeWidth=2f;paint.color=FitTrackTheme.palette(context as Activity).background;val q=Path();q.moveTo(6.5f,12f);q.lineTo(10.4f,15.8f);q.lineTo(17.5f,8.1f);c.drawPath(q,paint)}
                 "partial"->{c.drawCircle(12f,12f,9f,paint);paint.style=Paint.Style.FILL;c.drawArc(3f,3f,21f,21f,-90f,180f,true,paint)}
                 "dot"->{paint.style=Paint.Style.FILL;c.drawCircle(12f,12f,7.1f,paint)}
                 "clock"->{c.drawCircle(12f,12f,9f,paint);c.drawLine(12f,12f,12f,6.5f,paint);c.drawLine(12f,12f,16f,14f,paint)}
@@ -113,14 +117,15 @@ internal object HabitNutritionCharts {
         override fun onDraw(c:Canvas) {
             if(data.isEmpty())return
             val scale=resources.displayMetrics.density
-            val labelH=if(labels.isEmpty())0f else 12*scale
-            val left=if(fixedMax!=null)23*scale else 0f
+            val textScale=resources.displayMetrics.scaledDensity
+            val labelH=if(labels.isEmpty())0f else 14*textScale
+            val left=if(fixedMax!=null)29*textScale else 0f
             val max=(fixedMax?:data.filterNotNull().maxOrNull()?:1.0).coerceAtLeast(1.0)
             val bottom=height-labelH-2*scale
-            val top=5*scale
+            val top=8*textScale
             if(fixedMax!=null){
-                pen.textSize=8*scale;pen.color=p.secondaryText;pen.textAlign=Paint.Align.RIGHT
-                for(i in 0..4){val y=bottom-(bottom-top)*i/4; c.drawText("${i*25}%",left-3*scale,y+3*scale,pen);pen.color=p.divider;c.drawLine(left,y,width.toFloat(),y,pen);pen.color=p.secondaryText}
+                pen.textSize=9.5f*textScale;pen.color=p.secondaryText;pen.textAlign=Paint.Align.RIGHT
+                for(i in 0..4){val y=bottom-(bottom-top)*i/4; c.drawText("${i*25}%",left-3*scale,y+3.3f*textScale,pen);pen.color=p.divider;c.drawLine(left,y,width.toFloat(),y,pen);pen.color=p.secondaryText}
             }
             val step=(width-left)/data.size
             data.forEachIndexed{i,v->
@@ -135,7 +140,7 @@ internal object HabitNutritionCharts {
                     }else pen.alpha=if(i==data.lastIndex)255 else 165
                     if(y<bottom)c.drawRoundRect(x,y,x+w,bottom,1.35f*scale,1.35f*scale,pen);pen.shader=null;pen.alpha=255
                 }
-                labels.getOrNull(i)?.let{pen.textSize=8*scale;pen.color=p.secondaryText;pen.textAlign=Paint.Align.CENTER;c.drawText(it,x+w/2,height-1*scale,pen)}
+                labels.getOrNull(i)?.let{pen.textSize=9.2f*textScale;pen.color=p.secondaryText;pen.textAlign=Paint.Align.CENTER;c.drawText(it,x+w/2,height-2*scale,pen)}
             }
         }
     }

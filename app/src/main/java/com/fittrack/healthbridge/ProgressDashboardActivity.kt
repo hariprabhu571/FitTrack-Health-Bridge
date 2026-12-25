@@ -40,7 +40,7 @@ class ProgressDashboardActivity : Activity(), DemoSession {
   val entries = history()
   val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(36, 48, 36, 48); setBackgroundColor(FitTrackTheme.palette(this@ProgressDashboardActivity).background) }
   fun label(t: String, size: Float, color: Int = ink) {
-   root.addView(TextView(this).apply { text = t; textSize = size; setTextColor(color); setPadding(0, 0, 0, 22) })
+   root.addView(FitTrackUi.label(this,t,if(size<16f)size+1.5f else size, color==muted,size>=21f).apply { setTextColor(color);setPadding(0,0,0,FitTrackUi.dp(this@ProgressDashboardActivity,9));setLineSpacing(0f,1.1f) })
   }
   
   label("Private, on-device measurements", 14f, muted)
@@ -71,10 +71,10 @@ class ProgressDashboardActivity : Activity(), DemoSession {
    val metrics = listOf("BMI" to latest.bmi, "Body fat %" to latest.fat, "Muscle %" to latest.muscle, "Water %" to latest.water, "Protein %" to latest.protein)
    metrics.forEach { (name, value) -> if (value != null) label("$name  ·  " + String.format(Locale.US, "%.1f", value), 17f) }
    label("Weight trend", 21f)
-   root.addView(TrendView(entries.asReversed().map { it.weight }).apply { minimumHeight = 290 })
+   root.addView(TrendView(entries.asReversed().map { it.weight }).apply { minimumHeight = FitTrackUi.dp(this@ProgressDashboardActivity,160) })
    label("Body fat trend", 21f)
    val fat = entries.asReversed().mapNotNull { it.fat }
-   if (fat.isNotEmpty()) root.addView(TrendView(fat).apply { minimumHeight = 290 }) else label("Not available", 15f, muted)
+   if (fat.isNotEmpty()) root.addView(TrendView(fat).apply { minimumHeight = FitTrackUi.dp(this@ProgressDashboardActivity,160) }) else label("Not available", 15f, muted)
    label("Showing ${entries.size} locally saved measurements. Body composition values are algorithmic estimates.", 13f, muted)
   }
   root.addView(Button(this).apply { text = "Body measurements"; setOnClickListener { startActivity(Intent(this@ProgressDashboardActivity, BodyMeasurementsActivity::class.java)) } })

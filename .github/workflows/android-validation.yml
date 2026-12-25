@@ -350,6 +350,91 @@ jobs:
           path: ui-screenshots/
           if-no-files-found: warn
 
+  # Separate signed APK readability evidence: no comparator feed or replacement
+  # of any functional/reference job. Generic Android geometry, not Samsung hardware.
+  readability-screens:
+    needs: [test-and-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - profile: s24-wide
+            group: home
+          - profile: s24-wide
+            group: measure
+          - profile: s24-wide
+            group: habits
+          - profile: s24-wide
+            group: activity
+          - profile: s24-wide
+            group: nutrition
+          - profile: s24-wide
+            group: body-profile
+          - profile: s24-wide
+            group: progress
+          - profile: s24-wide
+            group: settings
+          - profile: large-text
+            group: home
+          - profile: large-text
+            group: measure
+          - profile: large-text
+            group: nutrition
+          - profile: large-text
+            group: habits
+          - profile: large-text
+            group: body-profile
+          - profile: large-text
+            group: settings
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fittrack-hb411-debug
+          path: apk-for-ui
+      - name: Verify exact signed candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=apk-for-ui/release/app-release.apk
+          report=apk-for-ui/release/verification.txt
+          test -s "$candidate"
+          grep -Fx 'Package: com.fittrack.healthbridge' "$report"
+          grep -Fx 'Signer certificate SHA-256: 2ec54489ec93e5ee8cfdd9b9d86b8b2c5a6b0c9129b5708a418cfa01ecc258c3' "$report"
+          hash=$(sed -n 's/^SHA256: //p' "$report")
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$hash" "$candidate" | sha256sum --check
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test readability geometry diagnostics
+        run: python3 -m unittest discover -s scripts -p test_capture_readability_pages.py
+      - name: Capture actual signed APK at readability configuration
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 scripts/capture_readability_pages.py --profile ${{ matrix.profile }} --group ${{ matrix.group }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fittrack-readability-${{ matrix.profile }}-${{ matrix.group }}
+          path: readability-screenshots/
+          if-no-files-found: warn
+
   # Visual acceptance is separate from functional/signed APK checks. It never
   # substitutes design-board images for actual emulator evidence.
   visual-acceptance:
