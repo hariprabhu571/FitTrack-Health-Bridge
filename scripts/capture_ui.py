@@ -206,7 +206,7 @@ def tour(root,theme):
 
 if __name__ == "__main__":
     apk=next(pathlib.Path("apk-for-ui").rglob("app-debug.apk"))
-    adb("install","-r",str(apk))
+
     # Screenshot dimensions roughly match a modern 393dp phone.
     shell("wm size 1080x2340");shell("wm density 440")
     shell("settings put system font_scale 1.0")
@@ -214,6 +214,20 @@ if __name__ == "__main__":
     shell("settings put global transition_animation_scale 0")
     shell("settings put global animator_duration_scale 0")
     shell("cmd statusbar collapse");shell("wm dismiss-keyguard")
+    release=next(pathlib.Path("apk-for-ui").rglob("app-release.apk"))
+    assert shell("getprop ro.kernel.qemu").strip()=="1"
+    adb("install","-r",str(release))
+    shell("cmd uimode night yes")
+    root=start();shot("home-release",root);require(root,"No score")
+    for control,slug in [("Measure","measure"),("3D body visualization","body"),("Side","side")]:
+        root=choose(root,control)
+        time.sleep(3);root=wait_ui();shot(slug+"-release",root)
+    root=choose(root,"Quick add");shot("quick-release",root)
+    root=choose(root,"Analytics");shot("analytics-release",root)
+    root=choose(root,"Profile");shot("profile-release",root)
+    root=choose(root,"Settings");shot("settings-release",root)
+    adb("uninstall",PACKAGE)
+    adb("install","-r",str(apk))
     shell("am force-stop "+PACKAGE);seed()
     root=start();shot("home-dark",root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"7h 20m");require(root,"Today's habits")
     tap(root,"Profile");root=wait_ui();shot("profile-dark",root);require(root,"Alex Morgan");require(root,"My progress");require(root,"90.0 kg");require(root,"-3.4 kg")
