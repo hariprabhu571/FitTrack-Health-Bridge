@@ -697,6 +697,10 @@ def enter_demo(root):
 
 def assert_demo_home_profile(root,theme):
     shot("home-"+theme,root);require(root,"Daily habit consistency")
+    nav_labels=("Home","Habits","Quick add","Measure","Profile")
+    nav_nodes=[n for n in root.iter("node") if n.get("content-desc") in nav_labels and n.get("clickable")=="true"]
+    nav_order=tuple(n.get("content-desc") for n in sorted(nav_nodes,key=lambda n:int(re.findall(r"\\d+",n.get("bounds"))[0])))
+    assert nav_order==nav_labels, f"Unexpected dock order: {nav_order}"
     require(root,"Open profile")
     root=choose(root,"Open profile");require(root,"My Profile");require(root,"FitTrack User")
     root=choose(root,"Home");require(root,"Daily habit consistency")
