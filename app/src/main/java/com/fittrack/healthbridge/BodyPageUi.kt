@@ -4,6 +4,11 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -23,11 +28,11 @@ internal class BodyPageUi(private val a:Activity) {
     fun row()=LinearLayout(a).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
     fun text(value:String,size:Float=14f,muted:Boolean=false,bold:Boolean=false)=FitTrackUi.label(a,value,size,muted,bold)
     fun card(radius:Int=12,padding:Int=12)=col().apply{
-        background=FitTrackTheme.card(p,radius.toFloat(),a.resources.displayMetrics.density)
+        background=FitTrackTheme.card(p,minOf(radius,11).toFloat(),a.resources.displayMetrics.density)
         setPadding(dp(padding),dp(padding),dp(padding),dp(padding))
     }
     fun add(parent:LinearLayout,view:View,margin:Int=0){parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(margin)})}
-    fun line(parent:LinearLayout){parent.addView(View(a).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,(a.resources.displayMetrics.density*.65f).toInt().coerceAtLeast(1)))}
+    fun line(parent:LinearLayout){parent.addView(View(a).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,(a.resources.displayMetrics.density*.80f).toInt().coerceAtLeast(1)))}
     fun divider(parent:LinearLayout,height:Int=42){parent.addView(View(a).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(dp(1),dp(height)).apply{marginStart=dp(8);marginEnd=dp(8)})}
     fun weight(n:Float=1f)=LinearLayout.LayoutParams(0,-2,n)
     fun action(value:String,description:String=value,accent:Boolean=false,run:()->Unit)=TextView(a).apply{
@@ -47,15 +52,65 @@ internal class BodyPageUi(private val a:Activity) {
         })
         add(parent,text(title,30f,false,true).apply{
             typeface=FitTrackUi.editorial(a);includeFontPadding=false
-            setPadding(dp(5),0,dp(5),0)
+            textScaleX=if(title=="Body View")1.075f else .96f
+            setPadding(dp(8),0,dp(5),0)
         })
         add(parent,text(Demo.today(a).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),12f,true).apply{
-            setPadding(dp(5),0,dp(5),0)
-        },2)
+            setPadding(dp(11),0,dp(5),0)
+        },4)
         add(parent,text(subtitle,if(a.resources.configuration.fontScale>1.15f)12f else 10.5f,true).apply{
-            setPadding(dp(5),0,dp(3),0)
-        },3)
+            setPadding(dp(11),0,dp(3),0)
+        },4)
     }
+    /** Original editable line vectors matching the reference's icon families. */
+    fun referenceIcon(kind:String,tint:Int):View=object:View(a){
+        private val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+            color=tint;style=Paint.Style.STROKE;strokeWidth=1.65f
+            strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
+        }
+        init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
+        override fun onDraw(canvas:Canvas){
+            super.onDraw(canvas)
+            val side=minOf(width,height)/24f
+            if(side<=0f)return
+            canvas.save();canvas.translate((width-24f*side)/2,(height-24f*side)/2);canvas.scale(side,side)
+            fun path(vararg xy:Float){val shape=Path();shape.moveTo(xy[0],xy[1]);for(i in 2 until xy.size step 2)shape.lineTo(xy[i],xy[i+1]);canvas.drawPath(shape,ink)}
+            fun line(x:Float,y:Float,xx:Float,yy:Float)=canvas.drawLine(x,y,xx,yy,ink)
+            when(kind){
+                "tape_reel"->{
+                    canvas.drawOval(2f,4f,17f,12f,ink);canvas.drawOval(7f,6.5f,12f,9.5f,ink)
+                    line(2f,8f,2f,16f);line(17f,8f,17f,16f)
+                    canvas.drawArc(2f,12f,17f,20f,0f,180f,false,ink)
+                    path(17f,11.5f,22f,11.5f,22f,20f,17f,17f)
+                    line(6f,13f,6f,16f);line(10f,14f,10f,17f);line(14f,13f,14f,16f)
+                }
+                "balance"->{
+                    line(12f,3f,12f,21f);line(7f,21f,17f,21f);line(3f,8f,21f,8f)
+                    path(5f,8f,1.5f,15f,8.5f,15f,5f,8f);canvas.drawArc(1.5f,13f,8.5f,19f,0f,180f,false,ink)
+                    path(19f,8f,15.5f,15f,22.5f,15f,19f,8f);canvas.drawArc(15.5f,13f,22.5f,19f,0f,180f,false,ink)
+                }
+                "history"->{
+                    canvas.drawArc(4f,4f,21f,21f,208f,320f,false,ink)
+                    path(2f,6f,2f,12f,8f,12f);path(12.5f,7f,12.5f,13f,16f,15f)
+                }
+            }
+            canvas.restore()
+        }
+    }
+
+    /** Subtle native contact shadow anchors the actual transparent 3-D mannequin. */
+    fun floorGlow():View=object:View(a){
+        private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
+        init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO}
+        override fun onDraw(canvas:Canvas){
+            if(width<=0||height<=0)return
+            canvas.save();canvas.translate(width*.5f,height*.66f);canvas.scale(width*.43f,height*.32f)
+            val glow=if(FitTrackTheme.isDark(a))Color.argb(72,121,151,181)else Color.argb(32,65,87,110)
+            ink.shader=RadialGradient(0f,0f,1f,intArrayOf(glow,Color.TRANSPARENT),floatArrayOf(0f,1f),Shader.TileMode.CLAMP)
+            canvas.drawCircle(0f,0f,1f,ink);ink.shader=null;canvas.restore()
+        }
+    }
+
     fun shell(content:LinearLayout):ScrollView{
         val root=col().apply{background=FitTrackTheme.pageBackground(p);clipChildren=false;clipToPadding=true;setPadding(dp(9),dp(2),dp(9),0)}
         FitScreen.insets(a,root)

@@ -117,12 +117,13 @@ class BodyModelActivity : Activity(), DemoSession {
                 height=dp(48);marginStart=if(index==0)0 else dp(1);marginEnd=0
             })
         }
-        ui.add(root,segment,10)
+        ui.add(root,segment,7)
 
         // The approved composition: full interactive mesh at left, compact live key data at right.
         val composition=ui.row().apply{gravity=Gravity.TOP}
         val modelColumn=ui.col().apply{gravity=Gravity.CENTER_HORIZONTAL}
         container=FrameLayout(this)
+        container.addView(ui.floorGlow(),FrameLayout.LayoutParams(-1,dp(30),Gravity.BOTTOM))
         val modelHeight=if(resources.configuration.screenWidthDp<350)310 else 340
         modelColumn.addView(container,LinearLayout.LayoutParams(-1,dp(modelHeight)))
         status=label("Preparing offline body model…",12f,true).apply{
@@ -144,7 +145,7 @@ class BodyModelActivity : Activity(), DemoSession {
         modelColumn.addView(caption,LinearLayout.LayoutParams(-1,dp(captionHeight)))
         composition.addView(modelColumn,LinearLayout.LayoutParams(0,-2,.39f).apply{marginEnd=dp(7)})
         val right=ui.col()
-        keyMeasurements=ui.card(12,9)
+        keyMeasurements=ui.card(12,12).apply{setPadding(dp(12),dp(10),dp(12),dp(4))}
         ui.add(right,keyMeasurements)
         detailCard=ui.card(12,10).apply{visibility=View.GONE}
         info=label("",14f).apply { setTypeface(null,Typeface.BOLD); accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -217,6 +218,7 @@ class BodyModelActivity : Activity(), DemoSession {
         }
         ui.add(root,orientation,8)
         datesCard=ui.card(14,9).apply{
+            setPadding(dp(20),dp(9),dp(20),dp(9))
             contentDescription="Measurements";isClickable=true;isFocusable=true
             setOnClickListener{closeEditor();startActivity(Intent(this@BodyModelActivity,BodyMeasurementsActivity::class.java))}
         }
@@ -269,7 +271,7 @@ class BodyModelActivity : Activity(), DemoSession {
             tab.isSelected=selectedTab
             tab.isEnabled=index!=1||hasPreviousInputs()
             tab.setTextColor(if(selectedTab)palette.background else palette.text)
-            tab.background=controlPill(selectedTab,14,14,6)
+            tab.background=controlPill(selectedTab,14,14,6,true)
             tab.alpha=if(tab.isEnabled)1f else .55f
         }
     }
@@ -286,11 +288,13 @@ class BodyModelActivity : Activity(), DemoSession {
     }
 
     /** Reference-height visible capsules within full-height interaction targets. */
-    private fun controlPill(selected:Boolean,topInset:Int,radius:Int,bottomInset:Int=topInset):Drawable {
+    private fun controlPill(selected:Boolean,topInset:Int,radius:Int,bottomInset:Int=topInset,comparison:Boolean=false):Drawable {
         val fill=if(selected && FitTrackTheme.isDark(this)) GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(palette.accent,Color.rgb(170,181,245))
+            GradientDrawable.Orientation.LEFT_RIGHT,if(comparison)
+                intArrayOf(Color.rgb(158,194,250),Color.rgb(171,180,246))
+                else intArrayOf(Color.rgb(143,208,249),Color.rgb(157,218,251))
         ).apply{cornerRadius=dp(radius).toFloat();setStroke(dp(1),palette.divider)}
-        else FitTrackUi.round(this,if(selected)palette.accent else palette.elevated,radius,palette.divider)
+        else FitTrackUi.round(this,if(selected)palette.accent else palette.surface,radius,palette.divider)
         val ripple=RippleDrawable(ColorStateList.valueOf((palette.accent and 0xffffff) or 0x26000000),fill,null)
         return InsetDrawable(ripple,0,dp(topInset),0,dp(bottomInset))
     }
@@ -335,12 +339,12 @@ class BodyModelActivity : Activity(), DemoSession {
         val prior=earlier?.values.orEmpty()
         keyMeasurements.removeAllViews()
         val header=ui.row().apply{
-            minimumHeight=dp(if(resources.configuration.fontScale>1.15f)44 else 37);contentDescription="Whole body data";isClickable=true;isFocusable=true
+            minimumHeight=dp(if(resources.configuration.fontScale>1.15f)46 else 42);contentDescription="Whole body data";isClickable=true;isFocusable=true
             setOnClickListener{showWholeBodyData()}
         }
-        header.addView(FitTrackUi.icon(this,"tape",palette.accent),LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(6)})
+        header.addView(ui.referenceIcon("tape_reel",if(FitTrackTheme.isDark(this))Color.rgb(177,158,245) else Color.rgb(116,94,177)),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(13)})
         val heading=ui.col()
-        ui.add(heading,label("Key Measurements",13.4f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)})
+        ui.add(heading,label("Key Measurements",12.7f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)})
         ui.add(heading,label(when{reference->"Generic reference form";previous->"Previous measurements · vs. prior";else->"Circumference · Current vs. Previous"},9f,true).apply{
             if(resources.configuration.fontScale<=1.15f){
                 maxLines=1
@@ -363,18 +367,18 @@ class BodyModelActivity : Activity(), DemoSession {
                 val measurement=v?.let{formatCm(it)}?:"—"
                 text=SpannableString(measurement).apply{if(measurement.endsWith(" cm"))setSpan(RelativeSizeSpan(.76f),measurement.length-3,measurement.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
                 typeface=FitTrackUi.sans(this@BodyModelActivity,true);gravity=Gravity.END
-            },LinearLayout.LayoutParams(0,-2,1.10f))
+            },LinearLayout.LayoutParams(0,-2,1.04f))
             row.addView(label(ui.delta(v,prior[key]),10f,true).apply{
                 gravity=Gravity.END;setPadding(dp(2),0,0,0)
                 if(Demo.enabled(this@BodyModelActivity)&&BodyReferenceFixture.isSampleDecrease(key,v,prior[key]))
                     setTextColor(palette.success)
-            },LinearLayout.LayoutParams(0,-2,.88f))
+            },LinearLayout.LayoutParams(0,-2,.94f))
             ui.add(keyMeasurements,row)
         }
         ratioCard.removeAllViews()
         val ratio=ui.ratio(values);val earlierRatio=ui.ratio(prior)
-        val ratioRow=ui.row()
-        val leftRatio=ui.col()
+        val ratioRow=ui.row().apply{gravity=Gravity.TOP}
+        val leftRatio=ui.col().apply{setPadding(0,dp(3),0,0)}
         ui.add(leftRatio,label("Waist-to-Hip Ratio",10.6f,true).apply{
             if(resources.configuration.fontScale<=1.15f){maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(9,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
         })
@@ -387,10 +391,15 @@ class BodyModelActivity : Activity(), DemoSession {
         })
         ui.add(leftRatio,score,3)
         ratioRow.addView(leftRatio,ui.weight(1.20f))
-        ui.divider(ratioRow,34)
+        ui.divider(ratioRow,44)
         val priorRatio=ui.col()
         val demo=Demo.enabled(this)
-        ui.add(priorRatio,label(if(demo)"Reference (Demo)" else if(reference)"Reference form" else "Previous set",10.6f,true))
+        ui.add(priorRatio,label(if(demo)"Reference (Demo)" else if(reference)"Reference form" else "Previous set",10.6f,true).apply{
+            if(resources.configuration.fontScale<=1.15f){
+                maxLines=1
+                setAutoSizeTextTypeUniformWithConfiguration(8,10,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
+        })
         ui.add(priorRatio,label(ui.number(if(demo)BodyReferenceFixture.ratioTarget else earlierRatio,2),15f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)},3)
         if(demo)ui.add(priorRatio,label("Target ≤ "+ui.number(BodyReferenceFixture.ratioTarget,2),10f,true),2)
         ratioRow.addView(priorRatio,ui.weight(.82f));ui.add(ratioCard,ratioRow)
@@ -400,12 +409,12 @@ class BodyModelActivity : Activity(), DemoSession {
             addView(FitTrackUi.icon(this@BodyModelActivity,icon,palette.secondaryText),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(7)})
             val col=ui.col()
             ui.add(col,label(title,11f,true))
-            ui.add(col,label(value,13f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)},3)
+            ui.add(col,label(value,12.3f).apply{typeface=Typeface.create(FitTrackUi.sans(this@BodyModelActivity,false),500,false)},3)
             addView(col,LinearLayout.LayoutParams(0,-2,1f))
         }
-        dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.dateWithWeekday(selectedSnapshot.timestamp),"timeline"),ui.weight())
+        dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.dateWithWeekday(selectedSnapshot.timestamp),"calendar"),ui.weight(1.08f))
         ui.divider(dateRow,38)
-        dateRow.addView(dateCell("vs. Previous",earlier?.let{ui.dateWithWeekday(it.timestamp)}?:"Not recorded","sync"),ui.weight())
+        dateRow.addView(dateCell("vs. Previous",earlier?.let{ui.dateWithWeekday(it.timestamp)}?:"Not recorded","sync"),ui.weight(.92f))
         ui.add(datesCard,dateRow)
     }
 

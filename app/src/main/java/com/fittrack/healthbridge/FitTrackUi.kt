@@ -110,7 +110,7 @@ object FitTrackUi {
                 "measure" -> {rect(3f,3f,21f,21f,4f);canvas.drawArc(7f,6f,17f,15f,190f,160f,false,pen);line(12f,10f,14f,7.5f)}
                 "timeline" -> {line(5f,4f,5f,20f);for(y in listOf(5f,12f,19f)){circle(5f,y,1.1f);line(10f,y,21f,y)}}
                 "brand" -> {val old=pen.strokeWidth;pen.strokeWidth=5.2f;line(3f,18f,12f,5f);line(12f,18f,21f,5f);pen.strokeWidth=old}
-                "workout" -> {line(5f,5f,5f,19f);line(7f,7f,7f,17f);line(17f,7f,17f,17f);line(19f,5f,19f,19f);line(7f,12f,17f,12f)}
+                "workout" -> {line(3f,9f,3f,15f);line(6f,5f,6f,19f);line(8f,8f,8f,16f);line(16f,8f,16f,16f);line(18f,5f,18f,19f);line(21f,9f,21f,15f);line(8f,12f,16f,12f)}
                 "sleepbed" -> {line(3f,5f,3f,21f);rect(3f,12f,21f,18f);rect(4f,8f,10f,12f);rect(10f,9f,21f,12f);line(21f,12f,21f,21f)}
                 "calendar" -> {rect(4f,5f,20f,21f);line(8f,3f,8f,7f);line(16f,3f,16f,7f);line(4f,10f,20f,10f)}
                 "trend" -> {path(3f,19f,9f,12f,13f,16f,21f,6f);path(14f,6f,21f,6f,21f,13f)}
@@ -138,6 +138,8 @@ object FitTrackUi {
                 "water" -> {val p=Path();p.moveTo(12f,3f);p.cubicTo(9f,8f,5f,11f,5f,15f);p.cubicTo(5f,24f,19f,24f,19f,15f);p.cubicTo(19f,11f,15f,8f,12f,3f);canvas.drawPath(p,pen)}
                 "meditate" -> {circle(12f,4.5f,2.5f);path(12f,8f,8f,13f,4f,15f);path(12f,8f,16f,13f,20f,15f);path(12f,11f,12f,17f);canvas.drawOval(3f,16f,21f,21f,pen);line(8f,17f,12f,19f);line(16f,17f,12f,19f)}
                 "habitcheck" -> {rect(3.5f,3.5f,20.5f,20.5f,3f);path(7f,12f,10.6f,15.6f,17f,8.5f)}
+                "lotus" -> {val a=Path();a.moveTo(12f,19f);a.cubicTo(6f,17f,5f,11f,12f,4f);a.cubicTo(19f,11f,18f,17f,12f,19f);canvas.drawPath(a,pen);val l=Path();l.moveTo(12f,19f);l.cubicTo(5f,21f,1f,15f,3f,9f);l.cubicTo(8f,10f,9f,14f,12f,19f);canvas.drawPath(l,pen);val r=Path();r.moveTo(12f,19f);r.cubicTo(19f,21f,23f,15f,21f,9f);r.cubicTo(16f,10f,15f,14f,12f,19f);canvas.drawPath(r,pen)}
+                "moonstar" -> {val a=Path();a.moveTo(16f,2.5f);a.cubicTo(5f,1.5f,2f,11f,6f,17f);a.cubicTo(10f,23f,19f,21f,21f,15f);a.cubicTo(14f,16f,9f,7f,16f,2.5f);canvas.drawPath(a,pen);path(19f,3f,19.7f,5.5f,22f,6f,19.7f,6.7f,19f,9f,18.3f,6.7f,16f,6f,18.3f,5.5f,19f,3f)}
                 "moonfill" -> {val moon=Path();moon.moveTo(17.5f,3f);moon.cubicTo(6f,1f,1.4f,12f,7.1f,19.3f);moon.cubicTo(11.6f,25f,21.4f,21f,22f,13.1f);moon.cubicTo(13.4f,17.5f,9.8f,8.1f,17.5f,3f);moon.close();pen.style=Paint.Style.FILL;canvas.drawPath(moon,pen);pen.style=Paint.Style.STROKE}
                 "check" -> path(5f,12f,10f,17f,19f,7f)
                 "chevron" -> path(9f,5f,16f,12f,9f,19f)

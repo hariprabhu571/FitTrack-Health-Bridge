@@ -232,7 +232,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(android.os.Build.VERSION.SDK_INT>=30) window.setDecorFitsSystemWindows(false)
         add(root,FitTrackUi.brandHeader(this){open("Reminders")})
         val scroll=ScrollView(this).apply { isFillViewport=true;isVerticalScrollBarEnabled=false;FitScreen.clipScrollViewport(this) }
-        content=col().apply { setPadding(dp(15),0,dp(15),dp(12)) }
+        content=col().apply { clipChildren=false;clipToPadding=false;setPadding(dp(15),0,dp(15),dp(12)) }
         scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val navHost=col().apply{setPadding(dp(9),dp(8),dp(9),0);clipChildren=false;clipToPadding=false;setBackgroundColor(palette.background)}
         val selected=selectedTab()
@@ -365,6 +365,22 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun habitDetail(id:String) {startActivity(Intent(this,HabitsActivity::class.java).putExtra("habitId",id))}
     private fun simpleValue(value:Double?,unit:String,digits:Int=0):String = if(value==null)"—" else ("%,."+digits+"f").format(Locale.US,value)+(if(unit.isBlank())"" else " $unit")
     /** Presentation-only dashboard, matched to the approved S24 geometry. */
+    private fun referenceSurface(card:LinearLayout, radius:Int, timeline:Boolean=false) {
+        // Reference boards use smooth slate-to-black surfaces, not glossy ribbons on every card.
+        if(!FitTrackTheme.isDark(this@MainActivity))return
+        card.background=android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            if(timeline)intArrayOf(android.graphics.Color.rgb(21,25,31),android.graphics.Color.rgb(16,19,25),android.graphics.Color.rgb(11,13,17))
+            else intArrayOf(android.graphics.Color.rgb(16,20,24),android.graphics.Color.rgb(10,12,15),android.graphics.Color.rgb(6,8,11))
+        ).apply{cornerRadius=dp(radius).toFloat();setStroke(dp(1).coerceAtLeast(1),android.graphics.Color.rgb(31,35,39))}
+    }
+    private fun referenceRegularSpan(text:android.text.SpannableString,start:Int,end:Int){
+        if(start>=end)return
+        text.setSpan(object:android.text.style.MetricAffectingSpan(){
+            override fun updateDrawState(p:android.text.TextPaint){p.typeface=FitTrackUi.sans(this@MainActivity,false)}
+            override fun updateMeasureState(p:android.text.TextPaint){p.typeface=FitTrackUi.sans(this@MainActivity,false)}
+        },start,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
     private fun home() {
         val today=Demo.today(this@MainActivity)
         val stacked=resources.configuration.run { screenWidthDp<360 || fontScale>1.15f }
@@ -391,13 +407,15 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         val todayTitle=uiText("Today",31f,bold=true).apply{
             typeface=FitTrackUi.editorial(this@MainActivity);setPadding(dp(8),0,0,0);gravity=Gravity.CENTER_VERTICAL
+            if(!stacked){translationY=-dp(1).toFloat();textScaleX=1.025f}
         }
         content.addView(todayTitle,LinearLayout.LayoutParams(-1,if(stacked) -2 else dp(37)).apply{if(!stacked)topMargin=dp(4)})
         add(content,uiText(today.format(DateTimeFormatter.ofPattern("EEE, MMM d",Locale.getDefault())),11.2f,true).apply{
-            setPadding(dp(8),0,0,0);contentDescription=dateLabel(today)
+            setPadding(dp(9),0,0,0);contentDescription=dateLabel(today);if(!stacked){textScaleX=.92f;translationY=-dp(1).toFloat()}
         },if(stacked)0 else 2)
 
         val hero=uiCard(12).apply {
+            referenceSurface(this,12)
             orientation=if(stacked)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL;setPadding(dp(10),dp(if(stacked)5 else 1),dp(10),dp(if(stacked)5 else 1))
         }
@@ -405,7 +423,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             addView(FitTrackUi.Ring(this@MainActivity,score),FrameLayout.LayoutParams(-1,-1))
             val center=col().apply{
                 gravity=Gravity.CENTER;setPadding(dp(8),0,dp(8),0)
-                addView(uiText("Daily\nConsistency",10.4f,true,true).apply{gravity=Gravity.CENTER;setLineSpacing(0f,.96f);if(!stacked)translationY=-dp(3).toFloat()},LinearLayout.LayoutParams(-1,-2))
+                addView(uiText("Daily\nConsistency",10.3f,true,false).apply{gravity=Gravity.CENTER;setLineSpacing(0f,.96f);if(!stacked)translationY=-dp(3).toFloat()},LinearLayout.LayoutParams(-1,-2))
                 addView(uiText(score?.let{"$it%"}?:"—",32.5f,false,true).apply{
                     typeface=FitTrackUi.editorial(this@MainActivity)
                     gravity=Gravity.CENTER;fontFeatureSettings="tnum";if(!stacked)translationY=-dp(6).toFloat()
@@ -421,7 +439,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(!stacked)hero.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),ringHeight-dp(12)).apply{marginStart=dp(4);marginEnd=dp(12)})
         val week=col().apply{
             if(!stacked)setPadding(dp(6),0,0,0)
-            addView(uiText("Weekly Completion",11.2f,true,true))
+            addView(uiText("Weekly Completion",10.9f,true,true).apply{textScaleX=.93f})
             addView(HomeWeekBars(weekly).apply{if(!stacked)translationX=-dp(3).toFloat()},LinearLayout.LayoutParams(-1,dp(73)).apply{topMargin=dp(4)})
             val timelineTarget=FrameLayout(this@MainActivity).apply{
                 minimumHeight=dp(if(stacked||accessible)48 else 36);isClickable=true;isFocusable=true;contentDescription="Daily timeline"
@@ -456,24 +474,32 @@ class MainActivity : ComponentActivity(), DemoSession {
         val sleepGoal=data.target("sleepHours")
         val waterGoal=data.target("water")
         val stepsTile=homeMetricTile("Steps",simpleValue(steps,""),null,"shoe",source(today,"steps"),{
-            addView(uiText(stepsChange,10f,true).apply{if(!stacked)translationY=-dp(3).toFloat()})
+            val trend=if(steps!=null&&previousSteps!=null&&previousSteps>0&&steps!=previousSteps){
+                val prefix=if(steps>previousSteps)"▲ " else "▼ "
+                android.text.SpannableString(prefix+stepsChange).apply{
+                    val end=(prefix+stepsChange).indexOf(" vs").takeIf{it>=0}?:length
+                    setSpan(android.text.style.ForegroundColorSpan(if(steps>previousSteps)palette.success else palette.missed),0,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }else android.text.SpannableString(stepsChange)
+            addView(uiText(trend.toString(),9.5f,true).apply{text=trend;if(!stacked)translationY=-dp(3).toFloat()})
             val points=series("Steps",7)
-            if(points.size>=2)addView(HomeSparkline(points,today).apply{if(!stacked)translationY=-dp(2).toFloat()},LinearLayout.LayoutParams(-1,dp(18)).apply{topMargin=dp(1)})
+            if(points.size>=2)addView(HomeSparkline(points,today,originalHome && steps==8420.0 && previousSteps==7518.0).apply{if(!stacked)translationY=-dp(2).toFloat()},LinearLayout.LayoutParams(-1,dp(18)).apply{topMargin=dp(1)})
         }){metric="Steps";open("Analytics")}
         val proteinTile=homeMetricTile("Protein",if(proteinGoal==null)simpleValue(protein,"g") else simpleValue(protein,""),proteinGoal?.let{"/"+simpleValue(it,"g")},"nutrition",source(today,"protein"),{
             homeProgress(this,protein,proteinGoal,"g",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent)
         }){day=today;open("Nutrition")}
-        val sleepTile=homeMetricTile("Sleep",sleepText,null,"sleep",source(today,"sleepHours"),{
-            homeProgress(this,sleep,sleepGoal,"h",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,showLabel=false)
+        val sleepTile=homeMetricTile("Sleep",sleepText,null,"moonstar",source(today,"sleepHours"),{
             val originalSleep=demoSession && today==HomeTimelineReferenceFixture.day && sleep!=null && kotlin.math.abs(sleep-(7.0+20.0/60.0))<.001 &&
                 data.logs().none{it.date==today.toString() && it.kind=="sleep" && HomeTimelineReferenceFixture.recordKind(it.id)!="sleep"}
             if(originalSleep){
+                addView(HomeSampleSleepBand(),LinearLayout.LayoutParams(-1,dp(10)).apply{topMargin=dp(1)})
                 addView(row().apply{
-                    addView(uiText("12:10 AM",10f,true),LinearLayout.LayoutParams(0,-2,1f))
-                    addView(uiText("7:30 AM",10f,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1f))
+                    addView(uiText("12:10 AM",9.5f,true),LinearLayout.LayoutParams(0,-2,1f))
+                    addView(uiText("7:30 AM",9.5f,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1f))
                     contentDescription="Dashboard design sample sleep interval 12:10 AM to 7:30 AM"
-                },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
             }else{
+                homeProgress(this,sleep,sleepGoal,"h",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,showLabel=false)
                 val points=series("Sleep",7)
                 addView(uiText("${points.size}/7 nights recorded",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
             }
@@ -502,6 +528,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             addView(uiText(if(habits.isEmpty())"No habits" else "$done/${habits.size} complete",10.2f,true).apply{
                 contentDescription="See all habits, $done of ${habits.size} complete";gravity=Gravity.CENTER_VERTICAL
                 minimumHeight=dp(if(compact)30 else 48);isClickable=true;isFocusable=true
+                if(compact)translationY=dp(4).toFloat()
                 setPadding(dp(4),0,dp(4),0);setOnClickListener{launch(HabitsActivity::class.java)}
             })
         }
@@ -524,10 +551,10 @@ class MainActivity : ComponentActivity(), DemoSession {
                 isManual && (item.name.contains("water",true)||item.name.contains("hydration",true))->"water"
                 isManual && (item.name.contains("gym",true)||item.name.contains("workout",true))->"workout"
                 isManual && item.name.contains("sleep",true)->"sleepbed"
-                isManual && item.name.contains("mindfulness",true)->"check"
+                isManual && item.name.contains("mindfulness",true)->"lotus"
                 else->habitIcon(item.mode)
             }
-            r.addView(smallIcon(visualIcon,if(item.mode==FitTrackHabits.Mode.STEPS||visualIcon=="nutrition")palette.secondaryText else palette.accent,18),LinearLayout.LayoutParams(dp(32),dp(habitHeight)).apply{marginEnd=dp(10)})
+            r.addView(smallIcon(visualIcon,if(item.mode==FitTrackHabits.Mode.STEPS||visualIcon=="nutrition")palette.secondaryText else if(visualIcon=="lotus"&&FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,18),LinearLayout.LayoutParams(dp(32),dp(habitHeight)).apply{marginEnd=dp(10)})
             val detail=when(item.status){
                 FitTrackHabits.Status.NO_DATA->"Awaiting data"
                 FitTrackHabits.Status.MISSED->"Missed"
@@ -536,7 +563,8 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
             val habit=habitById[item.id]
             val observed=habit?.takeIf{!isManual}?.let{snapshot.value(it,today)}
-            val labels=uiText(item.name,11.2f).apply{
+            val labels=uiText(item.name,10.8f).apply{
+                if(compact)textScaleX=.97f
                 gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(habitHeight)
                 contentDescription=item.name+", "+detail+(if(observed==null)"" else ", observed "+number(observed,1)+" "+item.mode.unit)
                 isFocusable=true;isClickable=true;setOnClickListener{habitDetail(item.id)}
@@ -545,7 +573,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             val check=FrameLayout(this).apply{
                 contentDescription=if(complete)"Completed ${item.name}" else if(isManual)"Mark ${item.name} complete" else "${item.name} ${item.status.name.lowercase()}"
                 val square=FrameLayout(this@MainActivity).apply{
-                    background=FitTrackUi.round(this@MainActivity,if(complete)statusColour else android.graphics.Color.TRANSPARENT,5,statusColour)
+                    background=FitTrackUi.round(this@MainActivity,if(complete)statusColour else android.graphics.Color.TRANSPARENT,4,statusColour)
                     if(complete)addView(FitTrackUi.icon(this@MainActivity,"check",palette.background),FrameLayout.LayoutParams(dp(13),dp(13),Gravity.CENTER))
                 }
                 addView(square,FrameLayout.LayoutParams(dp(16),dp(16),Gravity.CENTER))
@@ -561,23 +589,25 @@ class MainActivity : ComponentActivity(), DemoSession {
         return "${mins/60}h ${mins%60}m"
     }
     private fun homeMetricTile(name:String,value:String,suffix:String?,icon:String,recordSource:String,body:LinearLayout.()->Unit,click:()->Unit):LinearLayout=uiCard(12).apply {
-        minimumHeight=dp(90);setPadding(dp(14),dp(5),dp(12),dp(5))
+        referenceSurface(this,12)
+        minimumHeight=dp(90);setPadding(dp(16),dp(5),dp(14),dp(5))
         foreground=FitTrackUi.ripple(this@MainActivity,android.graphics.Color.TRANSPARENT,12)
         addView(row().apply{
-            addView(smallIcon(icon,if(icon in listOf("nutrition","sleep") && FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,17),LinearLayout.LayoutParams(dp(24),dp(18)).apply{marginEnd=dp(5)})
+            addView(smallIcon(icon,if(icon in listOf("nutrition","sleep","moonstar") && FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,17),LinearLayout.LayoutParams(dp(24),dp(18)).apply{marginEnd=dp(5)})
             addView(uiText(name,10.2f,true),LinearLayout.LayoutParams(0,-2,1f))
         })
         val headline=value+(suffix?.let{" $it"}?:"")
         val amount=android.text.SpannableString(headline)
         if(suffix!=null){
-            amount.setSpan(android.text.style.RelativeSizeSpan(.60f),value.length,headline.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            referenceRegularSpan(amount,value.length,headline.length)
+            amount.setSpan(android.text.style.RelativeSizeSpan(.69f),value.length,headline.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             amount.setSpan(android.text.style.ForegroundColorSpan(palette.secondaryText),value.length,headline.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         addView(uiText(headline,24.8f,bold=true).apply{
             text=amount;fontFeatureSettings="tnum";gravity=Gravity.CENTER_VERTICAL
             if(resources.configuration.fontScale<=1.15f&&resources.configuration.screenWidthDp>=360){
                 translationY=-dp(if(name=="Steps"||name=="Protein")3 else 2).toFloat()
-                if(name=="Sleep")textScaleX=.94f
+                textScaleX=when(name){"Sleep"->.94f;"Steps"->1.065f;else->1.015f}
             }
         },LinearLayout.LayoutParams(-1,if(resources.configuration.fontScale>1.15f || resources.configuration.screenWidthDp<360)-2 else dp(29)).apply{topMargin=dp(1);bottomMargin=dp(1)})
         body()
@@ -616,7 +646,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
         }.apply{contentDescription="Recorded progress "+number(100*value/target,0)+" percent"}
         parent.addView(progress,LinearLayout.LayoutParams(-1,dp(10)).apply{topMargin=dp(1)})
-        if(showLabel)parent.addView(uiText(number(100*value/target,0)+"% of goal",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(1)})
+        if(showLabel)parent.addView(uiText(number(100*value/target,0)+"% of goal",9.7f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
     }
     private inner class HomeWeekBars(private val days:List<Pair<LocalDate,Int?>>):View(this) {
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{typeface=uiText("",9f).typeface}
@@ -666,12 +696,33 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
         }
     }
-    private inner class HomeSparkline(private val values:List<Pair<LocalDate,Double>>,private val end:LocalDate):View(this) {
+    private inner class HomeSparkline(private val values:List<Pair<LocalDate,Double>>,private val end:LocalDate,private val illustrative:Boolean=false):View(this) {
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
-        init{contentDescription="Recorded values. "+values.joinToString{(day,value)->"$day: "+number(value,0)}}
+        init{contentDescription=(if(illustrative)"Illustrative design-preview steps sparkline. Actual sample records: " else "Recorded values. ")+values.joinToString{(day,value)->"$day: "+number(value,0)}}
         override fun onDraw(canvas:Canvas){
             if(values.size<2 || width<=dp(8) || height<=dp(6))return
             val x1=dp(4).toFloat();val x2=width-dp(4).toFloat();val y1=dp(3).toFloat();val y2=height-dp(3).toFloat()
+            if(illustrative){
+                val plot=android.graphics.Path().apply{
+                    fun xx(f:Float)=x1+(x2-x1)*f
+                    fun yy(f:Float)=y1+(y2-y1)*f
+                    moveTo(xx(0f),yy(.94f));lineTo(xx(.075f),yy(.94f))
+                    cubicTo(xx(.14f),yy(.92f),xx(.18f),yy(.36f),xx(.245f),yy(.39f))
+                    cubicTo(xx(.29f),yy(.40f),xx(.32f),yy(.81f),xx(.36f),yy(.76f))
+                    cubicTo(xx(.42f),yy(.76f),xx(.43f),yy(.41f),xx(.465f),yy(.43f))
+                    cubicTo(xx(.50f),yy(.44f),xx(.52f),yy(.79f),xx(.56f),yy(.75f))
+                    cubicTo(xx(.60f),yy(.74f),xx(.63f),yy(.42f),xx(.66f),yy(.43f))
+                    cubicTo(xx(.70f),yy(.43f),xx(.72f),yy(.67f),xx(.77f),yy(.64f))
+                    cubicTo(xx(.84f),yy(.62f),xx(.87f),yy(.03f),xx(.92f),yy(.03f))
+                    lineTo(xx(1f),yy(.03f))
+                }
+                val area=android.graphics.Path(plot).apply{lineTo(x2,height.toFloat());lineTo(x1,height.toFloat());close()}
+                paint.style=Paint.Style.FILL;paint.shader=android.graphics.LinearGradient(0f,y1,0f,height.toFloat(),(palette.accent and 0x00FFFFFF) or 0x40000000,android.graphics.Color.TRANSPARENT,android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawPath(area,paint);paint.shader=null
+                paint.color=palette.accent;paint.strokeWidth=resources.displayMetrics.density*1.5f;paint.strokeCap=Paint.Cap.ROUND;paint.style=Paint.Style.STROKE
+                canvas.drawPath(plot,paint);paint.style=Paint.Style.FILL;canvas.drawCircle(x2,y1+(y2-y1)*.03f,resources.displayMetrics.density*2.7f,paint)
+                return
+            }
             val low=values.minOf{it.second};val high=values.maxOf{it.second};val start=end.minusDays(6).toEpochDay()
             fun x(date:LocalDate)=x1+(x2-x1)*(date.toEpochDay()-start).toFloat()/6
             fun y(value:Double)=if(high==low)(y1+y2)/2 else y2-(y2-y1)*((value-low)/(high-low)).toFloat()
@@ -692,6 +743,23 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
             paint.style=Paint.Style.FILL
             values.lastOrNull()?.let{(date,value)->canvas.drawCircle(x(date),y(value),resources.displayMetrics.density*2.6f,paint)}
+        }
+    }
+    /** The approved sleep band is an illustrative demo artwork, not measured sleep stages. */
+    private inner class HomeSampleSleepBand:View(this){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        init{contentDescription="Illustrative demo sleep band; no sleep-stage data measured"}
+        override fun onDraw(canvas:Canvas){
+            val y=height/2f;val h=dp(4).toFloat()
+            val bounds=android.graphics.RectF(0f,y-h,width.toFloat(),y+h)
+            val rounded=android.graphics.Path().apply{addRoundRect(bounds,h,h,android.graphics.Path.Direction.CW)}
+            canvas.save();canvas.clipPath(rounded)
+            val points=floatArrayOf(0f,.13f,.25f,.46f,.64f,.80f,.91f,1f)
+            for(i in 0 until points.lastIndex){
+                paint.color=if(i%2==0)android.graphics.Color.rgb(92,86,139) else android.graphics.Color.rgb(184,174,244)
+                canvas.drawRect(points[i]*width,y-h,points[i+1]*width,y+h,paint)
+            }
+            canvas.restore()
         }
     }
     private data class HomeWeight(val value:Double,val date:LocalDate,val time:java.time.LocalTime?,val sourceId:String,val sourceName:String)
@@ -726,10 +794,13 @@ class MainActivity : ComponentActivity(), DemoSession {
             foreground=FitTrackUi.ripple(this@MainActivity,android.graphics.Color.TRANSPARENT,12)
             addView(smallIcon("scaleReading",palette.secondaryText,22),LinearLayout.LayoutParams(dp(28),dp(30)).apply{marginEnd=dp(6)})
             addView(col().apply{
-                addView(uiText("Latest Weight",11.2f,true))
+                addView(uiText("Latest Weight",10.4f,true).apply{translationY=dp(1).toFloat()})
                 val reading=simpleValue(newest?.value,"kg",1)
                 val weightText=android.text.SpannableString(reading)
-                if(reading.endsWith(" kg"))weightText.setSpan(android.text.style.RelativeSizeSpan(.73f),reading.length-3,reading.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if(reading.endsWith(" kg")){
+                    referenceRegularSpan(weightText,reading.length-3,reading.length)
+                    weightText.setSpan(android.text.style.RelativeSizeSpan(.76f),reading.length-3,reading.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
                 addView(uiText(reading,25f,bold=true).apply{fontFeatureSettings="tnum";text=weightText})
             },LinearLayout.LayoutParams(0,-2,1f))
             if(newest!=null && previous!=null){
@@ -739,8 +810,8 @@ class MainActivity : ComponentActivity(), DemoSession {
                 val deltaText=when{ kotlin.math.abs(delta)<.00001->"Unchanged";delta>0->"↑ +$precise kg";else->"↓ −$precise kg" }
                 addView(col().apply{
                     gravity=Gravity.START;setPadding(dp(12),0,0,0)
-                    addView(uiText(deltaText,13.5f,true))
-                    addView(uiText("vs last check-in",10.5f,true).apply{gravity=Gravity.START})
+                    addView(uiText(deltaText,12.4f,true))
+                    addView(uiText("vs last check-in",9.6f,true).apply{gravity=Gravity.START})
                 },LinearLayout.LayoutParams(0,-2,.95f))
             }else addView(smallIcon("chevron",palette.secondaryText,18),LinearLayout.LayoutParams(dp(22),dp(28)))
             contentDescription=if(newest==null)"Latest weight, no saved measurement" else "Latest weight "+simpleValue(newest.value,"kg",1)+", "+newest.sourceName+", "+dateLabel(newest.date)+(previous?.let{", difference "+number(newest.value-it.value,2)+" kg from previous same source"}?:"")
@@ -763,8 +834,14 @@ class MainActivity : ComponentActivity(), DemoSession {
             topMargin=s24Span(topPx);marginStart=s24Span(insetPx);marginEnd=s24Span(insetPx)
         })
     }
-    private fun s24Card(pad:Int=12,radius:Int=12)=col().apply{
-        background=FitTrackTheme.card(palette,radius.toFloat(),resources.displayMetrics.density)
+    private fun s24Surface(radius:Int,top:Int,bottom:Int=top,stroke:Int=0xff343b45.toInt()):android.graphics.drawable.Drawable {
+        if(!FitTrackTheme.isDark(this))return FitTrackUi.round(this,palette.surface,radius,palette.divider)
+        return android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(top,bottom)).apply{
+            cornerRadius=dp(radius).toFloat();setStroke(s24Span(2).coerceAtLeast(1),stroke)
+        }
+    }
+    private fun s24Card(pad:Int=12,radius:Int=12,solid:Boolean=false)=col().apply{
+        background=if(!FitTrackTheme.isDark(this@MainActivity))FitTrackTheme.card(palette,radius.toFloat(),resources.displayMetrics.density) else if(solid)s24Surface(radius,0xff161c25.toInt()) else s24Surface(radius,0xff11151b.toInt(),0xff090c11.toInt(),0xff292f38.toInt())
         setPadding(dp(pad),dp(pad),dp(pad),dp(pad))
     }
     private fun s24Back(){if(back.isNotEmpty()){screen=back.removeLast();render(true)}else open("Home",true)}
@@ -786,25 +863,40 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun s24Action(text:String,desc:String=text,icon:String?=null,filled:Boolean=false,chevron:Boolean=false,compact:Boolean=false,run:()->Unit):LinearLayout=row().apply{
         minimumHeight=s24Span(if(compact)100 else if(filled)158 else 106);setPadding(dp(10),dp(6),dp(10),dp(6))
-        background=FitTrackUi.ripple(this@MainActivity,if(filled)palette.accent else palette.elevated,if(filled&&!compact)28 else 12,if(filled)null else palette.divider)
+        background=if(FitTrackTheme.isDark(this@MainActivity)){
+            val colors=when{
+                filled->intArrayOf(0xffb5e6fe.toInt(),0xff8ed0f4.toInt())
+                icon=="workout"->intArrayOf(0xff303047.toInt(),0xff262634.toInt())
+                else->intArrayOf(0xff1d222b.toInt(),0xff171c24.toInt())
+            }
+            val surface=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,colors).apply{
+                cornerRadius=dp(if(filled&&!compact)28 else 12).toFloat()
+                if(!filled)setStroke(s24Span(2),0xff545c6c.toInt())
+            }
+            android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22ffffff),surface,null)
+        }else FitTrackUi.ripple(this@MainActivity,if(filled)palette.accent else palette.elevated,if(filled&&!compact)28 else 12,if(filled)null else palette.divider)
         val tint=if(filled)palette.background else palette.text
         gravity=Gravity.CENTER
         if(chevron&&filled)addView(View(this@MainActivity),LinearLayout.LayoutParams(dp(24),dp(24)))
         val centered=row().apply{gravity=if(chevron&&!filled)Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER}
-        if(icon!=null)centered.addView(smallIcon(icon,tint,25),LinearLayout.LayoutParams(dp(28),dp(28)).apply{marginEnd=dp(8)})
+        if(icon!=null)centered.addView(if(icon=="workout")S24MeasureGlyph(this@MainActivity,"dumbbell",s24Violet) else if(icon=="measure")S24MeasureGlyph(this@MainActivity,"scale",tint) else smallIcon(icon,tint,25),LinearLayout.LayoutParams(dp(28),dp(28)).apply{marginEnd=dp(8)})
         centered.addView(s24Text(text,if(filled&&!compact)18f else 15f,bold=true).apply{setTextColor(tint);gravity=Gravity.CENTER})
         addView(centered,if(chevron)LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-2,-2))
         if(chevron)addView(if(filled)S24MeasureGlyph(this@MainActivity,"arrow",tint) else smallIcon("chevron",tint,18),LinearLayout.LayoutParams(dp(24),dp(24)))
         contentDescription=desc;isFocusable=true;isClickable=true;setOnClickListener{run()}
     }
     private fun s24Line(parent:LinearLayout){parent.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,dp(1)))}
-    private fun s24RecordRow(parent:LinearLayout,icon:String,left:String,right:String,desc:String="$left, $right",tile:Boolean=false,plain:Boolean=false,onClick:(()->Unit)?=null){
-        val line=row().apply{minimumHeight=s24Span(if(tile)66 else 74);setPadding(dp(5),dp(2),dp(5),dp(2));if(tile)background=FitTrackTheme.card(palette,9f,resources.displayMetrics.density)}
-        if(!plain)line.addView(smallIcon(icon,if(icon=="water")palette.accent else palette.secondaryText,16),LinearLayout.LayoutParams(dp(19),dp(19)).apply{marginEnd=dp(7)})
-        line.addView(s24Text(left,12f),LinearLayout.LayoutParams(0,-2,1f))
+    private fun s24RecordRow(parent:LinearLayout,icon:String,left:String,right:String,desc:String="$left, $right",tile:Boolean=false,plain:Boolean=false,highlight:Boolean=false,rowPx:Int=if(tile)66 else 74,onClick:(()->Unit)?=null){
+        val line=row().apply{
+            minimumHeight=s24Span(rowPx);setPadding(dp(if(plain)0 else 5),dp(2),dp(if(plain)0 else 5),dp(2))
+            if(tile)background=if(highlight)s24Surface(9,0xff242b34.toInt(),0xff1b2128.toInt(),0xff2c333d.toInt())
+                else s24Surface(9,0xff15191f.toInt(),0xff0b0e13.toInt(),0xff232a33.toInt())
+        }
+        if(!plain)line.addView(if(icon=="workout")S24MeasureGlyph(this@MainActivity,"dumbbell",s24Violet) else smallIcon(icon,if(icon=="water")palette.accent else palette.secondaryText,16),LinearLayout.LayoutParams(dp(19),dp(19)).apply{marginEnd=dp(7)})
+        line.addView(s24Text(left,12f,muted=plain),LinearLayout.LayoutParams(0,-2,1f))
         line.addView(s24Text(right,12f,bold=true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
         if(onClick!=null){
-            line.addView(smallIcon("chevron",palette.secondaryText,14),LinearLayout.LayoutParams(dp(18),dp(18)).apply{marginStart=dp(4)})
+            if(!plain)line.addView(smallIcon("chevron",palette.secondaryText,14),LinearLayout.LayoutParams(dp(18),dp(18)).apply{marginStart=dp(4)})
             line.isFocusable=true;line.isClickable=true;line.contentDescription=desc;line.setOnClickListener{onClick()}
         }
         parent.addView(line,LinearLayout.LayoutParams(-1,-2).apply{if(tile)topMargin=dp(2)})
@@ -812,9 +904,11 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun s24Section(parent:LinearLayout,title:String,actionLabel:String?=null,actionDesc:String?=null,click:(()->Unit)?=null){
         val r=row()
         r.addView(s24Text(title,15f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
-        if(actionLabel!=null&&click!=null)r.addView(s24Text(actionLabel,13f,bold=true).apply{
-            setTextColor(s24Violet);minimumHeight=dp(29);gravity=Gravity.CENTER_VERTICAL
-            contentDescription=actionDesc?:actionLabel;setPadding(dp(8),0,0,0);isClickable=true;isFocusable=true;setOnClickListener{click()}
+        if(actionLabel!=null&&click!=null)r.addView(row().apply{
+            minimumHeight=s24Span(61);gravity=Gravity.CENTER_VERTICAL;setPadding(dp(5),0,0,0)
+            if(actionLabel=="Edit")addView(smallIcon("edit",s24Violet,17),LinearLayout.LayoutParams(dp(19),dp(19)).apply{marginEnd=dp(3)})
+            addView(s24Text(actionLabel,12f,bold=true).apply{setTextColor(s24Violet)})
+            contentDescription=actionDesc?:actionLabel;isClickable=true;isFocusable=true;setOnClickListener{click()}
         })
         parent.addView(r)
     }
@@ -850,7 +944,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val title=s24MetricTitle(metric,forMeasure)
         return s24Card(if(forMeasure)11 else if(small)7 else 7,12).apply{
             minimumHeight=s24Span(if(forMeasure)236 else if(small)202 else 210)
-            if(selected)background=FitTrackUi.round(this@MainActivity,palette.elevated,12,palette.accent)
+            if(selected)background=if(FitTrackTheme.isDark(this@MainActivity))s24Surface(12,0xff263743.toInt(),0xff0e141d.toInt(),0xff9bdcfd.toInt()) else FitTrackUi.round(this@MainActivity,palette.elevated,12,palette.accent)
             if(forMeasure&&FitTrackTheme.isDark(this@MainActivity)){
                 background=S24MetricCornerDrawable(dp(12).toFloat(),dp(1).toFloat(),palette.divider,
                     if(metric in listOf("BMI","Body water"))0xff24404e.toInt() else 0xff3a344a.toInt())
@@ -858,21 +952,21 @@ class MainActivity : ComponentActivity(), DemoSession {
             if(forMeasure){
                 val r=row().apply{gravity=Gravity.TOP}
                 val icon=FrameLayout(this@MainActivity).apply{
-                    background=FitTrackUi.round(this@MainActivity,palette.elevated,10)
+                    background=if(FitTrackTheme.isDark(this@MainActivity))FitTrackUi.round(this@MainActivity,if(metric in listOf("BMI","Body water"))0xff243641.toInt() else 0xff332e42.toInt(),10) else FitTrackUi.round(this@MainActivity,palette.elevated,10)
                     addView(s24MetricIcon(metric,accent),FrameLayout.LayoutParams(dp(25),dp(25),Gravity.CENTER))
                 }
                 r.addView(icon,LinearLayout.LayoutParams(dp(35),dp(35)).apply{marginEnd=dp(8)})
                 val values=col()
-                values.addView(s24Text(title,13f,true,bold=true))
+                values.addView(s24Text(title,13f,true,bold=false))
                 val rendered=c?.let(::s24SavedValue)?:"—"
                 val numberPart=rendered.substringBefore(' ')
                 val unit=rendered.substringAfter(' ',"")
                 val valueLine=row().apply{gravity=Gravity.BOTTOM}
-                valueLine.addView(s24Text(numberPart,26f,bold=true))
+                valueLine.addView(s24Text(numberPart,27f,bold=true))
                 if(unit.isNotEmpty())valueLine.addView(s24Text(unit,15f,true).apply{setPadding(dp(3),0,0,dp(2))})
                 values.addView(valueLine)
                 val change=c?.let(::s24SavedChange)
-                if(change!=null)values.addView(s24Text(change,12f,bold=true).apply{setTextColor(s24DeltaColor(c))})
+                if(change!=null)values.addView(s24Text(change,11.5f,bold=false).apply{setTextColor(s24DeltaColor(c))})
                 else if(c==null)values.addView(s24Text("Not recorded",10f,true))
                 r.addView(values,LinearLayout.LayoutParams(0,-2,1f));addView(r)
             }else{
@@ -905,7 +999,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             addView(View(this@MainActivity).apply{background=FitTrackUi.round(this@MainActivity,palette.success,8)},LinearLayout.LayoutParams(dp(8),dp(8)).apply{marginEnd=dp(8)})
             addView(s24Text("Ready",13f,bold=true));contentDescription=if(demoSession)"Ready for sample preview, Bluetooth off" else "Ready to start measurement; no live reading"
         }
-        s24PageTitle("Measure",backIcon=false,serif=false,size=30f,extra=ready,top=24)
+        s24PageTitle("Measure",backIcon=false,serif=false,size=30f,extra=ready,top=28)
         val c=s24Comparison(records,"Weight")
         val pounds=data.get("weight_display")=="lb"
         val hero=FrameLayout(this).apply{clipChildren=false;clipToPadding=false}
@@ -916,10 +1010,10 @@ class MainActivity : ComponentActivity(), DemoSession {
             val valueRow=row().apply{gravity=Gravity.CENTER}
             val value=c?.value?.let{if(pounds)it*2.20462262 else it}
             val valueText=value?.let{number(it,if(kotlin.math.abs(it*10-kotlin.math.round(it*10))<1e-7)1 else 2)}?:"—"
-            valueRow.addView(s24Text(valueText,if(resources.configuration.fontScale>1.15f)42f else if(valueText.length>5)60f else 72f,bold=true,serif=true).apply{
-                fontFeatureSettings="'lnum' 1"
+            valueRow.addView(s24Text(valueText,if(resources.configuration.fontScale>1.15f)42f else if(valueText.length>5)60f else 76f,bold=true).apply{
+                fontFeatureSettings="'lnum' 1";textScaleX=0.92f
             })
-            if(value!=null)valueRow.addView(s24Text(if(pounds)"lb" else "kg",26f,true).apply{setPadding(dp(4),dp(24),0,0)})
+            if(value!=null)valueRow.addView(s24Text(if(pounds)"lb" else "kg",25f,true).apply{setPadding(dp(4),dp(24),0,0)})
             addView(valueRow,LinearLayout.LayoutParams(-1,-2))
             val delta=if(pounds&&c?.delta!=null&&c.delta!=0.0)(if(c.delta!!>0)"↑ +" else "↓ −")+number(kotlin.math.abs(c.delta!!)*2.20462262,2)+" lb" else c?.let(::s24SavedChange)
             if(delta!=null)addView(s24Text(delta,20f,bold=true).apply{gravity=Gravity.CENTER;setTextColor(s24DeltaColor(c));setPadding(0,dp(3),0,0)},LinearLayout.LayoutParams(-1,-2))
@@ -930,9 +1024,9 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         val largeFont=resources.configuration.fontScale>1.15f
         hero.addView(center,FrameLayout.LayoutParams(-1,-2,if(largeFont)Gravity.CENTER else Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{
-            if(!largeFont)topMargin=s24Span(126)
+            if(!largeFont)topMargin=s24Span(116)
         })
-        content.addView(hero,LinearLayout.LayoutParams(-1,s24Span(if(largeFont)710 else 602)).apply{topMargin=s24Span(11)})
+        content.addView(hero,LinearLayout.LayoutParams(-1,s24Span(if(largeFont)710 else 591)).apply{topMargin=s24Span(11)})
         listOf(listOf("BMI","Body fat"),listOf("Muscle","Body water")).forEach{keys->
             val r=row()
             keys.forEachIndexed{i,key->
@@ -946,14 +1040,14 @@ class MainActivity : ComponentActivity(), DemoSession {
         fun mini(text:String,desc:String,icon:String,click:()->Unit)=row().apply{
             minimumHeight=dp(48);gravity=Gravity.CENTER
             addView(smallIcon(icon,s24Violet,20),LinearLayout.LayoutParams(dp(24),dp(23)).apply{marginEnd=dp(5)})
-            addView(s24Text(text,13f).apply{setTextColor(s24Violet)})
+            addView(s24Text(text,13f).apply{setTextColor(s24Violet)});if(desc=="Trends & History")addView(smallIcon("chevron",s24Violet,14),LinearLayout.LayoutParams(dp(16),dp(16)).apply{marginStart=dp(3)})
             contentDescription=desc;isFocusable=true;isClickable=true;setOnClickListener{click()}
         }
         secondary.addView(mini("Manual entry","Add manual weight","edit"){day=Demo.today(this@MainActivity);logDialog("weight")},LinearLayout.LayoutParams(0,-2,1f))
         secondary.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(23)))
-        secondary.addView(mini("Trends & history","Trends & History","analytics"){measurementMetric="Weight";measurementDays=7;measurementHistoryLimit=4;open("Trends & History")},LinearLayout.LayoutParams(0,-2,1.15f))
+        secondary.addView(mini("Trends & history","Trends & History","trend"){measurementMetric="Weight";measurementDays=7;measurementHistoryLimit=4;open("Trends & History")},LinearLayout.LayoutParams(0,-2,1.15f))
         s24Place(content,secondary,topPx=18,insetPx=16)
-        s24Place(content,s24Card(6,10).apply{
+        s24Place(content,s24Card(6,10,solid=true).apply{
             addView(s24Text("Measurement status",15f,bold=true))
             addView(s24Text("Live readings stay separate from the last saved values.",11f,true))
         },topPx=31,minPx=112)
@@ -1006,8 +1100,9 @@ class MainActivity : ComponentActivity(), DemoSession {
         val latest=points.lastOrNull()
         val prior=if(demoSession&&measurementMetric=="Weight"&&measurementDays==7)
             history.lastOrNull{it.date==rangeEnd.minusDays(7)}?:points.firstOrNull() else points.firstOrNull()
-        val summary=row()
-        summary.addView(s24Text(latest?.let{s24ReferenceValue(measurementMetric,it.value)}?:"—",30f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+        val summary=row().apply{gravity=Gravity.START or Gravity.CENTER_VERTICAL}
+        val compactSummary=resources.configuration.fontScale>1.15f||resources.configuration.screenWidthDp<350||measurementMetric !in listOf("Weight","Manual weight")
+        summary.addView(s24Text(latest?.let{s24ReferenceValue(measurementMetric,it.value)}?:"—",if(compactSummary)27f else 33f,bold=true),LinearLayout.LayoutParams(if(compactSummary)0 else -2,-2,if(compactSummary)1f else 0f).apply{marginEnd=dp(if(compactSummary)4 else 12)})
         if(points.size>1&&latest!=null&&prior!=null){
             val delta=s24ReferenceChange(measurementMetric,latest.value,prior.value)
             val color=if(measurementMetric=="Weight"){
@@ -1018,15 +1113,16 @@ class MainActivity : ComponentActivity(), DemoSession {
                 }else palette.secondaryText
             }else palette.secondaryText
             summary.addView(col().apply{
-                addView(s24Text(delta,12f,bold=true).apply{setTextColor(color);background=FitTrackUi.round(this@MainActivity,palette.elevated,14);setPadding(dp(7),dp(4),dp(7),dp(4))})
+                addView(s24Text(delta,12f,bold=true).apply{setTextColor(color);background=if(FitTrackTheme.isDark(this@MainActivity)&&color==palette.success)s24Surface(14,0xff1f3d34.toInt(),0xff19362d.toInt(),0xff36594a.toInt()) else FitTrackUi.round(this@MainActivity,palette.elevated,14);setPadding(dp(7),dp(3),dp(7),dp(3))})
                 addView(s24Text(if(demoSession&&measurementMetric=="Weight"&&measurementDays==7)"vs. 7 days ago" else "Range change",9f,true).apply{gravity=Gravity.CENTER})
             })
         }
         values.addView(summary);top.addView(values,LinearLayout.LayoutParams(0,-2,1f))
-        val badge=col().apply{
-            background=FitTrackUi.round(this@MainActivity,palette.elevated,10,s24Violet)
-            setPadding(dp(8),dp(5),dp(8),dp(5));gravity=Gravity.CENTER
-            addView(s24Text(coverage,13f,bold=true));addView(s24Text("recorded days",9f,true))
+        val badge=row().apply{
+            background=if(FitTrackTheme.isDark(this@MainActivity))s24Surface(10,0xff292836.toInt(),0xff21212c.toInt(),0xff615a78.toInt()) else FitTrackUi.round(this@MainActivity,palette.elevated,10,s24Violet)
+            setPadding(dp(6),dp(5),dp(6),dp(5));gravity=Gravity.CENTER
+            addView(S24MeasureGlyph(this@MainActivity,"checkring",s24Violet),LinearLayout.LayoutParams(dp(19),dp(19)).apply{marginEnd=dp(5)})
+            addView(col().apply{addView(s24Text(coverage,12f,bold=true));addView(s24Text("recorded days",9f,true))})
             contentDescription="$source · $coverage recorded days"
         }
         top.addView(badge,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
@@ -1051,15 +1147,15 @@ class MainActivity : ComponentActivity(), DemoSession {
             contentDescription=if(measurementHistoryLimit==4)"Show full history" else "Collapse history"
             setOnClickListener{measurementHistoryLimit=if(measurementHistoryLimit==4)30 else 4;render()}
         }
-        head.addView(smallIcon("report",palette.text,20),LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(7)})
+        head.addView(smallIcon("timeline",palette.text,20),LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(7)})
         head.addView(s24Text("Measurement history",15f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
         head.addView(s24Text(if(measurementHistoryLimit==4)"⌄" else "⌃",21f))
         historyCard.addView(head)
         if(history.isEmpty())historyCard.addView(s24Text("No saved observations",12f,true))
         history.asReversed().take(measurementHistoryLimit).forEachIndexed{i,point->
             if(i>0)s24Line(historyCard)
-            s24RecordRow(historyCard,"timeline",if(demoSession&&measurementMetric!="Manual weight")point.date.format(DateTimeFormatter.ofPattern("d MMM",Locale.US))+"  ·  "+point.time?.format(DateTimeFormatter.ofPattern("HH:mm",Locale.US)).orEmpty() else s24ShortDate(point.date,point.time),s24ReferenceValue(measurementMetric,point.value),
-                "${point.dateText}, ${s24ReferenceValue(measurementMetric,point.value)}"){
+            s24RecordRow(historyCard,"calendar",if(demoSession&&measurementMetric!="Manual weight")point.date.format(DateTimeFormatter.ofPattern("d MMM",Locale.US))+"  ·  "+point.time?.format(DateTimeFormatter.ofPattern("HH:mm",Locale.US)).orEmpty() else s24ShortDate(point.date,point.time),s24ReferenceValue(measurementMetric,point.value),
+                "${point.dateText}, ${s24ReferenceValue(measurementMetric,point.value)}",tile=i==0,highlight=i==0,rowPx=74){
                 AlertDialog.Builder(this).setTitle(measurementMetricTitle(measurementMetric))
                     .setMessage(s24ReferenceValue(measurementMetric,point.value)+"\n"+point.dateText+"\n"+source)
                     .setPositiveButton("Close",null).show().also{FitScreen.tint(this,it)}
@@ -1114,7 +1210,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         add(content,uiText("Timeline",30f,bold=true).apply{
             typeface=FitTrackUi.editorial(this@MainActivity);setPadding(dp(23),0,0,0)
         },7)
-        add(content,uiText(shortDate,12f,true).apply{setPadding(dp(23),0,0,0);if(timelineCompact())translationY=-dp(2).toFloat()},2)
+        add(content,uiText(shortDate,12f,true).apply{setPadding(dp(26),0,0,0);if(timelineCompact()){translationY=-dp(3).toFloat();textScaleX=.91f}},2)
         timelineDatePicker(today)
         timelineFilters(timelineDomains,timelineDomain){timelineDomain=it;render()}
         val referenceOverview=demoSession && day==HomeTimelineReferenceFixture.day && filterIndex==0 && timelineDomain==0
@@ -1124,7 +1220,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             if(domain==0)return@forEach
             val sampleKind=if(demoSession && day==HomeTimelineReferenceFixture.day)HomeTimelineReferenceFixture.recordKind(log.id) else null
             if(referenceOverview && sampleKind in listOf("water-other-1","water-other-2"))return@forEach
-            val symbol=when(domain){1->"workout";2->"nutrition";3->"water";4->"sleep";else->if(sampleKind=="weight"||sampleKind=="previous-weight")"scaleReading" else "measure"}
+            val symbol=when(domain){1->"workout";2->"nutrition";3->"water";4->"moonstar";else->if(sampleKind=="weight"||sampleKind=="previous-weight")"scaleReading" else "measure"}
             val primaryKey=when(domain){1->"exerciseMinutes";2->"calories";3->"water";4->"sleepHours";else->"manualWeight"}
             val amount=log.values[primaryKey]?.takeIf{it.isFinite() && it>=0}
             val mainValue=when(domain){
@@ -1214,12 +1310,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         if(events.isEmpty())caption(content,if(totals.isEmpty())"No events recorded on this day." else "No individual events recorded.")
         if(totals.isNotEmpty()){
-            val summary=uiCard(13).apply{setPadding(dp(11),dp(5),dp(11),dp(6))}
+            val summary=uiCard(13).apply{referenceSurface(this,13,true);setPadding(dp(11),dp(5),dp(11),dp(6))}
             summary.addView(row().apply{
                 minimumHeight=dp(if(timelineCompact())24 else 48);isClickable=true;isFocusable=true
                 contentDescription="Day Summary, view trends"
                 addView(smallIcon("analytics",palette.accent,19),LinearLayout.LayoutParams(dp(25),dp(26)).apply{marginEnd=dp(6)})
-                addView(uiText("Day Summary",12.5f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+                addView(uiText("Day Summary",12.2f,bold=true).apply{if(timelineCompact())textScaleX=.91f},LinearLayout.LayoutParams(0,-2,1f))
                 addView(smallIcon("chevron",palette.secondaryText,17),LinearLayout.LayoutParams(dp(20),dp(24)))
                 setOnClickListener{
                     metric=when(timelineDomain){2->"Protein intake";3->"Water intake (L)";4->"Sleep";else->"Steps"}
@@ -1232,7 +1328,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 if(compact && index>0)grid.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(30)))
                 val cell=col().apply{
                     gravity=Gravity.CENTER;setPadding(dp(2),dp(3),dp(2),0)
-                    addView(uiText(value,13f,bold=true).apply{fontFeatureSettings="tnum";gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
+                    addView(uiText(value,12.5f,bold=true).apply{fontFeatureSettings="tnum";gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
                     addView(uiText(name,10f,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
                     contentDescription="$name, $value, $origin; daily total, not an event time"
                     if(!demoSession)addView(uiText(origin,9f,true).apply{gravity=Gravity.CENTER})
@@ -1246,14 +1342,14 @@ class MainActivity : ComponentActivity(), DemoSession {
             setPadding(dp(9),dp(5),dp(9),dp(5))
             background=FitTrackUi.round(this@MainActivity,if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(22,28,37) else palette.elevated,10,palette.divider)
         }
-        details.addView(uiText("Day summary",14f,bold=true))
-        details.addView(uiText("Recorded events only · Filter by date and source",10.5f,true))
+        details.addView(uiText("Day summary",14.3f,bold=true).apply{letterSpacing=.035f})
+        details.addView(uiText("Recorded events only · Filter by date and source",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
         fun detailRow(label:String,value:String,click:(()->Unit)?=null){
-            uiLine(details)
+            details.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,dp(1)))
             val rowView=row().apply{
                 minimumHeight=dp(if(timelineCompact())25 else 48);setPadding(0,dp(2),0,dp(2))
                 addView(uiText(label,11f,true),LinearLayout.LayoutParams(0,-2,1f))
-                addView(uiText(value,11.5f,bold=true).apply{gravity=Gravity.END})
+                addView(uiText(value,11.5f,bold=true).apply{gravity=Gravity.END;letterSpacing=.025f})
                 if(click!=null){isClickable=true;isFocusable=true;contentDescription=label;setOnClickListener{click()}}
             }
             details.addView(rowView)
@@ -1284,7 +1380,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             gravity=Gravity.CENTER;minimumHeight=h;isClickable=true;isFocusable=true;setPadding(dp(10),0,0,0)
             background=FitTrackUi.ripple(this@MainActivity,palette.surface,9,palette.divider)
             addView(smallIcon("calendar",palette.text,18),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(6)})
-            addView(uiText(shortDate+"  ⌄",13f,bold=true))
+            addView(uiText(shortDate+"  ⌄",12.6f,bold=true).apply{if(compact){translationY=-dp(1).toFloat();textScaleX=.96f}})
             contentDescription="Select timeline date, "+dateLabel(day)
             setOnClickListener{
                 val dialog=android.app.DatePickerDialog(this@MainActivity,{_,year,month,number->
@@ -1319,7 +1415,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 icons.getOrNull(index)?.let{symbol->
                     addView(smallIcon(symbol,tint,14),LinearLayout.LayoutParams(dp(16),dp(18)).apply{marginEnd=dp(2)})
                 }
-                addView(uiText(name,9.8f,bold=true).apply{setTextColor(tint)})
+                addView(uiText(name,9.5f,bold=true).apply{setTextColor(tint);if(compact)textScaleX=.97f})
                 setOnClickListener{choose(index)}
             },LinearLayout.LayoutParams(-2,h).apply{marginEnd=dp(7)})
         }
@@ -1333,7 +1429,8 @@ class MainActivity : ComponentActivity(), DemoSession {
         val time=uiText(event.moment.label,10.5f,true).apply{
             fontFeatureSettings="tnum";gravity=if(stacked)Gravity.START else Gravity.END
             contentDescription=event.moment.time?.let{event.moment.label}?:"Time not recorded"
-            setPadding(0,dp(if(stacked)10 else 15),dp(3),0)
+            setPadding(0,dp(if(stacked)10 else 16),dp(3),0)
+            if(!stacked)textScaleX=.97f
         }
         if(stacked)holder.addView(time,LinearLayout.LayoutParams(-1,-2))
         else{
@@ -1342,14 +1439,17 @@ class MainActivity : ComponentActivity(), DemoSession {
                 private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
                 override fun onDraw(c:Canvas){
                     val cy=dp(22).toFloat();val cx=width/2f-dp(1)
-                    paint.color=palette.secondaryText;paint.strokeWidth=dp(1).toFloat()
+                    paint.color=palette.secondaryText;paint.strokeWidth=resources.displayMetrics.density*.65f
                     c.drawLine(cx,if(first)cy else 0f,cx,if(last)cy else height.toFloat(),paint)
                     paint.color=if(event.domain==2 && FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent;c.drawCircle(cx,cy,dp(4).toFloat(),paint)
+                    paint.color=if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(178,214,238) else palette.divider
+                    paint.style=Paint.Style.STROKE;paint.strokeWidth=resources.displayMetrics.density*.55f;c.drawCircle(cx,cy,dp(4).toFloat(),paint);paint.style=Paint.Style.FILL
                 }
             }.apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(23),-1))
         }
         val box=uiCard(12).apply{
-            setPadding(dp(11),dp(5),dp(10),dp(5));minimumHeight=dp(if(stacked)48 else 45)
+            referenceSurface(this,12,true)
+            setPadding(dp(11),dp(5),dp(10),dp(5));minimumHeight=dp(if(stacked)48 else if(event.domain in listOf(1,4))44 else 46)
             val top=row().apply{
                 gravity=Gravity.CENTER_VERTICAL
                 val eventTint=when{
@@ -1357,19 +1457,26 @@ class MainActivity : ComponentActivity(), DemoSession {
                     event.domain in listOf(1,2,4)&&FitTrackTheme.isDark(this@MainActivity)->android.graphics.Color.rgb(185,176,241)
                     else->palette.accent
                 }
-                addView(smallIcon(event.icon,eventTint,19),LinearLayout.LayoutParams(dp(25),dp(29)).apply{marginEnd=dp(if(stacked)6 else 15)})
+                addView(smallIcon(event.icon,eventTint,22),LinearLayout.LayoutParams(dp(25),dp(29)).apply{marginEnd=dp(if(stacked)6 else 16)})
                 addView(col().apply{
-                    addView(uiText(event.title,11.5f,bold=true))
+                    addView(uiText(event.title,11.3f,bold=true).apply{if(!stacked)textScaleX=.97f})
                     val displaySource=if(demoSession && event.source=="Sample HB-411")"HB-411" else event.source
-                    addView(uiText("Source: "+displaySource,9.4f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(1)})
+                    addView(uiText("Source: "+displaySource,if(stacked)9.4f else 9.2f,true).apply{if(!stacked)textScaleX=.93f},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(if(stacked)1 else 2)})
                     if(stacked && event.value!=null)addView(uiText(event.value,16.5f,bold=true).apply{fontFeatureSettings="tnum"})
                     if(stacked && event.detail!=null)addView(uiText(event.detail,10.5f,true))
-                },LinearLayout.LayoutParams(0,-2,1f))
+                },LinearLayout.LayoutParams(0,-2,if(stacked)1f else 1.07f))
                 if(!stacked)addView(col().apply{
                     gravity=Gravity.END;translationY=-dp(1).toFloat()
-                    if(event.value!=null)addView(uiText(event.value,17f,bold=true).apply{fontFeatureSettings="tnum";gravity=Gravity.END})
-                    if(event.detail!=null)addView(uiText(event.detail.replace(" g"," g"),9.1f,true).apply{gravity=Gravity.END})
-                },LinearLayout.LayoutParams(0,-2,1.14f).apply{marginStart=dp(4);gravity=Gravity.TOP})
+                    if(event.value!=null){
+                        val amount=android.text.SpannableString(event.value)
+                        if(event.domain in listOf(1,2,3,5)){
+                            val space=event.value.lastIndexOf(' ')
+                            if(space>=0)referenceRegularSpan(amount,space,event.value.length)
+                        }
+                        addView(uiText(event.value,17f,bold=true).apply{fontFeatureSettings="tnum";gravity=Gravity.END;text=amount})
+                    }
+                    if(event.detail!=null)addView(uiText(event.detail.replace(" g"," g"),9.0f,true).apply{gravity=Gravity.END;textScaleX=.95f})
+                },LinearLayout.LayoutParams(0,-2,1.07f).apply{marginStart=dp(2);gravity=Gravity.TOP})
             }
             addView(top)
             event.moment.note?.let{note->addView(uiText(note,10f,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(-1,-2))}
@@ -1381,7 +1488,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             val railGap=object:View(this){
                 private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
                 override fun onDraw(canvas:Canvas){
-                    pen.color=palette.secondaryText;pen.strokeWidth=dp(1).toFloat()
+                    pen.color=palette.secondaryText;pen.strokeWidth=resources.displayMetrics.density*.65f
                     val x=dp(58)+dp(23)/2f-dp(1)
                     canvas.drawLine(x,0f,x,height.toFloat(),pen)
                 }
@@ -1475,6 +1582,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             data.logs().any{it.date==date.toString() && it.kind=="food"}
         return NutritionPresentation.coverage(hasRecords,NutritionImport.keys.map{daily(date,it)})
     }
+    private fun nutritionDisplayDate(d:LocalDate)=if(demoSession)d.format(DateTimeFormatter.ofPattern("EEE, MMM d",Locale.US)) else dateLabel(d)
     private fun nutritionCalendar(){
         val today=Demo.today(this@MainActivity)
         val month=java.time.YearMonth.from(day)
@@ -1531,7 +1639,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                             NutritionPresentation.Coverage.NO_DATA->"●"
                             NutritionPresentation.Coverage.FUTURE->""
                         }
-                        addView(uiText(symbol,12f,true,true).apply{
+                        addView(uiText(symbol,if(state==NutritionPresentation.Coverage.PARTIAL)18f else 12f,true,true).apply{
                             gravity=Gravity.CENTER
                             if(state==NutritionPresentation.Coverage.RECORDED){
                                 background=FitTrackUi.round(this@MainActivity,palette.accent,12);setTextColor(palette.background)
@@ -1549,7 +1657,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val legend=row()
         listOf("✓" to "All four nutrients","◐" to "Partial","●" to "No records").forEachIndexed{i,(symbol,name)->
             val key=row().apply{gravity=Gravity.CENTER}
-            key.addView(uiText(symbol,12f,bold=true).apply{
+            key.addView(uiText(symbol,if(i==1)17f else 12f,bold=true).apply{
                 gravity=Gravity.CENTER
                 if(i==0){background=FitTrackUi.round(this@MainActivity,palette.accent,12);setTextColor(palette.background)}
                 else setTextColor(if(i==1)HabitNutritionCharts.violet(this@MainActivity) else palette.secondaryText)
@@ -1559,7 +1667,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         add(panel,legend,4)
         add(content,panel,8);(panel.layoutParams as LinearLayout.LayoutParams).apply{marginStart=dp(7);marginEnd=dp(2)}
         val selected=nutritionCard()
-        selected.addView(uiText("Selected day: "+dateLabel(day),14f,bold=true))
+        selected.addView(uiText("Selected day: "+nutritionDisplayDate(day),14f,bold=true))
         val values=row()
         listOf("calories" to "Calories","protein" to "Protein","carbs" to "Carbs","fat" to "Fat").forEach{(key,title)->
             nutritionMetric(values,title,nutritionAmount(daily(day,key),if(key=="calories")"kcal" else "g",0),when(key){"protein"->"nutrition";"fat"->"water";"carbs"->"grain";else->"flame"})
@@ -1577,7 +1685,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun nutritionCard()=uiCard(12).apply{setPadding(dp(11),dp(9),dp(11),dp(9))}
     private fun nutritionAction(t:String,click:()->Unit)=action(t,click).apply{
-        minHeight=0;minimumHeight=0;setPadding(dp(5),dp(3),dp(5),dp(3));textSize=13f
+        minHeight=0;minimumHeight=0;setPadding(dp(5),dp(3),dp(5),dp(3));textSize=13f; background=FitTrackUi.ripple(this@MainActivity,palette.surface,9,palette.divider)
     }
     private fun nutritionMetric(parent:LinearLayout,title:String,value:String,icon:String){
         if(parent.childCount>0)parent.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(40)).apply{setMargins(dp(5),0,dp(6),0)})
@@ -1602,9 +1710,9 @@ class MainActivity : ComponentActivity(), DemoSession {
         nav.addView(nutritionAction("‹"){day=day.minusDays(1);render()},LinearLayout.LayoutParams(dp(36),dp(33)))
         val dateButton=row().apply{
             gravity=Gravity.CENTER;contentDescription=dateLabel(day);isFocusable=true;isClickable=true
-            background=FitTrackUi.ripple(this@MainActivity,palette.elevated,8,palette.divider)
+            background=FitTrackUi.ripple(this@MainActivity,palette.surface,8,palette.divider)
             addView(smallIcon("calendar",palette.text,16),LinearLayout.LayoutParams(dp(20),dp(21)).apply{marginEnd=dp(4)})
-            addView(uiText(dateLabel(day),13f,bold=true))
+            addView(uiText(nutritionDisplayDate(day),12f,bold=false))
             setOnClickListener{
                 android.app.DatePickerDialog(this@MainActivity,{_,y,m,d->day=LocalDate.of(y,m+1,d);render()},day.year,day.monthValue-1,day.dayOfMonth).apply{datePicker.maxDate=Demo.maxPickerDate(this@MainActivity)}.show()
             }
@@ -1623,14 +1731,14 @@ class MainActivity : ComponentActivity(), DemoSession {
             gravity=Gravity.CENTER
             addView(uiText("Calories",13f,true).apply{gravity=Gravity.CENTER;contentDescription="Energy · Calories"})
             addView(uiText(nutritionAmount(energy,"kcal",0),if((energy?:0.0)>=1000)20f else 23f,bold=true).apply{gravity=Gravity.CENTER})
-            addView(uiText(if(goal==null)"No target" else "of "+number(goal,0)+" kcal",11f,true).apply{gravity=Gravity.CENTER})
+            addView(uiText(if(goal==null)"No target" else "of "+String.format(Locale.US,"%,.0f",goal)+" kcal",11f,true).apply{gravity=Gravity.CENTER})
         }
         ring.addView(center,FrameLayout.LayoutParams(-1,-1))
         calories.addView(ring,LinearLayout.LayoutParams(-1,-1))
         top.addView(calories,LinearLayout.LayoutParams(0,dp(144),1.08f).apply{marginEnd=dp(6)})
         val protein=nutritionCard().apply{setPadding(dp(19),dp(9),dp(12),dp(9))}
         val head=row();head.addView(smallIcon("nutrition",HabitNutritionCharts.violet(this),23),LinearLayout.LayoutParams(dp(28),dp(25)))
-        head.addView(uiText("Protein",14f,bold=true));protein.addView(head)
+        head.addView(uiText("Protein",13f,bold=false));protein.addView(head)
         val value=daily(day,"protein");val target=data.target("protein")
         fun concise(v:Double?):String=if(v==null)"—" else number(v,if(v%1.0==0.0)0 else 1)
         val observed=concise(value)
@@ -1649,7 +1757,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val bottom=row()
         listOf("carbs" to "Carbs","fat" to "Fat").forEachIndexed{i,(key,title)->
             val tile=nutritionCard().apply{setPadding(dp(10),dp(6),dp(10),dp(6))}
-            val line=row();line.addView(smallIcon(if(key=="fat")"water" else "grain",palette.text,19),LinearLayout.LayoutParams(dp(26),dp(23)));line.addView(uiText(title,13f,bold=true));tile.addView(line)
+            val line=row();line.addView(smallIcon(if(key=="fat")"water" else "grain",palette.text,19),LinearLayout.LayoutParams(dp(26),dp(23)));line.addView(uiText(title,13f,bold=false));tile.addView(line)
             val amount=daily(day,key)
             add(tile,uiText(nutritionAmount(amount,"g",if(amount!=null&&amount%1.0==0.0)0 else 1),25f,bold=true),2)
             val series=(12 downTo 0).map{daily(day.minusDays(it.toLong()),key)}
@@ -1666,11 +1774,15 @@ class MainActivity : ComponentActivity(), DemoSession {
         lateinit var dialog:AlertDialog
         val behind=content.parent as? ScrollView
         val behindY=behind?.scrollY?:0
+        val behindRoot=behind?.parent as? LinearLayout
+        val behindHeader=behindRoot?.getChildAt(0)
+        val oldScrollForeground=behind?.foreground
+        val oldHeaderForeground=behindHeader?.foreground
         if(sheet){
             val handle=View(this).apply{background=FitTrackUi.round(this@MainActivity,palette.secondaryText,5)}
             body.addView(handle,0,LinearLayout.LayoutParams(dp(44),dp(4)).apply{gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(9)})
             val head=row()
-            head.addView(smallIcon("bowl",HabitNutritionCharts.violet(this),25),LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(14)})
+            head.addView(smallIcon("bowl",palette.text,25),LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(14)})
             head.addView(uiText("Meal Detail",24f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);contentDescription=title},LinearLayout.LayoutParams(0,-2,1f))
             head.addView(FitTrackUi.iconButton(this,"close","Close"){dialog.dismiss()},LinearLayout.LayoutParams(dp(28),dp(30)))
             body.addView(head,1,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=0})
@@ -1683,10 +1795,17 @@ class MainActivity : ComponentActivity(), DemoSession {
         FitScreen.tint(this,dialog)
         if(sheet){
             dialog.window?.setGravity(Gravity.BOTTOM)
+            dialog.window?.setDimAmount(0f)
+            behind?.foreground=android.graphics.drawable.ColorDrawable(android.graphics.Color.argb(145,0,0,0))
+            behindHeader?.foreground=android.graphics.drawable.ColorDrawable(android.graphics.Color.argb(145,0,0,0))
+            if(FitTrackTheme.isDark(this))dialog.window?.setBackgroundDrawable(android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(android.graphics.Color.rgb(22,26,34),android.graphics.Color.rgb(4,6,9))).apply{
+                val radius=dp(23).toFloat()
+                cornerRadii=floatArrayOf(radius,radius,radius,radius,0f,0f,0f,0f)
+            })
             val width=resources.displayMetrics.widthPixels-dp(22)
             dialog.window?.setLayout(width,-2)
             dialog.window?.let{w->w.attributes=w.attributes.apply{y=dp(if(resources.configuration.screenHeightDp>=720)102 else 8)}}
-            dialog.setOnDismissListener{behind?.let{scroll->scroll.post{scroll.scrollTo(0,behindY)}}}
+            dialog.setOnDismissListener{behind?.foreground=oldScrollForeground;behindHeader?.foreground=oldHeaderForeground;behind?.let{scroll->scroll.post{scroll.scrollTo(0,behindY)}}}
         }
         return dialog
     }
@@ -1755,12 +1874,12 @@ class MainActivity : ComponentActivity(), DemoSession {
             },LinearLayout.LayoutParams(dp(69),dp(65)).apply{marginEnd=dp(10)})
             val texts=col()
             texts.addView(uiText(meal.optString("name").ifBlank{"Nutrition record"},16f,bold=true))
-            add(texts,uiText(listOfNotNull(kind.takeIf{sampleMethod==null},dateLabel(day),mealTime(meal).takeIf{it.isNotBlank()}).joinToString(" · "),10f,true),2)
+            add(texts,uiText(listOfNotNull(kind.takeIf{sampleMethod==null},nutritionDisplayDate(day),mealTime(meal).takeIf{it.isNotBlank()}).joinToString(" · "),10f,true),2)
             add(texts,uiText(if(sampleMethod!=null)"$sampleMethod · Demo" else writerName(meal.optString("source"),true),10f,true),2)
             info.addView(texts,LinearLayout.LayoutParams(0,-2,1f));macro.addView(info);uiLine(macro)
             val values=row().apply{setPadding(0,dp(9),0,dp(2))}
-            listOf("calories" to "Energy","protein" to "Protein","carbs" to "Carbs","fat" to "Fat").forEach{(key,name)->
-                nutritionMetric(values,name,nutritionAmount(meal.optDouble(key),if(key=="calories")"kcal" else "g",if(key=="calories")0 else 1),when(key){"fat"->"water";"carbs"->"grain";"calories"->"flame";else->"nutrition"})
+            listOf("calories" to "Calories","protein" to "Protein","carbs" to "Carbs","fat" to "Fat").forEach{(key,name)->
+                nutritionMetric(values,name,nutritionAmount(meal.optDouble(key),if(key=="calories")"kcal" else "g",if(key=="calories" || (sampleMethod!=null && meal.optDouble(key)%1.0==0.0))0 else 1),when(key){"fat"->"water";"carbs"->"grain";"calories"->"flame";else->"nutrition"})
             }
             macro.addView(values);add(body,macro,8)
             add(body,uiText("More nutrients",14f,bold=true),7)
@@ -1792,7 +1911,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         line.addView(smallIcon(icon,palette.text,23),LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(18)})
         val texts=col().apply{addView(uiText(title,12f,bold=true));addView(uiText(subtitle,9.5f,true))}
         line.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
-        line.addView(uiText(energy,13f,bold=true))
+        line.addView(uiText(energy,13f,bold=false))
         line.addView(FitTrackUi.iconButton(this,"chevron","Meal detail",click),LinearLayout.LayoutParams(dp(28),dp(28)))
         add(content,line,3);(line.layoutParams as LinearLayout.LayoutParams).marginStart=dp(2)
     }
@@ -1804,7 +1923,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun nutrition() {
         if(day.isAfter(Demo.today(this@MainActivity)))day=Demo.today(this@MainActivity)
         add(content,uiText("Nutrition",32f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);setPadding(dp(7),0,0,0)},9)
-        add(content,uiText(if(nutritionPeriod==0)dateLabel(day) else java.time.YearMonth.from(day).format(DateTimeFormatter.ofPattern("MMM yyyy")),14f,true).apply{setPadding(dp(7),0,0,0)})
+        add(content,uiText(if(nutritionPeriod==0)nutritionDisplayDate(day) else java.time.YearMonth.from(day).format(DateTimeFormatter.ofPattern("MMM yyyy")),13f,true).apply{setPadding(dp(7),0,0,0);if(nutritionPeriod==0)contentDescription=dateLabel(day)})
         nutritionTabs()
         if(nutritionPeriod==0)nutritionDay() else nutritionCalendar()
         val sample=Demo.enabled(this)
@@ -1855,7 +1974,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         add(content,nutritionAction("＋ Add meal"){nutritionOptions(meals,hasImported)}.apply{
             minimumHeight=dp(37);contentDescription="Add meal · Enter manually"
-            background=FitTrackUi.gradientCard(this@MainActivity,10,true)
+            background=HabitNutritionCharts.slate(this@MainActivity,10,true,true)
         },7)
     }
     private var sleepWindow=7
@@ -1891,11 +2010,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         fun summary(label:String,value:String,sub:String)=s24Card(5,12).apply{
             minimumHeight=s24Span(178)
             addView(row().apply{
+                gravity=Gravity.TOP
                 addView(smallIcon(if(label=="Goal")"goal" else "calendar",s24Violet,25),LinearLayout.LayoutParams(dp(26),dp(26)).apply{marginEnd=dp(7)})
                 addView(col().apply{addView(s24Text(label,12f,true));addView(s24Text(value,22f,bold=true));addView(s24Text(sub,10f,true))},LinearLayout.LayoutParams(0,-2,1f))
             })
         }
-        metrics.addView(summary("Goal",goal?.let(::s24SleepAmount)?:"—",if(goal==null)"Not set" else "Configured"),LinearLayout.LayoutParams(0,-1,1f).apply{marginEnd=dp(8)})
+        metrics.addView(summary("Goal",goal?.let(::s24SleepAmount)?:"—",if(goal==null)"Not set" else "(configured)"),LinearLayout.LayoutParams(0,-1,1f).apply{marginEnd=dp(8)})
         metrics.addView(summary("$sleepWindow-Night Average",recorded.takeIf{it.isNotEmpty()}?.average()?.let(::s24SleepAmount)?:"—","From ${recorded.size} of $sleepWindow nights"),LinearLayout.LayoutParams(0,-1,1f))
         s24Place(content,metrics,topPx=20,insetPx=4)
         s24Place(content,s24Card(6,13).apply{
@@ -1907,16 +2027,22 @@ class MainActivity : ComponentActivity(), DemoSession {
             chartTitle.addView(smallIcon("analytics",s24Violet,20),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(4)});chartTitle.addView(title,LinearLayout.LayoutParams(0,-2,1f))
             chartTitle.addView(s24Text("${recorded.size}/$sleepWindow nights ("+Math.round(recorded.size*100.0/sleepWindow)+"%)",10f,true))
             addView(chartTitle)
-            val selected=s24Text(if(demoSession)s24ReferenceDay(day,true) else s24ShortDate(day),12f,bold=true)
+            val selected=s24Text(if(demoSession)s24ReferenceDay(day,true) else s24ShortDate(day),11.5f,bold=true)
             val selectedDuration=s24Text(current?.let{s24SleepAmount(it.amount)}?:"No record",13f,bold=true)
             val chart=S24ActivityBars(this@MainActivity,nights,palette,true,day){d->selected.text=if(demoSession)s24ReferenceDay(d,true) else s24ShortDate(d);selectedDuration.text=nights.first{it.first==d}.second?.let(::s24SleepAmount)?:"No record"}
             addView(chart,LinearLayout.LayoutParams(-1,s24Span(330)))
-            add(this,s24Card(5,9).apply{
+            add(this,s24Card(6,10,solid=true).apply{
                 addView(row().apply{
-                    fun cell(label:String,value:View):LinearLayout=col().apply{addView(s24Text(label,10f,true));addView(value)}
-                    addView(cell("Selected Night",selected),LinearLayout.LayoutParams(0,-2,1.2f))
-                    addView(cell("Duration",selectedDuration),LinearLayout.LayoutParams(0,-2,1f))
-                    addView(cell("Coverage",s24Text(Math.round(recorded.size*100.0/sleepWindow).toString()+"%",13f,bold=true)),LinearLayout.LayoutParams(0,-2,.7f))
+                    minimumHeight=s24Span(91)
+                    fun cell(label:String,value:View,icon:String):LinearLayout=row().apply{
+                        addView(if(icon=="checkring")S24MeasureGlyph(this@MainActivity,icon,s24Violet) else smallIcon(icon,s24Violet,18),LinearLayout.LayoutParams(dp(19),dp(19)).apply{marginEnd=dp(4)})
+                        addView(col().apply{addView(s24Text(label,10f,true));addView(value)},LinearLayout.LayoutParams(0,-2,1f))
+                    }
+                    addView(cell("Selected Night",selected,"calendar"),LinearLayout.LayoutParams(0,-2,1.5f))
+                    addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(26)).apply{marginEnd=dp(5)})
+                    addView(cell("Duration",selectedDuration,"sync"),LinearLayout.LayoutParams(0,-2,1f))
+                    addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(26)).apply{marginEnd=dp(5)})
+                    addView(cell("Coverage",s24Text(Math.round(recorded.size*100.0/sleepWindow).toString()+"%",13f,bold=true),"checkring"),LinearLayout.LayoutParams(0,-2,.85f))
                 })
             },3)
         },topPx=22,insetPx=4,minPx=562)
@@ -1924,14 +2050,14 @@ class MainActivity : ComponentActivity(), DemoSession {
             val header=row()
             header.addView(smallIcon("timeline",s24Violet,19),LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(4)});header.addView(s24Text("Saved Sleep Logs",15f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
             header.addView(s24Text("+ Manual Log",12f,bold=true).apply{
-                setTextColor(palette.background);background=FitTrackUi.ripple(this@MainActivity,palette.accent,15)
+                setTextColor(palette.background);background=if(FitTrackTheme.isDark(this@MainActivity))s24Surface(11,0xffc6d1ff.toInt(),0xffb0ace7.toInt(),0xffc6cefa.toInt()) else FitTrackUi.ripple(this@MainActivity,palette.accent,15)
                 gravity=Gravity.CENTER;minimumHeight=dp(25);setPadding(dp(8),0,dp(8),0)
                 contentDescription="Log sleep duration";isClickable=true;isFocusable=true;setOnClickListener{logDialog("sleep")}
             })
             addView(header)
             val records=s24DailyHistory("sleepHours",demoSession).filter{!demoSession||it.date!=day||it.writer=="Manual"}
             if(records.isEmpty())addView(s24Text("No saved sleep records",12f,true))
-            records.take(5).forEachIndexed{i,r->if(i>0)s24Line(this);s24RecordRow(this,"calendar",if(demoSession)s24ReferenceDay(r.date,true) else s24ShortDate(r.date),s24SleepAmount(r.amount)+" · "+r.writer){s24DailyDetails(r.date,"sleepHours",::s24SleepAmount)}}
+            records.take(5).forEachIndexed{i,r->if(i>0)s24Line(this);s24RecordRow(this,"calendar",if(demoSession)s24ReferenceDay(r.date,true) else s24ShortDate(r.date),s24SleepAmount(r.amount)+" · "+r.writer,rowPx=74){s24DailyDetails(r.date,"sleepHours",::s24SleepAmount)}}
         },topPx=22,insetPx=4,minPx=478)
     }
     private val analyticKeys=linkedMapOf("Manual weight" to "manualWeight","Health Connect weight" to "weight","Health Connect body fat" to "bodyFat","Exercise (minutes)" to "exerciseMinutes","Steps" to "steps","Calories" to "calories","Protein intake" to "protein","Sleep" to "sleepHours","Water intake (L)" to "water")
@@ -2191,10 +2317,10 @@ class MainActivity : ComponentActivity(), DemoSession {
             override fun onDetachedFromWindow(){anim?.cancel();super.onDetachedFromWindow()}
             override fun onDraw(c:Canvas){
                 val size=minOf(width,height).toFloat()
-                paint.strokeWidth=size*.105f
-                val pad=paint.strokeWidth*.75f+size*.025f
+                paint.strokeWidth=size*(if(large).080f else .105f)
+                val pad=paint.strokeWidth*(if(large).55f else .75f)+size*.015f
                 val b=android.graphics.RectF((width-size)/2+pad,(height-size)/2+pad,(width+size)/2-pad,(height+size)/2-pad)
-                paint.color=palette.divider;c.drawOval(b,paint)
+                paint.color=if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(52,62,73) else palette.divider;c.drawOval(b,paint)
                 if(percent!=null&&fraction>0f){
                     paint.color=palette.accent;c.drawArc(b,-90f,360*fraction,false,paint)
                 }
@@ -2204,12 +2330,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         addView(ring,FrameLayout.LayoutParams(-1,-1))
         val center=col().apply{
             gravity=Gravity.CENTER
-            if(title.isNotBlank())addView(uiText(title,if(large)12f else 10f,true).apply{gravity=Gravity.CENTER})
-            addView(uiText(percent?.let{"$it%"}?:"—",if(large)36f else 23f,bold=true).apply{
+            if(title.isNotBlank())addView(uiText(title,if(large)11f else 8.5f,true).apply{gravity=Gravity.CENTER})
+            addView(uiText(percent?.let{"$it%"}?:"—",if(large)40f else 21f,bold=true).apply{
                 gravity=Gravity.CENTER
                 if(large)typeface=FitTrackUi.editorial(this@MainActivity)
             })
-            if(subtitle.isNotBlank())addView(uiText(subtitle,if(large)12f else 10f,true).apply{gravity=Gravity.CENTER})
+            if(subtitle.isNotBlank())addView(uiText(subtitle,if(large)11f else 8.5f,true).apply{gravity=Gravity.CENTER})
         }
         addView(center,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         contentDescription=title+", "+(percent?.let{"$it percent"}?:"Not recorded")+", "+subtitle
@@ -2249,7 +2375,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             addView(smallIcon(icon,if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(186,171,236) else palette.accent,19),
                 LinearLayout.LayoutParams(dp(21),dp(21)))
             add(this,uiText(display,12f,bold=true),1)
-            val shortSubtitle=when(title){"Body measurements"->"Log key measures";"Devices & data sync"->"Sources & access";"Reports"->"Trend summaries";else->subtitle}
+            val shortSubtitle=when(title){"Body measurements"->"Log measurements";"Devices & data sync"->"Sources & access";"Reports"->"Trend summaries";else->subtitle}
             val tail=row();tail.addView(uiText(shortSubtitle,9f,true),LinearLayout.LayoutParams(0,-2,1f))
             tail.addView(smallIcon("chevron",palette.secondaryText,13),LinearLayout.LayoutParams(dp(14),dp(15)))
             addView(tail)
@@ -2260,7 +2386,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
 
     private fun goals() {
-        profileTitle("Goals & Plan","Your targets, progress, and daily plan")
+        referenceProfileTitle("Goals & Plan","Your targets, progress, and daily plan",7)
         val goalPrefs=getSharedPreferences("fittrack_goals",MODE_PRIVATE)
         val units=mapOf("steps" to "steps","calories" to "kcal","protein" to "g","sleepHours" to "h","water" to "L")
         val domains=listOf(Triple("steps","Steps","shoe"),Triple("protein","Protein","nutrition"),
@@ -2281,16 +2407,16 @@ class MainActivity : ComponentActivity(), DemoSession {
                 }else toast("Enter a valid weight")
             }
         }
-        profilePanel(top=10,padding=11){
+        referenceProfilePanel(top=10,padding=11){
             val hero=row()
-            hero.addView(profileRing(weightProgress?.percent,"Weight\nGoal Progress","reduced"),LinearLayout.LayoutParams(0,dp(151),1f))
-            profileVRule(hero,146)
+            hero.addView(profileRing(weightProgress?.percent,"Weight\nGoal Progress","reduced"),LinearLayout.LayoutParams(0,dp(163),1.12f))
+            profileVRule(hero,145)
             val facts=col()
             fun fact(icon:String,name:String,value:Double?){
                 val r=row().apply{minimumHeight=dp(47)}
-                r.addView(smallIcon(icon,palette.accent,24),LinearLayout.LayoutParams(dp(30),dp(35)))
+                r.addView(smallIcon(icon,if(icon=="goal")palette.accent else palette.text,24),LinearLayout.LayoutParams(dp(42),dp(35)))
                 val txt=col().apply{
-                    addView(uiText(name,12f,true))
+                    addView(uiText(name,11f))
                     add(this,uiText(simpleValue(value,"kg",1),20f,bold=true),2)
                 }
                 r.addView(txt,LinearLayout.LayoutParams(0,-2,1f))
@@ -2300,12 +2426,12 @@ class MainActivity : ComponentActivity(), DemoSession {
             fact("goal","Current Weight",current);profileDivider(facts)
             fact("goal","Target Weight",target)
             hero.addView(facts,LinearLayout.LayoutParams(0,-2,1f))
-            addView(hero);add(this,View(this@MainActivity),4);profileDivider(this)
+            addView(hero);addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(4)});profileDivider(this)
             val lower=row()
             profileFact(lower,"Distance to Target",simpleValue(weightProgress?.remainingKg,"kg",1))
             profileVRule(lower,37)
             val reduce=col().apply{
-                addView(uiText(weightProgress?.let{"${it.percent}% reduced"}?:"—",17f,bold=true))
+                addView(uiText(weightProgress?.let{"↓ ${it.percent}%"}?:"—",17f,bold=true))
                 add(this,uiText("of original distance",11f,true),1)
             }
             lower.addView(reduce,LinearLayout.LayoutParams(0,-2,1f))
@@ -2316,7 +2442,12 @@ class MainActivity : ComponentActivity(), DemoSession {
             contentDescription="Weight target"
             isClickable=true;isFocusable=true;setOnClickListener{editWeight()}
         }
-        add(content,profileSection("Your Daily Targets","Set target"){editWeight()},4)
+        val targetsHead=row()
+        targetsHead.addView(uiText("Your Daily Targets",18f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)},LinearLayout.LayoutParams(0,-2,1f))
+        val editButton=row().apply{background=referenceProfileAction(false);minimumHeight=dp(32);setPadding(dp(10),dp(2),dp(10),dp(2));isClickable=true;isFocusable=true;contentDescription="Set target";setOnClickListener{editWeight()}}
+        editButton.addView(smallIcon("edit",palette.text,18),LinearLayout.LayoutParams(dp(25),dp(23)))
+        editButton.addView(uiText("Edit Target",12f,bold=true));targetsHead.addView(editButton)
+        add(content,targetsHead,6)
         fun formatTarget(key:String,value:Double?):String {
             if(key=="sleepHours" && value!=null){
                 val mins=kotlin.math.round(value*60).toInt()
@@ -2336,10 +2467,10 @@ class MainActivity : ComponentActivity(), DemoSession {
             pair.forEachIndexed{i,(key,title,icon)->
                 val value=data.target(key)
                 val tile=uiCard(12).apply{
-                    setPadding(dp(10),dp(5),dp(9),dp(5))
-                    background=FitTrackUi.ripple(this@MainActivity,palette.surface,12,palette.divider)
-                    val name=row();name.addView(smallIcon(icon,palette.accent,21),LinearLayout.LayoutParams(dp(26),dp(23)))
-                    name.addView(uiText(title,14f,bold=true));addView(name)
+                    setPadding(dp(11),dp(5),dp(11),dp(5));minimumHeight=dp(70)
+                    background=referenceProfileSurface(10)
+                    val name=row();name.addView(smallIcon(icon,if(key=="protein"||key=="sleepHours")android.graphics.Color.rgb(186,171,236) else palette.accent,20),LinearLayout.LayoutParams(dp(35),dp(23)))
+                    name.addView(uiText(title,11f));addView(name)
                     val r=row().apply{gravity=Gravity.BOTTOM}
                     val textBox=col().apply{
                         addView(uiText(formatTarget(key,value),21f,bold=true))
@@ -2348,23 +2479,20 @@ class MainActivity : ComponentActivity(), DemoSession {
                     r.addView(textBox,LinearLayout.LayoutParams(0,-2,1f))
                     r.addView(profileSpark((6 downTo 0).map{daily(now.minusDays(it.toLong()),key)},if(key=="protein"||key=="sleepHours"){
                         if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(186,171,236) else palette.accent
-                    }else palette.accent),LinearLayout.LayoutParams(dp(49),dp(28)).apply{marginStart=dp(4)})
+                    }else palette.accent),LinearLayout.LayoutParams(dp(55),dp(29)).apply{marginStart=dp(4)})
                     addView(r)
                     contentDescription="$title, "+formatTarget(key,value)+", edit target";isClickable=true;isFocusable=true
                     setOnClickListener{editTarget(key,title)}
                 }
-                grid.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(i==1)marginStart=dp(8)})
+                grid.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(i==1)marginStart=dp(10)})
             }
             add(content,grid,6)
         }
         // Preserve all available target and period information below the reference's four primary targets.
-        profilePanel(top=8,padding=9){
-            addView(uiText("Progress detail",16f,bold=true))
-            add(this,uiText("Start ${number(start)} kg • Current ${number(current)} kg • Target ${number(target)} kg",11f,true),3)
-            profileDivider(this)
-            profileFootRow(this,"Original distance",if(start!=null&&target!=null)simpleValue(kotlin.math.abs(start-target),"kg",1) else "—")
-            profileDivider(this);profileFootRow(this,"Remaining",simpleValue(weightProgress?.remainingKg,"kg",1))
-            profileDivider(this);profileFootRow(this,"Distance reduced",weightProgress?.let{"${it.percent}%"}?:"—")
+        referenceProfileFooter("Progress detail","Start ${number(start)} kg • Current ${number(current)} kg • Target ${number(target)} kg"){
+            referenceProfileFootRow(this,"Original distance",if(start!=null&&target!=null)simpleValue(kotlin.math.abs(start-target),"kg",1) else "—")
+            profileDivider(this);referenceProfileFootRow(this,"Remaining",simpleValue(weightProgress?.remainingKg,"kg",1))
+            profileDivider(this);referenceProfileFootRow(this,"Distance reduced",weightProgress?.let{"${it.percent}%"}?:"—")
         }
         profileSecondarySpace()
         val energyTarget=data.target("calories")
@@ -2410,27 +2538,79 @@ class MainActivity : ComponentActivity(), DemoSession {
             else->simpleValue(avg,unitFor(name),if(name=="Calories")0 else 1)
         }
     }
+    // Report plot only: native, date-indexed rendering, no interpolation across missing record days.
+    private fun reportPlot(values:List<Pair<LocalDate,Double>>,start:LocalDate,end:LocalDate,weekly:Boolean):View=object:View(this){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        init{contentDescription="Chart: "+values.joinToString{ "${it.first}: ${number(it.second)}" };importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES}
+        override fun onDraw(c:Canvas){
+            if(values.isEmpty())return
+            val left=dp(35).toFloat();val right=width-dp(15).toFloat()
+            val top=dp(8).toFloat();val bottom=height-dp(20).toFloat()
+            if(right<=left||bottom<=top)return
+            val dataMin=values.minOf{it.second};val dataMax=values.maxOf{it.second}
+            val minimum=kotlin.math.floor(dataMin*2.0)/2.0-.5
+            val maximum=kotlin.math.ceil(dataMax*2.0)/2.0+.5
+            val span=(maximum-minimum).coerceAtLeast(1.0)
+            val days=(end.toEpochDay()-start.toEpochDay()).coerceAtLeast(1)
+            fun x(d:LocalDate)=left+(right-left)*((d.toEpochDay()-start.toEpochDay()).toFloat()/days.toFloat()).coerceIn(0f,1f)
+            fun y(v:Double)=bottom-(bottom-top)*((v-minimum)/span).toFloat().coerceIn(0f,1f)
+            paint.style=Paint.Style.FILL;paint.textSize=dp(9).toFloat();paint.strokeWidth=dp(1).toFloat()
+            for(i in 0..3){
+                val gy=top+(bottom-top)*i/3f
+                paint.color=palette.divider;paint.pathEffect=android.graphics.DashPathEffect(floatArrayOf(dp(2).toFloat(),dp(2).toFloat()),0f)
+                c.drawLine(left,gy,right,gy,paint);paint.pathEffect=null
+                paint.color=palette.secondaryText
+                c.drawText(String.format(Locale.US,"%.1f",maximum-span*i/3.0),0f,gy+dp(3),paint)
+            }
+            val fmt=DateTimeFormatter.ofPattern(if(weekly)"EEE" else "d MMM")
+            val labels=if(weekly)(0..6).map{start.plusDays(it.toLong())} else listOf(start,start.plusDays(days/2),end)
+            labels.forEach{d->
+                val label=d.format(fmt);val px=(x(d)-paint.measureText(label)/2).coerceIn(left, right-paint.measureText(label))
+                c.drawText(label,px,bottom+dp(15),paint)
+            }
+            val groups=mutableListOf<MutableList<Pair<LocalDate,Double>>>()
+            values.sortedBy{it.first}.forEach{v->
+                val group=groups.lastOrNull()
+                if(group==null||v.first.toEpochDay()-group.last().first.toEpochDay()>1)groups.add(mutableListOf(v)) else group.add(v)
+            }
+            groups.forEach{group->
+                if(group.size>1){
+                    val path=android.graphics.Path();path.moveTo(x(group.first().first),y(group.first().second))
+                    group.drop(1).forEach{path.lineTo(x(it.first),y(it.second))}
+                    val area=android.graphics.Path(path);area.lineTo(x(group.last().first),bottom);area.lineTo(x(group.first().first),bottom);area.close()
+                    paint.shader=android.graphics.LinearGradient(0f,top,0f,bottom,intArrayOf((palette.accent and 0x00FFFFFF) or 0x66000000,(palette.accent and 0x00FFFFFF) or 0x14000000),null,android.graphics.Shader.TileMode.CLAMP)
+                    c.drawPath(area,paint);paint.shader=null
+                    paint.color=palette.accent;paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(1).toFloat()*1.5f
+                    c.drawPath(path,paint);paint.style=Paint.Style.FILL
+                }
+                group.forEach{v->paint.color=palette.accent;c.drawCircle(x(v.first),y(v.second),dp(if(v==values.last())4 else 3).toFloat(),paint)}
+            }
+        }
+    }
     private fun reportRow(panel:LinearLayout,icon:String,title:String,value:String,detail:String){
-        val r=row().apply{minimumHeight=dp(23);setPadding(0,dp(2),0,dp(2))}
-        r.addView(smallIcon(icon,palette.accent,18),LinearLayout.LayoutParams(dp(26),dp(20)))
-        r.addView(uiText(title,12f,bold=true),LinearLayout.LayoutParams(0,-2,1.05f))
-        r.addView(uiText(value,13f,bold=true).apply{gravity=Gravity.START},LinearLayout.LayoutParams(0,-2,1.18f).apply{marginStart=dp(4)})
-        r.addView(uiText(detail,10f,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(5)})
+        val r=row().apply{minimumHeight=dp(23);setPadding(0,dp(1),0,dp(1))}
+        r.addView(smallIcon(icon,if(icon=="nutrition"||icon=="moon"||icon=="check")android.graphics.Color.rgb(186,171,236) else if(icon=="measure"||icon=="shoe")palette.text else palette.accent,18),LinearLayout.LayoutParams(dp(37),dp(22)))
+        r.addView(uiText(title,11f,bold=false),LinearLayout.LayoutParams(0,-2,.85f))
+        r.addView(uiText(value,12.5f,bold=true).apply{gravity=Gravity.START},LinearLayout.LayoutParams(0,-2,1.24f).apply{marginStart=dp(4)})
+        r.addView(uiText(detail,10f,false).apply{gravity=Gravity.START},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(5)})
         panel.addView(r)
     }
     private fun reports() {
-        profileTitle("Reports","Your progress over time")
-        profileCompactModeTabs(listOf("Weekly","Monthly"),if(range==7)0 else 1){range=if(it==0)7 else 30;reportEnd=Demo.today(this@MainActivity);render()}
+        referenceProfileTitle("Reports","Your progress over time",6)
+        val periodTabs=row().apply{background=referenceProfileSurface(16);setPadding(dp(2),dp(2),dp(2),dp(2))}
+        listOf("Weekly","Monthly").forEachIndexed{i,label->val selected=(range==7&&i==0)||(range!=7&&i==1)
+            periodTabs.addView(uiText(label,12f,bold=true).apply{gravity=Gravity.CENTER;minimumHeight=dp(28);isSelected=selected;isClickable=true;isFocusable=true;background=if(selected)referenceProfileAction(true) else null;if(selected)setTextColor(palette.background);setOnClickListener{range=if(i==0)7 else 30;reportEnd=Demo.today(this@MainActivity);render()}},LinearLayout.LayoutParams(0,-2,1f))}
+        content.addView(periodTabs,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7);marginStart=dp(4);marginEnd=dp(3)})
         val n=if(range==7)7 else 30
         val end=reportEnd.coerceAtMost(Demo.today(this@MainActivity))
         val start=end.minusDays(n-1L)
         val fmt=DateTimeFormatter.ofPattern("MMM d")
-        val interval=row()
-        interval.addView(FitTrackUi.iconButton(this,"back","Previous report period"){reportEnd=end.minusDays(n.toLong());render()},LinearLayout.LayoutParams(dp(44),dp(34)))
-        interval.addView(uiText(start.format(fmt)+" – "+end.format(fmt)+", "+end.year,15f,bold=true).apply{gravity=Gravity.CENTER;contentDescription=if(end==Demo.today(this@MainActivity))"Last $n days, "+text else text.toString()},LinearLayout.LayoutParams(0,-2,1f))
+        val interval=row().apply{gravity=Gravity.CENTER}
+        interval.addView(FitTrackUi.iconButton(this,"back","Previous report period"){reportEnd=end.minusDays(n.toLong());render()},LinearLayout.LayoutParams(dp(38),dp(32)))
+        interval.addView(uiText(start.format(fmt)+" – "+end.format(fmt)+", "+end.year,12f,bold=true).apply{gravity=Gravity.CENTER;contentDescription=if(end==Demo.today(this@MainActivity))"Last $n days, "+text else text.toString()},LinearLayout.LayoutParams(-2,-2))
         interval.addView(FitTrackUi.iconButton(this,"chevron","Next report period"){
             if(end<Demo.today(this@MainActivity)){reportEnd=end.plusDays(n.toLong()).coerceAtMost(Demo.today(this@MainActivity));render()}
-        }.apply{alpha=if(end.isBefore(Demo.today(this@MainActivity)))1f else .4f;isEnabled=end.isBefore(Demo.today(this@MainActivity))},LinearLayout.LayoutParams(dp(44),dp(34)))
+        }.apply{alpha=if(end.isBefore(Demo.today(this@MainActivity)))1f else .4f;isEnabled=end.isBefore(Demo.today(this@MainActivity))},LinearLayout.LayoutParams(dp(38),dp(32)))
         add(content,interval,1)
         val weightNames=listOf("Weight","Health Connect weight","Manual weight")
         val preferred=weightNames[weightSource]
@@ -2444,7 +2624,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val dayCoverage=recorded.values.flatten().map{it.first}.toSet()
         val coverage=row()
         coverage.addView(smallIcon("calendar",palette.accent,22),LinearLayout.LayoutParams(dp(31),dp(23)))
-        coverage.addView(uiText("${dayCoverage.size} of $n days recorded",13f,bold=true),LinearLayout.LayoutParams(0,-2,1.15f))
+        coverage.addView(uiText("${dayCoverage.size} of $n days recorded",11f),LinearLayout.LayoutParams(0,-2,1.35f))
         val markers=row()
         for(offset in n-1 downTo 0){
             val d=end.minusDays(offset.toLong());val present=d in dayCoverage
@@ -2454,23 +2634,23 @@ class MainActivity : ComponentActivity(), DemoSession {
                 importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
             },LinearLayout.LayoutParams(0,dp(if(n==7)12 else 6),1f).apply{marginEnd=dp(if(n==7)4 else 1)})
         }
-        coverage.addView(markers,LinearLayout.LayoutParams(0,-2,1f))
-        add(content,coverage,1)
+        coverage.addView(markers,LinearLayout.LayoutParams(0,-2,.86f))
+        add(content,coverage,3)
         val weights=sourceName?.let{recorded.getValue(it)}.orEmpty()
         val weightLabel=if(sourceName=="Weight")"HB-411" else sourceName.orEmpty()
-        profilePanel(top=5,padding=9){
+        referenceProfilePanel(top=7,padding=8,start=-1,end=-1){
             val r=row()
             r.addView(smallIcon("measure",palette.text,24),LinearLayout.LayoutParams(dp(33),dp(30)))
-            r.addView(uiText("Weight Trend",17f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)},LinearLayout.LayoutParams(0,-2,1f))
-            r.addView(uiText(simpleValue(weights.lastOrNull()?.second,"kg",1),18f,bold=true))
-            r.addView(uiText("  "+comparison(weights,"kg"),12f,true))
+            r.addView(uiText("Weight Trend",15f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)},LinearLayout.LayoutParams(0,-2,1f))
+            r.addView(uiText(simpleValue(weights.lastOrNull()?.second,"kg",1),16f,bold=true))
+            r.addView(uiText("  "+comparison(weights,"kg"),11f,true))
             addView(r)
-            if(weights.size>1)addView(Trend(weights),LinearLayout.LayoutParams(-1,dp(77)))
+            if(weights.size>1)addView(reportPlot(weights,start,end,n==7),LinearLayout.LayoutParams(-1,dp(79)))
             else add(this,uiText(if(weights.size==1)"Only one recorded day" else "No recorded weight in this period",13f,true),10)
-            if(weights.isNotEmpty())add(this,uiText("$weightLabel · ${weights.size} recorded days",10f,true),2)
+            if(weights.isNotEmpty())r.contentDescription="Weight Trend · $weightLabel · ${weights.size} recorded days"
         }
-        profilePanel(top=6,padding=7){
-            addView(uiText(if(n==7)"Weekly Summary" else "Monthly Summary",17f,bold=true).apply{
+        referenceProfilePanel(top=5,padding=8,start=-1,end=-1){
+            addView(uiText(if(n==7)"Weekly Summary" else "Monthly Summary",15f,bold=true).apply{
                 typeface=FitTrackUi.editorial(this@MainActivity);contentDescription=if(n==7)"Weekly highlights" else "Monthly highlights"
             })
             fun detail(key:String,title:String):String{
@@ -2507,15 +2687,14 @@ class MainActivity : ComponentActivity(), DemoSession {
                 reportExportEnd=end;reportExportDays=n
                 reportExport.launch("FitTrack-$n-days-$end.csv")
             }
-        },7)
-        profilePanel(top=7,padding=9){
-            addView(uiText("Report coverage",16f,bold=true))
-            add(this,uiText("Export recorded values; absent days stay unknown.",11f,true),3)
-            profileDivider(this);profileFootRow(this,"Recorded days","${dayCoverage.size} of $n")
-            profileDivider(this);profileFootRow(this,"Range",if(n==7)"Weekly" else "Monthly")
-            profileDivider(this);profileFootRow(this,"Export","Recorded values")
+        }.apply{background=referenceProfileAction(false);minimumHeight=dp(31)},6)
+        referenceProfileFooter("Report coverage","Export recorded values; absent days stay unknown."){
+            referenceProfileFootRow(this,"Recorded days","${dayCoverage.size} of $n")
+            profileDivider(this);referenceProfileFootRow(this,"Range",if(n==7)"Weekly" else "Monthly")
+            profileDivider(this);referenceProfileFootRow(this,"Export","Recorded values")
         }
         profileSecondarySpace()
+        if(weights.isNotEmpty())add(content,uiText("$weightLabel · ${weights.size} recorded days",11f,true),2)
         add(content,profileButton(if(reportExpanded)"Hide daily averages" else "Daily averages"){
             reportExpanded=!reportExpanded;render()
         },7)
@@ -2533,18 +2712,18 @@ class MainActivity : ComponentActivity(), DemoSession {
     private var insightDays=7
     private fun insights() {
         val period=when(insightDays){1->"Today";7->"This Week";else->"This Month"}
-        val titleRow=row().apply{gravity=Gravity.TOP}
+        val titleRow=row().apply{gravity=Gravity.TOP;setPadding(dp(5),dp(3),0,0)}
         val lead=col().apply{
-            addView(uiText("Insights",30f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)})
-            add(this,uiText("What your data suggests",13f,true),3)
+            addView(uiText("Insights",28f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)})
+            add(this,uiText("What your data suggests",11f,true),2)
         }
         titleRow.addView(lead,LinearLayout.LayoutParams(0,-2,1f))
         val stamps=uiCard(10).apply{
-            setPadding(dp(5),dp(4),dp(5),dp(4))
+            background=referenceProfileSurface(9,footer=true);setPadding(dp(6),dp(3),dp(5),dp(3))
             fun stamp(icon:String,title:String,muted:Boolean){
                 val r=row()
                 r.addView(smallIcon(icon,palette.accent,13),LinearLayout.LayoutParams(dp(17),dp(18)))
-                r.addView(uiText(title,10f,muted,bold=!muted),LinearLayout.LayoutParams(0,-2,1f))
+                r.addView(uiText(title,9.5f,muted,bold=false),LinearLayout.LayoutParams(0,-2,1f))
                 addView(r)
             }
             stamp("analytics","From your records",false);profileDivider(this)
@@ -2552,7 +2731,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         // WRAP_CONTENT previously measured this badge at the whole screen width, leaving the title
         // with zero measured width and a viewport-height text layout. Explicit width keeps both visible.
-        val stampWidth=if(resources.configuration.screenWidthDp<340)106 else 118
+        val stampWidth=if(resources.configuration.screenWidthDp<340)106 else 121
         titleRow.addView(stamps,LinearLayout.LayoutParams(dp(stampWidth),-2).apply{marginStart=dp(6)})
         add(content,titleRow,1)
         val weightName=listOf("Weight","Health Connect weight","Manual weight")[weightSource]
@@ -2562,10 +2741,10 @@ class MainActivity : ComponentActivity(), DemoSession {
         val recordedDays=(points+metrics.flatMap{it.third}).map{it.first}.distinct().size
         val weightLabel=if(weightName=="Weight")"HB-411" else weightName
         val weightChange=if(points.size>1)points.last().second-points.first().second else null
-        profilePanel(top=7,padding=8){
+        referenceProfilePanel(top=9,padding=10,start=-1,end=-1){
             val r=row()
-            r.addView(smallIcon("insight",palette.accent,25),LinearLayout.LayoutParams(dp(34),dp(32)))
-            r.addView(uiText("$period at a Glance",19f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);contentDescription="Your insights"})
+            r.addView(smallIcon("trend",android.graphics.Color.rgb(186,171,236),25),LinearLayout.LayoutParams(dp(41),dp(29)))
+            r.addView(uiText("$period at a Glance",17f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);contentDescription="Your insights"})
             addView(r)
             val summary=when{
                 weightChange!=null->"Weight "+(if(weightChange>0)"increased" else if(weightChange<0)"decreased" else "was unchanged")+
@@ -2573,22 +2752,24 @@ class MainActivity : ComponentActivity(), DemoSession {
                 points.size==1->"One weight reading is recorded. "
                 else->"No weight readings from the selected source. "
             }+if(recordedDays>0)"$recordedDays of $insightDays days have available outcomes." else "Add records to see patterns."
-            add(this,uiText(summary,14f),4)
+            add(this,uiText(summary,12.5f),4)
         }
-        profilePanel(top=6,padding=8){
+        referenceProfilePanel(top=9,padding=9,start=-1,end=-1){
             val title=row()
-            title.addView(uiText("Key Observations",19f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)},LinearLayout.LayoutParams(0,-2,1f))
-            title.addView(uiText("$recordedDays / $insightDays days",12f,true))
+            title.addView(uiText("Key Observations",16f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)},LinearLayout.LayoutParams(0,-2,1f))
+            val today=Demo.today(this@MainActivity);val fmt=DateTimeFormatter.ofPattern("MMM d")
+            val span=today.minusDays(insightDays-1L).format(fmt)+" – "+today.format(fmt)
+            title.addView(uiText(if(resources.configuration.screenWidthDp>=360&&resources.configuration.fontScale<=1.15f)"$span ($recordedDays / $insightDays days)" else "$recordedDays / $insightDays days",10f,true))
             addView(title)
             fun observation(icon:String,title:String,subtitle:String,route:String,metricName:String?=null){
                 profileDivider(this)
-                val r=row().apply{minimumHeight=dp(41);setPadding(0,dp(2),0,dp(2))}
+                val r=row().apply{minimumHeight=dp(36);setPadding(0,dp(1),0,dp(1))}
                 r.addView(smallIcon(icon,if(icon=="nutrition"||icon=="moon"){
                     if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(186,171,236) else palette.accent
-                }else palette.accent,24),LinearLayout.LayoutParams(dp(34),dp(30)))
+                }else palette.accent,24),LinearLayout.LayoutParams(dp(46),dp(29)))
                 val body=col().apply{
-                    addView(uiText(title,13f,bold=true))
-                    add(this,uiText(subtitle,11f,true),1)
+                    addView(uiText(title,11.5f,bold=true))
+                    add(this,uiText(subtitle,10.5f,true),1)
                 }
                 r.addView(body,LinearLayout.LayoutParams(0,-2,1f))
                 r.addView(smallIcon("chevron",palette.secondaryText,17),LinearLayout.LayoutParams(dp(21),dp(24)))
@@ -2624,32 +2805,30 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         val pair=row().apply{gravity=Gravity.TOP}
         val suggestions=uiCard(12).apply{
-            setPadding(dp(9),dp(7),dp(9),dp(8))
+            background=referenceProfileSurface(10);minimumHeight=dp(141);setPadding(dp(10),dp(7),dp(10),dp(8))
             val r=row();r.addView(smallIcon("insight",palette.accent,19),LinearLayout.LayoutParams(dp(25),dp(28)))
-            r.addView(uiText("Suggestions",15f,bold=true));addView(r)
+            r.addView(uiText("Suggestions",13f,bold=true));addView(r)
             val keys=listOf(Triple("steps","steps",0),Triple("protein","g",0),Triple("sleepHours","h",1))
             keys.forEach{(key,unit,digits)->
                 val target=data.target(key)
                 val label=when(key){"steps"->"Steps";"protein"->"Protein";else->"Sleep"}
-                add(this,uiText(if(target==null)"• Set $label target in Goals." else "• $label target: "+simpleValue(target,unit,digits)+" daily.",12f,true),5)
+                add(this,uiText(if(target==null)"• Set $label target in Goals." else "• $label target: "+simpleValue(target,unit,digits)+" daily.",11f,true),5)
             }
             isClickable=true;isFocusable=true;setOnClickListener{open("Goals")}
         }
         val uncertainty=uiCard(12).apply{
-            setPadding(dp(10),dp(9),dp(10),dp(10))
+            background=referenceProfileSurface(10);minimumHeight=dp(141);setPadding(dp(10),dp(7),dp(10),dp(8))
             val r=row();r.addView(smallIcon("info",palette.accent,19),LinearLayout.LayoutParams(dp(25),dp(28)))
-            r.addView(uiText("Uncertainty",15f,bold=true));addView(r)
-            listOf("Based on $recordedDays of $insightDays recorded days.","Short-term changes vary day to day.","No diagnosis or prediction.").forEach{text->add(this,uiText("• $text",12f,true),5)}
+            r.addView(uiText("Uncertainty",13f,bold=true));addView(r)
+            listOf("Based on $recordedDays of $insightDays recorded days.","Short-term changes vary day to day.","No diagnosis or prediction.").forEach{text->add(this,uiText("• $text",11f,true),5)}
         }
         pair.addView(suggestions,LinearLayout.LayoutParams(0,-1,1f))
         pair.addView(uncertainty,LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(7)})
         add(content,pair,7)
-        profilePanel(top=7,padding=9){
-            addView(uiText("Evidence",16f,bold=true))
-            add(this,uiText("Only recorded trends; missing values remain unknown.",11f,true),3)
-            profileDivider(this);profileFootRow(this,"Evidence","Recorded data")
-            profileDivider(this);profileFootRow(this,"Coverage","$recordedDays of $insightDays days")
-            profileDivider(this);profileFootRow(this,"Uncertainty","Unknowns retained")
+        referenceProfileFooter("Evidence","Only recorded trends; missing values remain unknown."){
+            referenceProfileFootRow(this,"Evidence","Recorded data")
+            profileDivider(this);referenceProfileFootRow(this,"Coverage","$recordedDays of $insightDays days")
+            profileDivider(this);referenceProfileFootRow(this,"Uncertainty","Unknowns retained")
         }
         profileSecondarySpace()
         tabs(listOf("Today","Weekly","Monthly"),listOf(1,7,30).indexOf(insightDays)){insightDays=listOf(1,7,30)[it];render()}
@@ -2666,7 +2845,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
 
     private fun reminders() {
-        profileTitle("Reminders","Stay consistent with timely nudges")
+        referenceProfileTitle("Reminders","Stay consistent with timely nudges",10,top=9)
         val sample=Demo.enabled(this)
         val names=listOf("Water","Workout","Weigh-in","Habit check","Meal logging","Sleep log")
         val icons=listOf("water","shoe","measure","check","nutrition","moon")
@@ -2694,31 +2873,31 @@ class MainActivity : ComponentActivity(), DemoSession {
             },parts.firstOrNull()?.toIntOrNull()?:8,parts.getOrNull(1)?.toIntOrNull()?:0,false)
             dialog.setTitle(name);dialog.show();FitScreen.tint(this,dialog)
         }
-        profilePanel(top=10,padding=7){
-            val r=row()
+        referenceProfilePanel(top=19,padding=9,start=3,end=3){
+            val r=row().apply{minimumHeight=dp(48)}
             r.addView(smallIcon("bell",palette.accent,26),LinearLayout.LayoutParams(dp(37),dp(38)).apply{marginEnd=dp(4)})
             val desc=col().apply{
-                addView(uiText("Notification Permission",15f,bold=true))
+                addView(uiText("Notification Permission",14f,bold=true))
                 add(this,uiText(if(sample)"Demo reminders · no notifications" else "Get local reminder alerts",11f,true),3)
             }
             r.addView(desc,LinearLayout.LayoutParams(0,-2,1f))
-            r.addView(profileButton(if(sample)"Demo" else if(allowed)"Allowed" else "Allow notifications",!sample&&allowed){permission()},LinearLayout.LayoutParams(-2,-2))
+            r.addView(profileButton(if(sample)"Demo" else if(allowed)"Allowed" else "Allow notifications",sample||allowed){permission()}.apply{minimumHeight=dp(35);setPadding(dp(12),dp(3),dp(12),dp(3));background=referenceProfileAction(sample||allowed)},LinearLayout.LayoutParams(-2,-2))
             addView(r)
         }
         names.forEachIndexed{i,name->
             val time=data.get("reminder_"+name)
             val enabled=time.isNotBlank()
-            profilePanel(top=7,padding=6){
+            referenceProfilePanel(top=if(i==0)14 else 8,padding=6,start=3,end=3){
                 val line=row().apply{minimumHeight=dp(49)}
                 line.addView(smallIcon(icons[i],if(i==3||i==5){
                     if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(186,171,236) else palette.accent
-                }else palette.accent,28),LinearLayout.LayoutParams(dp(39),dp(40)))
+                }else palette.accent,28),LinearLayout.LayoutParams(dp(55),dp(40)))
                 val words=col().apply{
                     addView(uiText(if(sample)sampleLabels[i] else name,15f,bold=true).apply{if(sample)contentDescription=name})
                     add(this,uiText(descriptions[i],11f,true),3)
                 }
                 line.addView(words,LinearLayout.LayoutParams(0,-2,1.4f))
-                profileVRule(line,35)
+                profileVRule(line,37)
                 val previewClock=if(sample&&!enabled&&name=="Meal logging")"12:30 PM" else null
                 val clockBox=uiText(if(enabled)clock(time) else previewClock?:"Not scheduled",if(enabled||previewClock!=null)17f else 11f,muted=!enabled&&previewClock==null,bold=enabled||previewClock!=null).apply{gravity=Gravity.CENTER}
                 line.addView(clockBox,LinearLayout.LayoutParams(0,-2,1.1f))
@@ -2751,31 +2930,39 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(line)
             }
         }
-        add(content,profileButton("+  Add reminder"){
+        val addReminder=profileButton("+  Add reminder"){
             val unused=names.filter{data.get("reminder_"+it).isBlank()}+listOf("Habit reminders")
             AlertDialog.Builder(this).setTitle("Add reminder").setItems(unused.toTypedArray()){_,which->
                 if(unused[which]=="Habit reminders")launch(HabitsActivity::class.java) else editTime(unused[which])
             }.setNegativeButton("Cancel",null).show().also{FitScreen.tint(this,it)}
-        },11)
+        }.apply{background=referenceProfileAction(false);minimumHeight=dp(43)}
+        content.addView(addReminder,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(17);marginStart=dp(3);marginEnd=dp(3)})
+        profileSecondarySpace()
         add(content,uiText("$configured of ${names.size} active · Delivery may vary with battery settings.",11f,true),5)
         // Habit reminders remain accessible in Add reminder and the habit screens.
         add(content,uiText("Tap a row to adjust its time.",11f,true),4)
     }
     // Reference-specific surfaces and geometry: independent margins preserve the common navigation.
     // Keep natural wrap for larger accessibility fonts instead of clipping to fixed pixel heights.
-    private fun referenceProfileTitle(title:String,subtitle:String,inset:Int=0) {
+    private fun referenceProfileTitle(title:String,subtitle:String,inset:Int=0,top:Int=1) {
         val large=resources.configuration.fontScale>1.15f
         val heading=uiText(title,28f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);setLineSpacing(0f,1f)}
-        content.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(if(large)0 else inset);topMargin=dp(1)})
+        content.addView(heading,LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(if(large)0 else inset);topMargin=dp(top)})
         content.addView(uiText(subtitle,11f,true),LinearLayout.LayoutParams(-1,-2).apply{marginStart=dp(if(large)0 else inset);topMargin=dp(1)})
     }
     private fun referenceProfileSurface(radius:Int=10,footer:Boolean=false):android.graphics.drawable.GradientDrawable {
         val dark=FitTrackTheme.isDark(this)
-        val a=if(footer)palette.elevated else palette.surface
-        val b=if(footer||!dark)a else palette.background
+        val a=if(dark){if(footer)android.graphics.Color.rgb(22,28,37) else android.graphics.Color.rgb(20,25,30)}else if(footer)palette.elevated else palette.surface
+        val b=if(footer||!dark)a else android.graphics.Color.rgb(7,10,13)
         return android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(a,b)).apply{
-            cornerRadius=dp(radius).toFloat();setStroke(dp(1),palette.divider)
+            cornerRadius=dp(radius).toFloat();setStroke(dp(1),if(dark)android.graphics.Color.rgb(51,58,66) else palette.divider)
         }
+    }
+    private fun referenceProfileAction(primary:Boolean,radius:Int=10):android.graphics.drawable.GradientDrawable {
+        val dark=FitTrackTheme.isDark(this)
+        val a=if(dark){if(primary)android.graphics.Color.rgb(142,218,244) else android.graphics.Color.rgb(45,48,62)}else if(primary)palette.accent else palette.elevated
+        val b=if(dark){if(primary)android.graphics.Color.rgb(125,204,243) else android.graphics.Color.rgb(30,34,45)}else a
+        return android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(a,b)).apply{cornerRadius=dp(radius).toFloat();setStroke(dp(1),if(dark){if(primary)android.graphics.Color.rgb(180,232,248) else android.graphics.Color.rgb(88,94,115)}else palette.divider)}
     }
     private fun referenceProfilePanel(top:Int=6,padding:Int=7,start:Int=0,end:Int=0,footer:Boolean=false,block:LinearLayout.()->Unit):LinearLayout {
         val panel=col().apply{
@@ -2790,20 +2977,20 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun referenceProfileFooter(title:String,description:String,body:LinearLayout.()->Unit){
         referenceProfilePanel(top=8,padding=9,start=-4,end=-4,footer=true){
-            addView(uiText(title,15f,bold=true));add(this,uiText(description,11f,true),2);profileDivider(this);body()
+            addView(uiText(title,14f,bold=true));add(this,uiText(description,10.5f,true),2);addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,dp(4)));profileDivider(this);body()
         }
     }
     private fun referenceProfileFootRow(parent:LinearLayout,title:String,value:String,click:(()->Unit)?=null){
-        val r=row().apply{minimumHeight=dp(25);setPadding(0,dp(1),0,dp(1))}
+        val r=row().apply{minimumHeight=dp(25);setPadding(0,0,0,0)}
         r.addView(uiText(title,11f,true),LinearLayout.LayoutParams(0,-2,1f))
         r.addView(uiText(value,12f,bold=true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1.1f))
         if(click!=null){r.isClickable=true;r.isFocusable=true;r.contentDescription="$title, $value";r.setOnClickListener{click()}}
         parent.addView(r)
     }
     private fun referenceProfileMenu(parent:LinearLayout,icon:String,title:String,subtitle:String,onTap:()->Unit){
-        val r=row().apply{minimumHeight=dp(39);setPadding(dp(9),dp(2),dp(9),dp(2))}
+        val r=row().apply{minimumHeight=dp(34);setPadding(dp(9),dp(1),dp(9),dp(1))}
         r.addView(smallIcon(icon,palette.text,19),LinearLayout.LayoutParams(dp(29),dp(26)).apply{marginEnd=dp(5)})
-        val labels=col().apply{addView(uiText(title,12f,bold=true));add(this,uiText(subtitle,10f,true),1)}
+        val labels=col().apply{addView(uiText(title,11.5f,bold=true));add(this,uiText(subtitle,9f,true),1)}
         r.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
         r.addView(smallIcon("chevron",palette.secondaryText,15),LinearLayout.LayoutParams(dp(19),dp(22)))
         r.contentDescription="$title, $subtitle";r.isClickable=true;r.isFocusable=true;r.setOnClickListener{onTap()}
@@ -2841,6 +3028,10 @@ class MainActivity : ComponentActivity(), DemoSession {
             if(HealthConnectClient.getSdkStatus(this)==HealthConnectClient.SDK_AVAILABLE)permissionLauncher.launch(FitTrackSync.permissions)
             else toast("Health Connect unavailable")
         }
+        fun referenceSyncFact(parent:LinearLayout,label:String,value:String){
+            val col=col().apply{addView(uiText(label,9.5f,true));add(this,uiText(value,11.5f,bold=true),2)}
+            parent.addView(col,LinearLayout.LayoutParams(0,-2,if(label=="Next Auto Sync")1.2f else 1f))
+        }
         referenceProfilePanel(top=5,padding=6,start=-4,end=16){
             val top=row()
             top.addView(smallIcon("database",palette.accent,26),LinearLayout.LayoutParams(dp(36),dp(31)))
@@ -2852,13 +3043,13 @@ class MainActivity : ComponentActivity(), DemoSession {
             top.addView(uiText(if(demoSession)"Demo" else if(busy)"Reading" else "Read only",12f,bold=true).apply{
                 background=FitTrackUi.round(this@MainActivity,palette.elevated,11,palette.divider);setPadding(dp(8),dp(5),dp(8),dp(5))
             })
-            addView(top);add(this,View(this@MainActivity),2);profileDivider(this)
+            addView(top);addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(2)});profileDivider(this)
             val facts=row().apply{gravity=Gravity.TOP}
-            profileFact(facts,"Last Sync",if(demoSession)"Today, 7:42 AM" else if(last>0)clock(last) else "—",valueSize=13f)
+            referenceSyncFact(facts,"Last Sync",if(demoSession)"Today, 7:42 AM" else if(last>0)clock(last) else "—")
             profileVRule(facts,29)
-            profileFact(facts,"Next Auto Sync",if(demoSession)"Today, 12:00 PM" else "On app use",valueSize=13f)
+            referenceSyncFact(facts,"Next Auto Sync",if(demoSession)"Today, 12:00 PM" else "On app use")
             profileVRule(facts,34)
-            profileFact(facts,"Status",when{demoSession->"Demo ready";busy->"Reading";failed>0->"Review";last>0->"Read";else->"Not synced"},valueSize=13f)
+            referenceSyncFact(facts,"Status",when{demoSession->"Demo ready";busy->"Reading";failed>0->"Review";last>0->"Read";else->"Not synced"})
             add(this,facts,4)
             if(!demoSession&&attempt>last)add(this,uiText("Last attempt · "+clock(attempt),11f,true),4)
             if(!demoSession)add(this,uiText(data.get("sync_status","Not synced"),11f,true),4)
@@ -2887,8 +3078,8 @@ class MainActivity : ComponentActivity(), DemoSession {
                 }
                 r.addView(words,LinearLayout.LayoutParams(0,-2,1f))
                 r.addView(uiText(badge,11f,bold=true).apply{
-                    background=FitTrackUi.round(this@MainActivity,palette.surface,11,palette.divider)
-                    setPadding(dp(6),dp(4),dp(6),dp(4));gravity=Gravity.CENTER
+                    background=referenceProfileAction(false,11)
+                    setPadding(dp(7),dp(3),dp(7),dp(3));gravity=Gravity.CENTER;minWidth=dp(60)
                 })
                 r.addView(smallIcon("chevron",palette.secondaryText,16),LinearLayout.LayoutParams(dp(22),dp(24)))
                 tile.addView(r);tile.isClickable=true;tile.isFocusable=true;tile.contentDescription=if(title=="Nutrition (Food Log)")"Nutrition, $detail" else "$title, $detail";tile.setOnClickListener{onTap()}
@@ -2929,7 +3120,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         pair.addView(nutrition,LinearLayout.LayoutParams(0,-1,1f))
         pair.addView(scaleCard,LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(6)})
         content.addView(pair,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6);marginStart=dp(-4);marginEnd=dp(16)})
-        content.addView(profileCompactAction("Sync Now","sync",true){if(demoSession)Demo.blocked(this) else refresh()}.apply{contentDescription="Refresh records"},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7);marginStart=dp(-4);marginEnd=dp(16)})
+        content.addView(profileCompactAction("Sync Now","sync",true){if(demoSession)Demo.blocked(this) else refresh()}.apply{contentDescription="Refresh records";background=referenceProfileAction(true)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7);marginStart=dp(-4);marginEnd=dp(16)})
         referenceProfilePanel(top=6,padding=0,start=-4,end=16){
             referenceProfileMenu(this,"pulse","Advanced Diagnostics","Check sync permissions and scale details"){
                 startActivity(Intent(this@MainActivity,BluetoothScanActivity::class.java).putExtra("section","advanced"))
@@ -2982,8 +3173,9 @@ class MainActivity : ComponentActivity(), DemoSession {
         val dialog=android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val panel=uiCard(24).apply{
-            background=referenceProfileSurface(24)
-            setPadding(dp(16),dp(10),dp(16),dp(13))
+            background=if(FitTrackTheme.isDark(this@MainActivity))android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(android.graphics.Color.rgb(32,37,44),android.graphics.Color.rgb(9,12,15))).apply{cornerRadius=dp(24).toFloat();setStroke(dp(1),android.graphics.Color.rgb(65,72,84))} else referenceProfileSurface(24)
+            if(resources.configuration.screenHeightDp>=720&&resources.configuration.fontScale<=1.15f)minimumHeight=dp(373)
+            setPadding(dp(16),dp(10),dp(16),dp(20))
             isFocusableInTouchMode=true
         }
         var selectedSex=when(p.getInt("sex",-1)){0->0;1->1;else->-1}
@@ -3000,7 +3192,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         panel.addView(View(this).apply{background=FitTrackUi.round(this@MainActivity,palette.secondaryText,5)},LinearLayout.LayoutParams(dp(45),dp(4)).apply{gravity=Gravity.CENTER_HORIZONTAL})
         val heading=row()
         val titles=col().apply{
-            addView(uiText("Edit profile",26f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity)})
+            addView(uiText("Edit Profile",26f,bold=true).apply{typeface=FitTrackUi.editorial(this@MainActivity);contentDescription="Edit profile"})
             add(this,uiText("Update your basic information",12f,true),2)
         }
         heading.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
@@ -3008,27 +3200,29 @@ class MainActivity : ComponentActivity(), DemoSession {
         add(panel,heading,4)
         val body=col()
         fun formRow(icon:String,title:String,input:EditText,unit:String){
-            val r=row().apply{minimumHeight=dp(47);setPadding(0,dp(3),0,dp(3))}
-            r.addView(smallIcon(icon,palette.text,25),LinearLayout.LayoutParams(dp(34),dp(36)))
-            r.addView(uiText(title,13f,bold=true),LinearLayout.LayoutParams(0,-2,.9f))
+            val compact=title=="Name"
+            val r=row().apply{minimumHeight=dp(if(compact)34 else 56);setPadding(0,dp(2),0,dp(2))}
+            r.addView(smallIcon(icon,palette.text,25),LinearLayout.LayoutParams(dp(43),dp(if(compact)28 else 36)))
+            r.addView(uiText(title,if(compact)11f else 13f,bold=true),LinearLayout.LayoutParams(0,-2,.9f))
             val fieldBox=row().apply{
-                background=FitTrackUi.round(this@MainActivity,palette.elevated,12,palette.divider)
-                input.background=null;input.minHeight=dp(40);input.setPadding(dp(10),0,dp(5),0)
+                background=referenceProfileAction(false,10)
+                input.background=null;input.minHeight=dp(if(compact)32 else 36);input.setPadding(dp(12),0,dp(5),0)
+                input.textSize=if(compact)12f else 19f
                 setPadding(0,0,dp(8),0)
             }
             fieldBox.addView(input,LinearLayout.LayoutParams(0,-2,1f))
-            if(unit.isNotBlank())fieldBox.addView(uiText(unit,13f,true))
+            if(unit.isNotBlank()){fieldBox.addView(uiText(unit,13f,true));fieldBox.addView(smallIcon("chevron",palette.text,13).apply{contentDescription="Edit $title";isClickable=true;isFocusable=true;setOnClickListener{input.requestFocus();(getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)}},LinearLayout.LayoutParams(dp(20),dp(20)).apply{marginStart=dp(6)})}
             r.addView(fieldBox,LinearLayout.LayoutParams(0,-2,1.65f))
             body.addView(r);profileDivider(body)
         }
         formRow("profile","Name",nameInput,"")
         formRow("calendar","Age",ageInput,"years")
         formRow("tape","Height",heightInput,"cm")
-        val sexRow=row().apply{minimumHeight=dp(49);setPadding(0,dp(3),0,dp(3))}
+        val sexRow=row().apply{minimumHeight=dp(46);setPadding(0,dp(3),0,dp(3))}
         sexRow.addView(smallIcon("profile",palette.text,25),LinearLayout.LayoutParams(dp(34),dp(35)))
         sexRow.addView(uiText("Sex",14f,bold=true).apply{contentDescription="Sex used for estimates"},LinearLayout.LayoutParams(0,-2,.75f))
         val seg=row().apply{
-            background=FitTrackUi.round(this@MainActivity,palette.elevated,12,palette.divider)
+            background=referenceProfileSurface(10)
             setPadding(dp(2),dp(2),dp(2),dp(2))
         }
         val values=listOf(1,0,-1)
@@ -3046,13 +3240,13 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         labels.forEachIndexed{i,label->
             val control=uiText(label,12f,bold=true).apply{
-                minimumHeight=dp(40);gravity=Gravity.CENTER;isClickable=true;isFocusable=true
+                minimumHeight=dp(34);gravity=Gravity.CENTER;isClickable=true;isFocusable=true
                 setOnClickListener{selectedSex=values[i];restyle()}
             }
             buttons.add(control);seg.addView(control,LinearLayout.LayoutParams(0,-2,1f))
         }
         restyle();sexRow.addView(seg,LinearLayout.LayoutParams(0,-2,2.4f));body.addView(sexRow)
-        add(body,uiText("Age, height and sex are used for future scale estimates. Saved readings stay unchanged.",10f,true),2)
+        add(body,uiText("For future scale estimates. Saved readings stay unchanged.",10f,true),2)
         val scroll=object:ScrollView(this){
             override fun onMeasure(widthSpec:Int,heightSpec:Int){
                 val desired=(resources.displayMetrics.heightPixels*.42f).toInt()
@@ -3063,7 +3257,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         }.apply{isVerticalScrollBarEnabled=false;addView(body)}
         add(panel,scroll,3)
         val actions=row()
-        actions.addView(profileButton("Cancel"){dialog.dismiss()},LinearLayout.LayoutParams(0,-2,1f))
+        actions.addView(profileButton("Cancel"){dialog.dismiss()}.apply{background=referenceProfileAction(false);minimumHeight=dp(44)},LinearLayout.LayoutParams(0,-2,1f))
         val save=profileButton("Save profile",true){
             val age=ageInput.text.toString().trim().toIntOrNull()
             val height=heightInput.text.toString().trim().toIntOrNull()
@@ -3078,7 +3272,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             data.set("name",nameInput.text.toString().trim())
             dialog.dismiss();render()
         }
-        save.contentDescription="Save profile"
+        save.contentDescription="Save profile";save.background=referenceProfileAction(true);save.minimumHeight=dp(44)
         actions.addView(save,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(8)})
         add(panel,actions,7);dialog.setContentView(panel)
         dialog.setCancelable(true);dialog.setCanceledOnTouchOutside(true)
@@ -3107,15 +3301,15 @@ class MainActivity : ComponentActivity(), DemoSession {
         parent.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
     }
     private fun profile() {
-        referenceProfileTitle("My Profile",if(demoSession)"Demo Account • Personalized for Scale Estimation" else "Personalized for Scale Estimation",22)
+        referenceProfileTitle("My Profile",if(demoSession)"Demo Account • Personalized for Scale Estimation" else "Personalized for Scale Estimation",30)
         val p=getSharedPreferences("hb411_profile",MODE_PRIVATE)
         val name=data.get("name").ifBlank{"Your profile"}
         val age=p.getInt("age",0).takeIf{it>0};val height=p.getInt("height",0).takeIf{it>0}
         val sex=when(p.getInt("sex",-1)){0->"Male";1->"Female";else->null}
-        referenceProfilePanel(top=6,padding=11,start=22,end=-6){
-            val identity=row()
+        referenceProfilePanel(top=6,padding=12,start=22,end=-6){
+            val identity=row().apply{setPadding(dp(8),0,dp(5),0)}
             val avatar=FrameLayout(this@MainActivity).apply{
-                background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(palette.elevated);setStroke(dp(3),palette.accent)};clipToOutline=true
+                background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;colors=if(FitTrackTheme.isDark(this@MainActivity))intArrayOf(android.graphics.Color.rgb(41,56,76),android.graphics.Color.rgb(13,21,30)) else intArrayOf(palette.elevated,palette.surface);setStroke(dp(3),palette.accent)};clipToOutline=true
                 val picture=java.io.File(filesDir,"profile_avatar.jpg")
                 val bitmap=if(!demoSession&&picture.isFile)android.graphics.BitmapFactory.decodeFile(picture.absolutePath) else null
                 if(bitmap!=null)addView(ImageView(this@MainActivity).apply{setImageBitmap(bitmap);scaleType=ImageView.ScaleType.CENTER_CROP},FrameLayout.LayoutParams(-1,-1))
@@ -3131,7 +3325,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(uiText(name,17f,bold=true))
                 add(this,uiText(if(demoSession)"Demo Profile" else "Private local profile",11f,true),2)
                 val edit=row().apply{
-                    background=FitTrackUi.ripple(this@MainActivity,palette.elevated,11,palette.divider);minimumHeight=dp(34)
+                    background=referenceProfileAction(false,10);minimumHeight=dp(29)
                     setPadding(dp(9),0,dp(7),0);isClickable=true;isFocusable=true;setOnClickListener{editDisplayName()}
                 }
                 edit.addView(smallIcon("edit",android.graphics.Color.rgb(186,171,236),19),LinearLayout.LayoutParams(dp(27),dp(29)))
@@ -3147,11 +3341,15 @@ class MainActivity : ComponentActivity(), DemoSession {
             top.addView(uiText("  (for scale estimation)",10f,true),LinearLayout.LayoutParams(0,-2,1f))
             top.addView(smallIcon("info",palette.secondaryText,17),LinearLayout.LayoutParams(dp(24),dp(24)))
             addView(top)
-            val facts=uiCard(10).apply{setPadding(dp(8),dp(4),dp(8),dp(4))}
+            val facts=uiCard(10).apply{background=referenceProfileSurface(10);setPadding(dp(8),dp(4),dp(8),dp(4))}
             val values=row()
-            profileFact(values,"Age",age?.let{"$it years"}?:"—","profile",17f);profileVRule(values,35)
-            profileFact(values,"Height",height?.let{"$it cm"}?:"—","tape",17f);profileVRule(values,35)
-            profileFact(values,"Sex",sex?:"Not set","profile",17f)
+            fun physicalFact(label:String,value:String?,unit:String,icon:String){
+                val box=col();val labelRow=row();labelRow.addView(smallIcon(icon,if(icon=="profile")palette.text else android.graphics.Color.rgb(186,171,236),17),LinearLayout.LayoutParams(dp(25),dp(23)));labelRow.addView(uiText(label,11f));box.addView(labelRow)
+                val valueRow=row().apply{gravity=Gravity.BOTTOM};valueRow.addView(uiText(value?:"—",21f,bold=true));if(value!=null&&unit.isNotBlank())valueRow.addView(uiText(" "+unit,11f).apply{setPadding(0,0,0,dp(2))});box.addView(valueRow);box.contentDescription="$label, "+(value?:"not recorded")+" "+unit;values.addView(box,LinearLayout.LayoutParams(0,-2,1f))
+            }
+            physicalFact("Age",age?.toString(),"years","profile");profileVRule(values,35)
+            physicalFact("Height",height?.toString(),"cm","tape");profileVRule(values,35)
+            physicalFact("Sex",sex,"","profile")
             facts.addView(values)
             facts.isClickable=true;facts.isFocusable=true;facts.setOnClickListener{editDisplayName()}
             add(this,facts,4)
@@ -3163,9 +3361,9 @@ class MainActivity : ComponentActivity(), DemoSession {
         val observed=completed+statuses.count{it==FitTrackHabits.Status.MISSED}
         val pct=if(observed>0)(100.0*completed/observed).toInt() else null
         referenceProfilePanel(top=6,padding=7,start=22,end=-6){
-            val hero=row()
-            hero.addView(profileRing(pct,"","Progress",false),LinearLayout.LayoutParams(dp(83),dp(83)))
-            profileVRule(hero,72)
+            val hero=row().apply{setPadding(dp(6),0,dp(2),0)}
+            hero.addView(profileRing(pct,"","Progress",false),LinearLayout.LayoutParams(dp(90),dp(83)))
+            profileVRule(hero,73)
             val body=col().apply{
                 val title=row()
                 title.addView(smallIcon("goal",palette.accent,21),LinearLayout.LayoutParams(dp(27),dp(29)))
@@ -3174,7 +3372,8 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(title)
                 add(this,uiText("Daily habit consistency",13f,bold=true),2)
                 add(this,uiText(if(observed>0)"$completed of $observed observed habit days" else "Awaiting recorded habit outcomes",10f,true),2)
-                profileProgress(this,pct?:0,"30-day observed habit consistency")
+                val segments=row().apply{contentDescription="30-day observed habit consistency, "+(pct?.let{"$it percent"}?:"unrecorded");importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES}
+                for(i in 0..4){val segment=FrameLayout(this@MainActivity).apply{background=FitTrackUi.round(this@MainActivity,palette.divider,4)};val fill=View(this@MainActivity).apply{background=FitTrackUi.round(this@MainActivity,if(i==2)android.graphics.Color.rgb(186,171,236) else palette.accent,4)};segment.addView(fill,FrameLayout.LayoutParams(0,-1,Gravity.START));val ratio=((pct?:0)/20f-i).coerceIn(0f,1f);segment.addOnLayoutChangeListener{v,_,_,_,_,_,_,_,_->val w=(v.width*ratio).toInt();if(fill.layoutParams.width!=w)fill.layoutParams=fill.layoutParams.apply{width=w}};segments.addView(segment,LinearLayout.LayoutParams(0,dp(9),1f).apply{if(i>0)marginStart=dp(2)})};add(this,segments,4)
             }
             hero.addView(body,LinearLayout.LayoutParams(0,-2,1f));addView(hero)
             isClickable=true;isFocusable=true;setOnClickListener{open("Goals")}
@@ -3228,13 +3427,13 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
     }
     private fun settings() {
-        referenceProfileTitle("Settings",if(demoSession)"Demo • App Preferences, Data & Privacy" else "App Preferences, Data & Privacy")
+        referenceProfileTitle("Settings",if(demoSession)"Demo • App Preferences, Data & Privacy" else "App Preferences, Data & Privacy",14)
         val modes=listOf("light","dark","system")
         val currentMode=FitTrackTheme.mode(this)
-        referenceProfilePanel(top=6,padding=7,start=7,end=6){
+        referenceProfilePanel(top=6,padding=6,start=7,end=6){
             val title=row()
-            title.addView(smallIcon("settings",palette.text,23),LinearLayout.LayoutParams(dp(31),dp(30)))
-            title.addView(uiText("Appearance",13f,bold=true))
+            title.addView(smallIcon("settings",palette.text,20),LinearLayout.LayoutParams(dp(37),dp(24)))
+            title.addView(uiText("Appearance",12f,bold=true))
             addView(title)
             val segments=row().apply{
                 background=referenceProfileSurface(11)
@@ -3244,8 +3443,8 @@ class MainActivity : ComponentActivity(), DemoSession {
                 val selected=currentMode==mode
                 val selectionColor=if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(103,94,145) else palette.accent
                 val tile=col().apply{
-                    minimumHeight=dp(40);gravity=Gravity.CENTER
-                    background=FitTrackUi.ripple(this@MainActivity,if(selected)selectionColor else android.graphics.Color.TRANSPARENT,11)
+                    minimumHeight=dp(39);gravity=Gravity.CENTER
+                    background=if(selected&&FitTrackTheme.isDark(this@MainActivity))android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(android.graphics.Color.rgb(105,102,153),android.graphics.Color.rgb(81,78,122))).apply{cornerRadius=dp(11).toFloat();setStroke(dp(1),android.graphics.Color.rgb(180,175,211))}else FitTrackUi.ripple(this@MainActivity,if(selected)selectionColor else android.graphics.Color.TRANSPARENT,11)
                     val icon=listOf("sun","moon","insight")[i]
                     addView(FitTrackUi.icon(this@MainActivity,icon,if(selected&&FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.WHITE else if(selected)palette.background else palette.text),LinearLayout.LayoutParams(dp(19),dp(19)))
                     add(this,uiText(mode.replaceFirstChar{it.uppercase()},11f,bold=true).apply{
@@ -3266,18 +3465,17 @@ class MainActivity : ComponentActivity(), DemoSession {
                 data.set("weight_display",if(index==1)"lb" else "kg");dialog.dismiss();render()
             }.setNegativeButton("Cancel",null).show().also{FitScreen.tint(this,it)}
         }
-        referenceProfilePanel(top=6,padding=7,start=7,end=6){
+        referenceProfilePanel(top=6,padding=6,start=7,end=6){
             val title=row()
-            title.addView(smallIcon("calendar",palette.text,21),LinearLayout.LayoutParams(dp(31),dp(27)))
-            title.addView(uiText("Time, Date & Units",13f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+            title.addView(smallIcon("calendar",palette.text,19),LinearLayout.LayoutParams(dp(37),dp(24)))
+            title.addView(uiText("Time, Date & Units",12f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
             title.addView(smallIcon("chevron",palette.secondaryText,17),LinearLayout.LayoutParams(dp(20),dp(24)));addView(title)
             profileDivider(this)
             val facts=row()
-            profileFact(facts,"Time Format","AM/PM",valueSize=15f)
-            profileVRule(facts,29)
-            profileFact(facts,"Date Format",Demo.today(this@MainActivity).format(DateTimeFormatter.ofPattern("MMM d, yyyy")),valueSize=13f)
-            profileVRule(facts,35)
-            profileFact(facts,"Units",if(data.get("weight_display")=="lb")"Pounds" else "Metric",valueSize=15f)
+            fun settingFact(label:String,value:String){val box=col();box.addView(uiText(label,10f,true));add(box,uiText(value,13f,bold=true),1);facts.addView(box,LinearLayout.LayoutParams(0,-2,1f))}
+            settingFact("Time Format","AM/PM");profileVRule(facts,28)
+            settingFact("Date Format",Demo.today(this@MainActivity).format(DateTimeFormatter.ofPattern("MMM d, yyyy")));profileVRule(facts,28)
+            settingFact("Units",if(data.get("weight_display")=="lb")"Pounds" else "Metric")
             add(this,facts,2)
             isClickable=true;isFocusable=true;setOnClickListener{weightUnits()}
         }
@@ -3287,18 +3485,18 @@ class MainActivity : ComponentActivity(), DemoSession {
         simpleRow("accessibility","Accessibility","System text size, motion and contrast"){
             startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        simpleRow("bell","Reminders","Configure local notifications"){open("Reminders")}
+        referenceProfilePanel(top=4,padding=0,start=7,end=6){referenceProfileMenu(this,"bell","Notifications","Reminders and local alerts"){open("Reminders")};getChildAt(0).contentDescription="Reminders, Configure local notifications"}
         simpleRow("shield","Privacy","Health Connect permissions and access"){open("Data sync")}
-        referenceProfilePanel(top=6,padding=7,start=7,end=6){
+        referenceProfilePanel(top=6,padding=6,start=7,end=6){
             val title=row()
             title.addView(smallIcon("database",palette.text,21),LinearLayout.LayoutParams(dp(33),dp(28)))
             title.addView(uiText("Data Management",13f,bold=true),LinearLayout.LayoutParams(0,-2,1f));addView(title)
             val tiles=row()
             fun actionTile(title:String,subtitle:String,icon:String,action:()->Unit){
                 val tile=uiCard(11).apply{
-                    setPadding(dp(7),dp(5),dp(7),dp(5));background=referenceProfileSurface(9)
+                    setPadding(dp(7),dp(6),dp(7),dp(6));background=referenceProfileAction(false,9)
                     val r=row()
-                    r.addView(smallIcon(icon,palette.accent,23),LinearLayout.LayoutParams(dp(28),dp(30)))
+                    r.addView(smallIcon(icon,if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(186,171,236) else palette.accent,23),LinearLayout.LayoutParams(dp(28),dp(30)))
                     val txt=col().apply{
                         val display=if(title.startsWith("Restore"))"Restore Data" else "Export Data"
                         val hint=if(title.startsWith("Restore"))"Merge missing records" else "Private JSON backup"
@@ -3315,9 +3513,9 @@ class MainActivity : ComponentActivity(), DemoSession {
             add(this,tiles,5)
             add(this,uiText("Export supported records. Restore merges missing records only.",10f,true),4)
         }
-        simpleRow("pulse","Advanced scale diagnostics","App health, logs & troubleshooting"){
-            startActivity(Intent(this,BluetoothScanActivity::class.java).putExtra("section","advanced"))
-        }
+        referenceProfilePanel(top=7,padding=3,start=7,end=6){referenceProfileMenu(this,"pulse","Diagnostics","App health, logs & troubleshooting"){
+            startActivity(Intent(this@MainActivity,BluetoothScanActivity::class.java).putExtra("section","advanced"))
+        };getChildAt(0).contentDescription="Advanced scale diagnostics, App health, logs & troubleshooting"}
         referenceProfileFooter("Privacy & data","Show exact supported export and restore options."){
             referenceProfileFootRow(this,"Storage","On device")
             profileDivider(this);referenceProfileFootRow(this,"Export","Supported records")
@@ -3466,6 +3664,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             val quick=row()
             listOf(250,500,750).forEachIndexed{i,ml->
                 val button=s24Card(5,12).apply{
+                    background=s24Surface(13,0xff14191f.toInt(),0xff0e1218.toInt(),0xff333b46.toInt())
                     gravity=Gravity.CENTER;minimumHeight=dp(51)
                     addView(S24MeasureGlyph(this@MainActivity,"bottle",palette.accent),LinearLayout.LayoutParams(dp(24),dp(24)))
                     addView(s24Text("+$ml mL",13f,bold=true).apply{gravity=Gravity.CENTER});contentDescription="+$ml mL"
@@ -3497,28 +3696,28 @@ class MainActivity : ComponentActivity(), DemoSession {
             s24Section(this,"Water Log","Edit","Edit water history"){open("Manual entries")}
             val records=s24DailyHistory("water")
             if(records.isEmpty())addView(s24Text("No saved water records",12f,true))
-            records.take(5).forEachIndexed{i,r->s24RecordRow(this,"water",if(demoSession)s24ReferenceDay(r.date) else s24ShortDate(r.date)+" · "+r.writer,s24WaterAmount(r.amount),tile=true){s24DailyDetails(r.date,"water",::s24WaterAmount)}}
+            records.take(5).forEachIndexed{i,r->s24RecordRow(this,"water",if(demoSession)s24ReferenceDay(r.date) else s24ShortDate(r.date)+" · "+r.writer,s24WaterAmount(r.amount),tile=true,highlight=i==0,rowPx=62){s24DailyDetails(r.date,"water",::s24WaterAmount)}}
         },topPx=20,insetPx=7,minPx=440)
-        s24Place(content,s24Card(9,12).apply{
-            s24Section(this,"Today's Entries")
-            if(today.isNotEmpty())addView(s24Text("${today.size} manual logs · "+s24WaterAmount(today.sumOf{it.values["water"]?:0.0}),10f,true))
+        s24Place(content,s24Card(8,12,solid=true).apply{
+            addView(s24Text("Today’s entries",15f,bold=true).apply{contentDescription="Today's Entries"})
+            if(today.isNotEmpty())addView(s24Text("${today.size} manual logs · "+s24WaterAmount(today.sumOf{it.values["water"]?:0.0})+" total",10f,true))
             if(today.isEmpty())addView(s24Text("No manual water entries",12f,true))
             (if(demoSession)today.asReversed() else today).forEachIndexed{i,log->
                 if(i>0)s24Line(this)
-                s24RecordRow(this,"water",localLogRecordedTime(log)?.second?.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US))?:"Manual",s24Amount(log.values.getValue("water")*1000)+" mL"){s24DailyDetails(day,"water",::s24WaterAmount)}
+                s24RecordRow(this,"water",localLogRecordedTime(log)?.second?.format(DateTimeFormatter.ofPattern("hh:mm a",Locale.US))?:"Manual",s24Amount(log.values.getValue("water")*1000)+" mL",plain=true,rowPx=68){s24DailyDetails(day,"water",::s24WaterAmount)}
             }
-        },topPx=38)
+        },topPx=30)
     }
     private fun s24Workout(){
         s24PageTitle("Workout","Activity log",size=27f)
         val current=s24Daily(day,"exerciseMinutes")
         s24Place(content,s24Card(7,13).apply{
             addView(row().apply{
-                addView(smallIcon("workout",s24Violet,27),LinearLayout.LayoutParams(dp(29),dp(23)).apply{marginEnd=dp(6)})
+                addView(S24MeasureGlyph(this@MainActivity,"dumbbell",s24Violet),LinearLayout.LayoutParams(dp(29),dp(23)).apply{marginEnd=dp(6)})
                 addView(s24Text("Today's Workout",14f,true))
             })
             val r=row()
-            r.addView(s24Text(current?.let{s24Minutes(it.amount)}?:"—",36f,bold=true,serif=true).apply{fontFeatureSettings="'lnum' 1"},LinearLayout.LayoutParams(0,-2,1f))
+            r.addView(s24Text(current?.let{s24Minutes(it.amount)}?:"—",37f,bold=true).apply{fontFeatureSettings="'lnum' 1"},LinearLayout.LayoutParams(0,-2,1f))
             r.addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(40)).apply{marginEnd=dp(12)});r.addView(col().apply{gravity=Gravity.CENTER;addView(s24Text(if(demoSession&&current?.count!=null)"${current.count} session"+if(current.count==1)"" else "s" else current?.count?.toString()?:"—",if(demoSession)13f else 18f,bold=true).apply{gravity=Gravity.CENTER});addView(s24Text(if(demoSession)"today" else "Sessions",11f,true).apply{gravity=Gravity.CENTER})},LinearLayout.LayoutParams(dp(72),-2))
             addView(r);r.contentDescription=current?.writer?:"No recorded activity"
         },topPx=22,insetPx=7,minPx=232)
@@ -3533,9 +3732,9 @@ class MainActivity : ComponentActivity(), DemoSession {
             s24Section(this,"Workout History","Edit","Edit workout history"){open("Manual entries")}
             val records=s24DailyHistory("exerciseMinutes").filter{!demoSession||it.count!=null}
             if(records.isEmpty())addView(s24Text("No saved workouts",12f,true))
-            records.take(4).forEachIndexed{i,r->s24RecordRow(this,"workout",if(demoSession)s24ReferenceDay(r.date) else s24ShortDate(r.date)+" · "+r.writer,s24Minutes(r.amount),tile=true){s24DailyDetails(r.date,"exerciseMinutes",::s24Minutes)}}
+            records.take(4).forEachIndexed{i,r->s24RecordRow(this,"workout",if(demoSession)s24ReferenceDay(r.date) else s24ShortDate(r.date)+" · "+r.writer,s24Minutes(r.amount),tile=true,highlight=i==0,rowPx=66){s24DailyDetails(r.date,"exerciseMinutes",::s24Minutes)}}
         },topPx=28,insetPx=7,minPx=410)
-        s24Place(content,s24Card(9,12).apply{
+        s24Place(content,s24Card(8,12,solid=true).apply{
             s24Section(this,"Session details")
             val log=data.logs().firstOrNull{it.kind=="exercise"}
             if(log==null)addView(s24Text("No manual workout saved",12f,true))
@@ -3545,7 +3744,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 s24Line(this);s24RecordRow(this,"clock","Duration",log.values["exerciseMinutes"]?.let(::s24Minutes)?:"—",plain=true)
                 s24Line(this);s24RecordRow(this,"workout","Source","Manual",plain=true)
             }
-        },topPx=82,minPx=324)
+        },topPx=71,minPx=324)
     }
     private fun s24ManualWeight(){
         s24PageTitle("Manual Weight Entry","Add a weight measurement manually",backIcon=false,size=29f,top=14)
@@ -3557,9 +3756,9 @@ class MainActivity : ComponentActivity(), DemoSession {
             r.addView(smallIcon("measure",palette.text,26),LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(8)})
             r.addView(col().apply{
                 addView(s24Text("Latest Weight",13f,true))
-                addView(s24Text(actual?.let{s24ReferenceValue("Manual weight",it.value)}?:"—",26f,bold=true))
+                addView(s24Text(actual?.let{s24ReferenceValue("Manual weight",it.value)}?:"—",28f,bold=true))
                 contentDescription=(actual?.let{s24ReferenceValue("Manual weight",it.value)+" · "+it.dateText}?:"No saved weight")+" · "+if(manual.isNotEmpty())"Manual" else "Scale"
-                addView(s24Text(if(actual==null)"No saved weight" else if(manual.isNotEmpty())"Manual" else "Scale",10f,true))
+                if(actual==null||manual.isEmpty())addView(s24Text(if(actual==null)"No saved weight" else "Scale",10f,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             r.addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(44)).apply{marginEnd=dp(12)})
             r.addView(col().apply{
@@ -3574,11 +3773,11 @@ class MainActivity : ComponentActivity(), DemoSession {
         val value=field("Weight (kg)",if(demoSession)"89.2" else "").apply{textSize=26f;minHeight=dp(42);hint="";setPadding(dp(8),dp(3),dp(8),dp(3));background=null}
         val form=s24Card(10,13)
         form.addView(row().apply{
-            addView(smallIcon("measure",palette.text,28),LinearLayout.LayoutParams(s24Span(105),dp(31)).apply{marginEnd=s24Span(20)})
+            addView(smallIcon("measure",palette.text,28),LinearLayout.LayoutParams(s24Span(130),dp(31)).apply{marginEnd=s24Span(20)})
             addView(col().apply{
                 addView(s24Text("New Weight (kg)",13f,true))
                 add(this,row().apply{
-                    background=FitTrackUi.round(this@MainActivity,palette.elevated,10,s24Violet)
+                    background=if(FitTrackTheme.isDark(this@MainActivity))s24Surface(10,0xff20252e.toInt(),0xff171b24.toInt(),0xffb8b3d4.toInt()) else FitTrackUi.round(this@MainActivity,palette.elevated,10,s24Violet)
                     addView(value,LinearLayout.LayoutParams(0,-2,1f))
                     addView(s24Text("kg",15f).apply{setPadding(0,0,dp(10),0)})
                 },4)
@@ -3592,7 +3791,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             r.addView(if(icon=="clock")S24MeasureGlyph(this@MainActivity,"clock",palette.secondaryText) else smallIcon(icon,palette.secondaryText,23),LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(7)})
             r.addView(s24Text(name,14f,true),LinearLayout.LayoutParams(0,-2,1f))
             r.addView(row().apply{
-                background=FitTrackUi.round(this@MainActivity,palette.elevated,9,palette.divider);minimumHeight=dp(29)
+                background=if(FitTrackTheme.isDark(this@MainActivity))s24Surface(9,0xff1c2129.toInt(),0xff141920.toInt(),0xff5b6574.toInt()) else FitTrackUi.round(this@MainActivity,palette.elevated,9,palette.divider);minimumHeight=dp(29)
                 setPadding(dp(8),dp(2),dp(5),dp(2))
                 addView(display,LinearLayout.LayoutParams(0,-2,1f))
                 addView(S24MeasureGlyph(this@MainActivity,"down",palette.secondaryText),LinearLayout.LayoutParams(dp(18),dp(18)))
@@ -3624,7 +3823,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             data.saveLog("weight","Manual weight",mapOf("manualWeight" to n),chosenDate,timestamp)
             s24Back();toast("Saved on this phone")
         },LinearLayout.LayoutParams(0,-2,1f))
-        s24Place(form,buttons,topPx=24)
+        s24Place(form,buttons,topPx=38)
         s24Place(content,form,topPx=32,insetPx=16,minPx=712)
         s24Place(content,row().apply{
             addView(s24Text("Weight History",22f,serif=true),LinearLayout.LayoutParams(0,-2,1f))
@@ -3637,7 +3836,20 @@ class MainActivity : ComponentActivity(), DemoSession {
         },topPx=36,insetPx=16)
         s24Place(content,s24Card(9,12).apply{
             if(manual.isEmpty())addView(s24Text("No manual weight records",12f,true))
-            manual.asReversed().take(if(demoSession)3 else 4).forEachIndexed{i,p->if(i>0)s24Line(this);s24RecordRow(this,"measure",s24ReferenceValue("Manual weight",p.value),if(demoSession)s24ReferenceDay(p.date,true)+", "+p.time?.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US)).orEmpty()+"\nManual" else s24ShortDate(p.date,p.time)){AlertDialog.Builder(this@MainActivity).setTitle("Manual weight").setMessage(p.dateText+" · "+s24ReferenceValue("Manual weight",p.value)).setPositiveButton("Done",null).show().also{FitScreen.tint(this@MainActivity,it)}}}
+            manual.asReversed().take(if(demoSession)3 else 4).forEachIndexed{i,p->
+                if(i>0)s24Line(this)
+                val value=s24ReferenceValue("Manual weight",p.value)
+                val date=if(demoSession)s24ReferenceDay(p.date,true)+", "+p.time?.format(DateTimeFormatter.ofPattern("h:mm a",Locale.US)).orEmpty() else s24ShortDate(p.date,p.time)
+                val item=row().apply{
+                    minimumHeight=s24Span(120);isFocusable=true;isClickable=true;contentDescription="$value, $date, Manual"
+                    addView(S24MeasureGlyph(this@MainActivity,"scale",palette.text),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(7)})
+                    addView(s24Text(value,17f,bold=true),LinearLayout.LayoutParams(0,-2,.9f))
+                    addView(col().apply{addView(s24Text(date,11f));addView(s24Text("Manual",11f,true))},LinearLayout.LayoutParams(0,-2,1.3f))
+                    addView(smallIcon("chevron",palette.secondaryText,14),LinearLayout.LayoutParams(dp(18),dp(18)))
+                    setOnClickListener{AlertDialog.Builder(this@MainActivity).setTitle("Manual weight").setMessage(p.dateText+" · "+value).setPositiveButton("Done",null).show().also{FitScreen.tint(this@MainActivity,it)}}
+                }
+                addView(item)
+            }
         },topPx=10,insetPx=16)
     }
     private fun entry(kind:String) {

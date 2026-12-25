@@ -98,7 +98,7 @@ internal class S24ActivityBars(
         p.pathEffect=null
         val step=(right-left)/values.size
         val bar=step*.68f
-        val violet=if(Color.red(palette.background)<100)Color.rgb(155,144,211) else Color.rgb(130,111,184)
+        val violet=if(Color.red(palette.background)<100)Color.rgb(148,137,187) else Color.rgb(130,111,184)
         values.forEachIndexed{i,(date,value)->
             val x=left+step*(i+.5f);val color=if(date==selectedDate)palette.accent else violet
             if(value!=null){
@@ -140,6 +140,9 @@ internal class S24MeasureGlyph(context:Context,private val name:String,tint:Int)
             "bottle"->{c.drawRoundRect(7f,7f,17f,22f,2f,2f,p);c.drawRoundRect(9f,2f,15f,7f,1f,1f,p);line(8f,10f,16f,10f)}
             "arrow"->{line(3f,12f,21f,12f);line(14f,5f,21f,12f);line(14f,19f,21f,12f)}
             "down"->{line(5f,9f,12f,16f);line(12f,16f,19f,9f)}
+            "scale"->{c.drawRoundRect(3f,3f,21f,21f,4f,4f,p);c.drawRoundRect(9f,5f,15f,9f,2f,2f,p);line(12f,6f,12f,7f)}
+            "checkring"->{c.drawCircle(12f,12f,9f,p);line(7f,12f,10.5f,15.5f);line(10.5f,15.5f,17f,8f)}
+            "dumbbell"->{c.drawRoundRect(2f,8f,5f,16f,1f,1f,p);c.drawRoundRect(5f,5f,8f,19f,1f,1f,p);c.drawRoundRect(16f,5f,19f,19f,1f,1f,p);c.drawRoundRect(19f,8f,22f,16f,1f,1f,p);line(8f,11f,16f,11f);line(8f,13f,16f,13f)}
             "clock"->{c.drawCircle(12f,12f,9f,p);line(12f,6f,12f,12f);line(12f,12f,16f,14f)}
             "layers"->{val a=Path().apply{moveTo(3f,8f);lineTo(12f,3f);lineTo(21f,8f);lineTo(12f,13f);close()};c.drawPath(a,p);val b=Path().apply{moveTo(3f,13f);lineTo(12f,18f);lineTo(21f,13f)};c.drawPath(b,p)}
         }

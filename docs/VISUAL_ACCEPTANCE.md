@@ -30,10 +30,10 @@ use real supported values, and missing data must remain missing.
   App mask total cannot exceed 2%; all system-bars-only metrics remain visible
   when dynamic masks are used. Missing reference, screenshot or hierarchy is a failure.
 
-## Fixed gate
+## Owner-approved visual gate
 
 Each screen must pass all four thresholds: mean absolute RGB difference ≤2.5
-on the 0–255 scale; same-coordinate pixels with any channel delta >16 ≤1%;
+on the 0–255 scale; same-coordinate pixels with any channel delta >16 ≤5%;
 unmatched gradient-edge pixels within a 2px contour tolerance ≤3%; worst
 180×180 app tile changed fraction ≤12%. This detects both app-wide differences
 and local layout/type/edge differences. The pixel metric has no spatial
@@ -41,7 +41,7 @@ tolerance; the separate contour metric is not OCR or proof of a font family.
 These limits deliberately fail large visual divergences. On the supplied
 24 pairs of original PNG versus published WebP only, measured maxima were
 MAE 1.387, changed pixels 0.4416%, unmatched edge 2.0693%, worst tile 2.827%;
-encoding noise alone passes. Threshold changes are not acceptance by default.
+encoding noise alone passes. On 25 December 2026 the owner explicitly allowed up to 5% changed pixels to prioritize faithful design, color and overall sizing. This replaces the previous 1% changed-pixel threshold only; the other metrics, system masks, reference sources, actual evidence and functional tests are unchanged. An allowance is not a pass until all four thresholds are satisfied.
 
 A failed page remains failed until the real signed APK is corrected and
 captured again, or the owner explicitly approves a documented visual difference

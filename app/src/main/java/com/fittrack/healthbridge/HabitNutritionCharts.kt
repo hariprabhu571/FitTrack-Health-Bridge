@@ -8,6 +8,20 @@ import kotlin.math.min
 /** Compact, data-driven charts; gaps are kept as gaps rather than represented as zero. */
 internal object HabitNutritionCharts {
     fun violet(activity:Activity) = if (FitTrackTheme.isDark(activity)) Color.rgb(186,169,244) else Color.rgb(103,76,161)
+    /** Slate panels and buttons sampled from the approved native visual board. */
+    fun slate(activity:Activity,radius:Int=10,button:Boolean=false,violet:Boolean=false)=android.graphics.drawable.GradientDrawable().apply{
+        val p=FitTrackTheme.palette(activity)
+        val density=activity.resources.displayMetrics.density
+        cornerRadius=radius*density
+        if(FitTrackTheme.isDark(activity)){
+            if(button){
+                orientation=android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM
+                colors=if(violet)intArrayOf(Color.rgb(44,44,60),Color.rgb(32,34,47))
+                    else intArrayOf(Color.rgb(33,40,49),Color.rgb(19,23,30))
+            }else setColor(Color.rgb(22,28,37))
+        }else setColor(if(button)p.elevated else p.surface)
+        setStroke((density*.7f).toInt().coerceAtLeast(1),p.divider)
+    }
     class Ring(activity:Activity, private val score:Int?) : View(activity) {
         private val p=FitTrackTheme.palette(activity)
         private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE; strokeCap=Paint.Cap.ROUND }
@@ -16,7 +30,7 @@ internal object HabitNutritionCharts {
             pen.strokeWidth=s*.088f
             val inset=pen.strokeWidth*.65f
             val r=RectF((width-s)/2+inset,(height-s)/2+inset,(width+s)/2-inset,(height+s)/2-inset)
-            pen.color=p.divider;c.drawOval(r,pen)
+            pen.color=if(FitTrackTheme.isDark(context as Activity))Color.rgb(54,64,79) else p.divider;c.drawOval(r,pen)
             if(score!=null && score>0){
                 pen.color=p.accent;c.drawArc(r,-90f,score.coerceIn(0,100)*3.6f,false,pen)
             }
@@ -42,7 +56,7 @@ internal object HabitNutritionCharts {
             }
             val step=(width-left)/data.size
             data.forEachIndexed{i,v->
-                val x=left+i*step+step*.18f;val w=step*.64f
+                val x=left+i*step+step*.18f;val w=step*if(labels.isEmpty()).78f else .7f
                 if(v!=null && v.isFinite() && v>=0){
                     val y=bottom-(bottom-top)*(v/max).toFloat().coerceIn(0f,1f)
                     pen.color=if(i==data.lastIndex)p.accent else if(secondary||fixedMax!=null)violet else p.accent

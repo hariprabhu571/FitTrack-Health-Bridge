@@ -41,6 +41,7 @@ object FitTrackBottomNav {
 
     private fun bar(activity:Activity,current:String,expanded:Boolean,navigate:(String)->Unit):LinearLayout{
         val p=FitTrackTheme.palette(activity);val dark=FitTrackTheme.isDark(activity)
+        val refCompact=activity.resources.configuration.screenWidthDp>=360 && activity.resources.configuration.fontScale<=1.15f
         fun dp(n:Int)=FitTrackUi.dp(activity,n)
         val dock=if(dark)Color.rgb(20,26,35) else p.surface
         val selectedFill=if(dark)Color.rgb(34,51,69) else p.elevated
@@ -50,14 +51,14 @@ object FitTrackBottomNav {
             clipChildren=false;clipToPadding=false
             setPadding(dp(2),dp(4),dp(2),dp(4))
             background=FitTrackUi.round(activity,dock,22,outline)
-            minimumHeight=dp(75)
+            minimumHeight=dp(if(refCompact)71 else 75)
         }
         items.forEach{item->
             val centre=item.title=="Quick add";val selected=item.title==current&&!centre
             val tint=if(selected)p.accent else p.secondaryText
             val tab=LinearLayout(activity).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                clipChildren=false;clipToPadding=false;minimumHeight=dp(66)
+                clipChildren=false;clipToPadding=false;minimumHeight=dp(if(refCompact)62 else 66)
                 isClickable=true;isFocusable=true;isSelected=selected
                 contentDescription=if(centre&&expanded)"Close quick add" else item.title
                 if(centre){
@@ -82,7 +83,7 @@ object FitTrackBottomNav {
                             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                         })
                     }
-                    addView(panel,LinearLayout.LayoutParams(dp(minOf(61,(activity.resources.configuration.screenWidthDp-34)/5)),dp(55)))
+                    addView(panel,LinearLayout.LayoutParams(dp(minOf(61,(activity.resources.configuration.screenWidthDp-34)/5)),dp(if(refCompact)53 else 55)))
                     addView(View(activity).apply{
                         background=FitTrackUi.round(activity,if(selected)p.accent else Color.TRANSPARENT,3)
                     },LinearLayout.LayoutParams(dp(18),dp(4)).apply{topMargin=dp(2)})
@@ -101,7 +102,7 @@ object FitTrackBottomNav {
                 }
                 if(centre)setOnLongClickListener{navigate("Manual entries");true}
             }
-            bar.addView(tab,LinearLayout.LayoutParams(0,dp(67),if(centre)1.08f else 1f).apply{marginStart=dp(1);marginEnd=dp(1)})
+            bar.addView(tab,LinearLayout.LayoutParams(0,dp(if(refCompact)63 else 67),if(centre)1.08f else 1f).apply{marginStart=dp(1);marginEnd=dp(1)})
         }
         return bar
     }
