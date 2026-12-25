@@ -108,7 +108,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.add(overview,dates)
         ui.add(root,overview,11)
 
-        val table=ui.card(12,6).apply{setPadding(dp(11),dp(if(compact)3 else 6),dp(11),dp(6))}
+        val table=ui.card(12,6).apply{setPadding(dp(11),dp(if(compact)4 else 6),dp(11),dp(6))}
         val header=ui.row().apply{
             minimumHeight=dp(if(compact)30 else 36)
             if(FitTrackTheme.isDark(this@BodyMeasurementsActivity))background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -146,7 +146,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 if(compact)textScaleX=.92f
                 val fieldSurface=if(FitTrackTheme.isDark(this@BodyMeasurementsActivity))GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(29,31,37),Color.rgb(19,22,28))
-                ).apply{cornerRadius=dp(8).toFloat();setStroke(dp(1),formAccent)}
+                ).apply{cornerRadius=dp(8).toFloat();setStroke((resources.displayMetrics.density*.72f).toInt().coerceAtLeast(1),Color.rgb(137,128,190))}
                 else FitTrackUi.round(this@BodyMeasurementsActivity,palette.elevated,8,formAccent)
                 background=InsetDrawable(fieldSurface,0,dp(3),0,dp(3))
                 val pencil=FieldPencil(formAccent).apply{val size=dp(if(compact)10 else 12);setBounds(0,0,size,size)}
@@ -198,7 +198,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         if(demoReference)ui.add(ref,ui.text("Target ≤ "+value(BodyReferenceFixture.ratioTarget,2),10f,true),2)
         ratioRow.addView(ref,ui.weight(.82f))
         ui.add(ratio,ratioRow)
-        ui.add(root,ratio,if(compact)7 else 8)
+        ui.add(root,ratio,if(compact)6 else 8)
         saveButton=ui.action("✓  Save Measurements","Save measurements",true){save()}
         saveButton.textSize=14.5f
         if(compact){saveButton.typeface=android.graphics.Typeface.create(FitTrackUi.sans(this,false),600,false);saveButton.textScaleX=.93f}

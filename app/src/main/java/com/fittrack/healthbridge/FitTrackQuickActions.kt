@@ -31,6 +31,8 @@ object FitTrackQuickActions {
     fun show(activity:Activity,current:String=FitTrackBottomNav.defaultCurrent(activity),navigate:(String)->Unit){
         if(activity.isFinishing||activity.isDestroyed||openDialogs[activity]?.get()?.isShowing==true)return
         val p=FitTrackTheme.palette(activity)
+        val referenceInk=if(FitTrackTheme.isDark(activity))Color.rgb(16,32,49) else p.background
+        val referenceOutline=if(FitTrackTheme.isDark(activity))Color.rgb(52,67,82) else p.divider
         fun dp(n:Int)=FitTrackUi.dp(activity,n)
         val metrics=activity.resources.displayMetrics
         val compact=metrics.widthPixels/metrics.density<350 || activity.resources.configuration.fontScale>1.15f
@@ -73,13 +75,13 @@ object FitTrackQuickActions {
             }
             val disc=FrameLayout(activity).apply{
                 background=FitTrackUi.round(activity,p.accent,100)
-                addView(FitTrackUi.icon(activity,item.icon,p.background),FrameLayout.LayoutParams(dp(25),dp(25),Gravity.CENTER))
+                addView(FitTrackUi.icon(activity,item.icon,referenceInk),FrameLayout.LayoutParams(dp(25),dp(25),Gravity.CENTER))
             }
             row.addView(disc,LinearLayout.LayoutParams(rowHeight,rowHeight).apply{marginEnd=dp(10)})
             val pill=LinearLayout(activity).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL
                 setPadding(dp(if(compact)10 else 11),dp(3),dp(10),dp(3))
-                background=FitTrackUi.round(activity,p.elevated,30,p.divider)
+                background=FitTrackUi.round(activity,p.elevated,30,referenceOutline)
                 addView(FitTrackUi.label(activity,item.name,if(compact)11.5f else 11.65f,false,true).apply{
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     if(!compact)typeface=FitTrackUi.overlaySans(activity,true)

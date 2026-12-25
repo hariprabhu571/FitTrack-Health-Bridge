@@ -68,7 +68,7 @@ object FitTrackBottomNav {
                         addView(FitTrackUi.icon(activity,if(expanded)"nav-close" else "nav-plus",if(dark)Color.rgb(12,22,32) else p.background),
                             FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER))
                     }
-                    addView(disc,LinearLayout.LayoutParams(dp(60),dp(60)).apply{topMargin=dp(-12);bottomMargin=dp(1)})
+                    addView(disc,LinearLayout.LayoutParams(dp(60),dp(60)).apply{topMargin=dp(if(refCompact)-11 else -12);bottomMargin=dp(1)})
                     addView(FitTrackUi.label(activity,"Quick add",if(refCompact)10.2f else 12f,false,true).apply{
                         if(refCompact){typeface=FitTrackUi.overlaySans(activity,true);translationX=dp(1).toFloat();translationY=dp(1).toFloat()}
                         setTextColor(p.accent);gravity=Gravity.CENTER;isSingleLine=true
@@ -78,9 +78,12 @@ object FitTrackBottomNav {
                     val panel=LinearLayout(activity).apply{
                         orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                         background=FitTrackUi.ripple(activity,if(selected)selectedFill else Color.TRANSPARENT,13)
-                        addView(FitTrackUi.icon(activity,"nav-"+item.icon,tint),LinearLayout.LayoutParams(dp(28),dp(28)).apply{bottomMargin=dp(2)})
+                        addView(FitTrackUi.icon(activity,"nav-"+item.icon,tint).apply{
+                            if(refCompact&&item.icon=="measure"){scaleX=.96f;scaleY=.94f;translationY=dp(1).toFloat()}
+                            if(refCompact&&item.icon=="timeline"){scaleY=.91f;translationY=dp(1).toFloat()}
+                        },LinearLayout.LayoutParams(dp(28),dp(28)).apply{bottomMargin=dp(2)})
                         addView(FitTrackUi.label(activity,item.title,if(refCompact)10.9f else 12f,!selected,selected).apply{
-                            if(refCompact){typeface=FitTrackUi.overlaySans(activity,selected);translationY=dp(2).toFloat()}
+                            if(refCompact){typeface=FitTrackUi.overlaySans(activity,selected);translationY=dp(1).toFloat();textScaleX=1.05f}
                             setTextColor(tint);gravity=Gravity.CENTER;isSingleLine=true
                             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                         })
@@ -104,7 +107,7 @@ object FitTrackBottomNav {
                 }
                 if(centre)setOnLongClickListener{navigate("Manual entries");true}
             }
-            bar.addView(tab,LinearLayout.LayoutParams(0,dp(if(refCompact)64 else 68),if(centre)1.08f else 1f).apply{marginStart=dp(1);marginEnd=dp(1)})
+            bar.addView(tab,LinearLayout.LayoutParams(0,dp(if(refCompact)64 else 68),if(!refCompact&&centre)1.08f else 1f).apply{marginStart=dp(1);marginEnd=dp(1)})
         }
         return bar
     }

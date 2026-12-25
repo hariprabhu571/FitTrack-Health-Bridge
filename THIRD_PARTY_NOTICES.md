@@ -43,3 +43,5 @@ bold) and DejaVu Serif (regular), preserving their original Latin and selected
 punctuation and symbol glyphs. DejaVu fonts are based on the Bitstream Vera fonts
 and include public-domain DejaVu changes. Full copyright and redistribution
 terms are included in `app/src/main/assets/fonts/LICENSE-DejaVu.txt`.
+
+Dashboard metric values use a Latin/symbol subset of Lato Bold (SIL OFL 1.1; complete notice in `app/src/main/assets/fonts/OFL-Lato.txt`); the consistency numeral uses DejaVu Serif Bold under the existing DejaVu license.

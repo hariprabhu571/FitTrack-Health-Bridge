@@ -85,6 +85,7 @@ internal class S24ActivityBars(
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private var selectedDate=selected
     private var left=0f;private var right=0f
+    private var barLeft=0f;private var barRight=0f
     private val dayFmt=DateTimeFormatter.ofPattern("EEE",Locale.US)
     private val dateFmt=DateTimeFormatter.ofPattern("MMM d",Locale.US)
     init{isClickable=true;isFocusable=true;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES;describe()}
@@ -99,21 +100,24 @@ internal class S24ActivityBars(
         left=(if(sleep)35 else 42)*d;right=width-3*d
         val top=if(sleep)5*d else 8*d;val bottom=height-(if(sleep)27 else 17)*d
         if(bottom<=top||right<=left)return
+        val dark=Color.red(palette.background)<100
+        val axisText=if(dark)Color.rgb(218,222,229) else palette.secondaryText
         p.pathEffect=android.graphics.DashPathEffect(floatArrayOf(3*d,3*d),0f);p.strokeWidth=d*.6f;p.textSize=9*d
         val steps=4
         for(i in 0..steps){val y=bottom-(bottom-top)*i/steps;p.color=palette.divider;c.drawLine(left,y,right,y,p)
-            p.pathEffect=null;p.color=palette.secondaryText;p.textAlign=Paint.Align.RIGHT
+            p.pathEffect=null;p.color=axisText;p.textAlign=Paint.Align.RIGHT
             val tick=low+(high-low)*i/steps
-            c.drawText((if(sleep)"%.0fh".format(Locale.US,tick) else "%.0f".format(Locale.US,tick)),left-4*d,y+3*d,p)
+            c.drawText((if(sleep)"%.0fh".format(Locale.US,tick) else "%.0f".format(Locale.US,tick)),left-(if(sleep||dark)8 else 4)*d,y+3*d,p)
             p.pathEffect=android.graphics.DashPathEffect(floatArrayOf(3*d,3*d),0f)
         }
         p.pathEffect=null
-        val step=(right-left)/values.size
+        // A small inner inset matches the reference bar centers while preserving scale and tap selection.
+        barLeft=left+(if(sleep)4*d else 0f);barRight=right-(if(sleep)1.5f*d else 0f)
+        val step=(barRight-barLeft)/values.size
         val bar=step*(if(sleep).72f else .68f)
-        val dark=Color.red(palette.background)<100
         val violet=if(dark){if(sleep)Color.rgb(127,118,179) else Color.rgb(113,110,154)} else Color.rgb(130,111,184)
         values.forEachIndexed{i,(date,value)->
-            val x=left+step*(i+.5f)
+            val x=barLeft+step*(i+.5f)
             val active=date==selectedDate
             val color=if(active){if(dark){if(sleep)Color.rgb(144,215,254) else Color.rgb(144,224,255)}else palette.accent}else violet
             if(value!=null){
@@ -131,7 +135,7 @@ internal class S24ActivityBars(
                 if(sleep&&values.size<=7){p.color=palette.text;p.textAlign=Paint.Align.CENTER;p.textSize=8*d;c.drawText(duration(value),x,(y-4*d).coerceAtLeast(9*d),p)}
             }else{p.color=palette.secondaryText;p.strokeWidth=d;c.drawLine(x-2*d,bottom-1*d,x+2*d,bottom-1*d,p)}
             if(values.size<=7||i%5==0||i==values.lastIndex){
-                p.color=if(date==selectedDate)palette.accent else palette.secondaryText;p.textAlign=Paint.Align.CENTER;p.textSize=9*d
+                p.color=if(date==selectedDate)palette.accent else axisText;p.textAlign=Paint.Align.CENTER;p.textSize=9*d
                 c.drawText(date.format(dayFmt),x,bottom+11*d,p)
                 if(sleep&&values.size<=7)c.drawText(date.format(dateFmt),x,bottom+21*d,p)
             }
@@ -141,7 +145,7 @@ internal class S24ActivityBars(
     private fun blend(a:Int,b:Int,f:Float)=Color.rgb((Color.red(a)*(1-f)+Color.red(b)*f).toInt(),(Color.green(a)*(1-f)+Color.green(b)*f).toInt(),(Color.blue(a)*(1-f)+Color.blue(b)*f).toInt())
     override fun onTouchEvent(e:MotionEvent):Boolean{
         if(e.actionMasked==MotionEvent.ACTION_DOWN)return true
-        if(e.actionMasked==MotionEvent.ACTION_UP&&right>left){val i=((e.x-left)/(right-left)*values.size).toInt().coerceIn(values.indices);selectDate(values[i].first);performClick();return true}
+        if(e.actionMasked==MotionEvent.ACTION_UP&&barRight>barLeft){val i=((e.x-barLeft)/(barRight-barLeft)*values.size).toInt().coerceIn(values.indices);selectDate(values[i].first);performClick();return true}
         return true
     }
     override fun performClick():Boolean{super.performClick();return true}

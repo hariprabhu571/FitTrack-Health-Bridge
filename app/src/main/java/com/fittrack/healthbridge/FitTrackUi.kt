@@ -103,6 +103,8 @@ object FitTrackUi {
         override fun onDraw(canvas:Canvas) {
             super.onDraw(canvas)
             val navGlyph=name.startsWith("nav-") && name !in setOf("nav-plus","nav-close")
+            val compactNav=name.startsWith("nav-") && resources.configuration.screenWidthDp>=360 && resources.configuration.fontScale<=1.15f
+            pen.strokeCap=if(compactNav)Paint.Cap.BUTT else Paint.Cap.ROUND
             val s=min(width,height)/24f*(if(navGlyph)1.10f else 1f)
             if(s<=0f)return
             canvas.save();canvas.translate((width-24f*s)/2,(height-24f*s)/2);canvas.scale(s,s)
@@ -111,10 +113,10 @@ object FitTrackUi {
             fun rect(l:Float,t:Float,r:Float,b:Float,rad:Float=2f)=canvas.drawRoundRect(l,t,r,b,rad,rad,pen)
             fun circle(x:Float,y:Float,r:Float)=canvas.drawCircle(x,y,r,pen)
             when(name.removePrefix("nav-")) {
-                "home" -> {path(3f,10f,12f,3f,21f,10f,21f,21f,15f,21f,15f,15f,9f,15f,9f,21f,3f,21f,3f,10f)}
+                "home" -> {if(compactNav){path(2f,11f,12f,2f,22f,11f);path(5f,10f,5f,21f,10f,21f,10f,15f,14f,15f,14f,21f,19f,21f,19f,10f)}else path(3f,10f,12f,3f,21f,10f,21f,21f,15f,21f,15f,15f,9f,15f,9f,21f,3f,21f,3f,10f)}
                 "scaleReading" -> {rect(3f,3f,21f,21f,4f);rect(8f,6f,16f,11f,1.5f);line(11f,8.5f,13f,8.5f);circle(6.8f,16.5f,1f);circle(17.2f,16.5f,1f)}
-                "measure" -> {rect(3f,3f,21f,21f,4f);canvas.drawArc(7f,6f,17f,15f,190f,160f,false,pen);line(12f,10f,14f,7.5f)}
-                "timeline" -> {line(5f,4f,5f,20f);for(y in listOf(5f,12f,19f)){circle(5f,y,1.1f);line(10f,y,21f,y)}}
+                "measure" -> {if(compactNav){rect(3f,3f,21f,21f,3.3f);canvas.drawArc(6.5f,6f,17.5f,15f,190f,160f,false,pen);line(12f,11f,15.3f,7.5f)}else{rect(3f,3f,21f,21f,4f);canvas.drawArc(7f,6f,17f,15f,190f,160f,false,pen);line(12f,10f,14f,7.5f)}}
+                "timeline" -> {if(compactNav){line(3.5f,5f,3.5f,19f);for(y in listOf(5f,12f,19f)){pen.style=Paint.Style.FILL;circle(3.5f,y,1.65f);pen.style=Paint.Style.STROKE;line(8.3f,y,22.3f,y)}}else{line(5f,4f,5f,20f);for(y in listOf(5f,12f,19f)){circle(5f,y,1.1f);line(10f,y,21f,y)}}}
                 "brand" -> {val old=pen.strokeWidth;pen.strokeWidth=5.2f;line(3f,18f,12f,5f);line(12f,18f,21f,5f);pen.strokeWidth=old}
                 "workout" -> {line(3f,9f,3f,15f);line(6f,5f,6f,19f);line(8f,8f,8f,16f);line(16f,8f,16f,16f);line(18f,5f,18f,19f);line(21f,9f,21f,15f);line(8f,12f,16f,12f)}
                 "sleepbed" -> {line(3f,5f,3f,21f);rect(3f,12f,21f,18f);rect(4f,8f,10f,12f);rect(10f,9f,21f,12f);line(21f,12f,21f,21f)}
@@ -126,8 +128,8 @@ object FitTrackUi {
                 "database" -> {canvas.drawOval(4f,3f,20f,9f,pen);line(4f,6f,4f,18f);line(20f,6f,20f,18f);canvas.drawArc(4f,9f,20f,15f,0f,180f,false,pen);canvas.drawArc(4f,15f,20f,21f,0f,180f,false,pen)}
                 "info" -> {circle(12f,12f,9f);line(12f,11f,12f,17f);circle(12f,7f,.6f)}
                 "analytics" -> {line(4f,21f,21f,21f);line(4f,16f,4f,21f);line(9f,12f,9f,21f);line(14f,7f,14f,21f);line(19f,3f,19f,21f)}
-                "profile" -> {circle(12f,7f,3.5f);canvas.drawArc(4f,12f,20f,25f,190f,160f,false,pen)}
-                "plus" -> {val old=pen.strokeWidth;if(name.startsWith("nav-"))pen.strokeWidth=2.7f;line(12f,5f,12f,19f);line(5f,12f,19f,12f);pen.strokeWidth=old}
+                "profile" -> {circle(12f,7f,3.5f);if(compactNav)canvas.drawArc(3f,12f,21f,26f,190f,160f,false,pen) else canvas.drawArc(4f,12f,20f,25f,190f,160f,false,pen)}
+                "plus" -> {val old=pen.strokeWidth;if(name.startsWith("nav-"))pen.strokeWidth=2.7f;if(compactNav){line(12f,3.5f,12f,20.5f);line(3.5f,12f,20.5f,12f)}else{line(12f,5f,12f,19f);line(5f,12f,19f,12f)};pen.strokeWidth=old}
                 "close" -> {val old=pen.strokeWidth;if(name.startsWith("nav-"))pen.strokeWidth=2.7f;line(6f,6f,18f,18f);line(18f,6f,6f,18f);pen.strokeWidth=old}
                 "bell" -> {path(4f,18f,6f,15f,6f,10f);canvas.drawArc(6f,4f,18f,16f,180f,180f,false,pen);path(18f,10f,18f,15f,20f,18f,4f,18f);canvas.drawArc(9f,18f,15f,23f,0f,180f,false,pen)}
                 "pulse" -> {path(2f,12f,6f,12f,9f,5f,13f,20f,16f,10f,19f,12f,22f,12f)}

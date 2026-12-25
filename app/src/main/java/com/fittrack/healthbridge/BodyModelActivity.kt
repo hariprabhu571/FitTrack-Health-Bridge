@@ -137,7 +137,7 @@ class BodyModelActivity : Activity(), DemoSession {
         val captionHeight=if(largeCaption)48 else 24
         val caption=label("Illustrative model, not body scan.",8.8f,true).apply{
             gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            if(!largeCaption)setPadding(0,dp(6),0,0)
+            if(!largeCaption){setPadding(0,dp(6),0,0);textScaleX=.9f}
             if(largeCaption)maxLines=2 else setSingleLine(true)
             minHeight=dp(captionHeight)
             contentDescription="Select region";isClickable=true;isFocusable=true;setOnClickListener{showRegions()}
@@ -387,7 +387,7 @@ class BodyModelActivity : Activity(), DemoSession {
                 val measurement=v?.let{formatCm(it)}?:"—"
                 text=SpannableString(measurement).apply{if(measurement.endsWith(" cm"))setSpan(RelativeSizeSpan(.76f),measurement.length-3,measurement.length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)}
                 typeface=FitTrackUi.sans(this@BodyModelActivity,true);gravity=Gravity.END
-                if(compactHeader)textScaleX=.96f
+                if(compactHeader)textScaleX=1f
             },LinearLayout.LayoutParams(0,-2,1.04f))
             row.addView(label(ui.delta(v,prior[key]),10f,true).apply{
                 gravity=Gravity.END;setPadding(dp(2),0,0,0)
@@ -399,7 +399,7 @@ class BodyModelActivity : Activity(), DemoSession {
         ratioCard.removeAllViews()
         val ratio=ui.ratio(values);val earlierRatio=ui.ratio(prior)
         val ratioRow=ui.row().apply{gravity=Gravity.TOP}
-        val leftRatio=ui.col().apply{setPadding(0,dp(3),0,0)}
+        val leftRatio=ui.col().apply{setPadding(0,dp(if(compactHeader)0 else 3),0,0)}
         ui.add(leftRatio,label("Waist-to-Hip Ratio",10.6f,true).apply{
             if(resources.configuration.fontScale<=1.15f){maxLines=1;setAutoSizeTextTypeUniformWithConfiguration(9,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)}
         })
@@ -413,7 +413,7 @@ class BodyModelActivity : Activity(), DemoSession {
         ui.add(leftRatio,score,3)
         ratioRow.addView(leftRatio,ui.weight(1.20f))
         ui.divider(ratioRow,44)
-        val priorRatio=ui.col()
+        val priorRatio=ui.col().apply{if(compactHeader)setPadding(dp(2),0,0,0)}
         val demo=Demo.enabled(this)
         ui.add(priorRatio,label(if(demo)"Reference (Demo)" else if(reference)"Reference form" else "Previous set",10.6f,true).apply{
             if(resources.configuration.fontScale<=1.15f){
@@ -427,15 +427,15 @@ class BodyModelActivity : Activity(), DemoSession {
         datesCard.removeAllViews()
         val dateRow=ui.row()
         fun dateCell(title:String,value:String,icon:String):LinearLayout=ui.row().apply{
-            addView(FitTrackUi.icon(this@BodyModelActivity,icon,palette.secondaryText),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(7)})
+            addView(FitTrackUi.icon(this@BodyModelActivity,icon,palette.secondaryText),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(if(compactHeader){if(icon=="calendar")9 else 16}else 7)})
             val col=ui.col()
             ui.add(col,label(title,11f,true))
-            ui.add(col,label(value,12.3f).apply{typeface=Typeface.create(FitTrackUi.sans(this@BodyModelActivity,false),500,false)},3)
+            ui.add(col,label(value,12.3f).apply{typeface=Typeface.create(FitTrackUi.sans(this@BodyModelActivity,false),500,false);if(compactHeader&&icon=="calendar")textScaleX=1.05f},3)
             addView(col,LinearLayout.LayoutParams(0,-2,1f))
         }
-        dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.dateWithWeekday(selectedSnapshot.timestamp),"calendar"),ui.weight(1.08f))
+        dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.dateWithWeekday(selectedSnapshot.timestamp),"calendar"),ui.weight(if(compactHeader)1.05f else 1.08f))
         ui.divider(dateRow,38)
-        dateRow.addView(dateCell("vs. Previous",earlier?.let{ui.dateWithWeekday(it.timestamp)}?:"Not recorded","sync"),ui.weight(.92f))
+        dateRow.addView(dateCell("vs. Previous",earlier?.let{ui.dateWithWeekday(it.timestamp)}?:"Not recorded","sync"),ui.weight(if(compactHeader).95f else .92f))
         ui.add(datesCard,dateRow)
     }
 
