@@ -41,6 +41,23 @@ class HumanBodyMeshTest {
         assertTrue(positiveDepth && negativeDepth && head && foot)
     }
 
+    @Test fun extremeMorphsRetainEveryAnatomicalRegionId() {
+        val base=HumanBodyMesh.build(HumanBodyMesh.Inputs())
+        val regions=HumanBodyMesh.Region.values().filter { it.key!=null }
+        for(factor in listOf(.65f,1.45f)) {
+            val inputs=regions.associate { requireNotNull(it.key) to it.referenceCm*factor }
+            val changed=HumanBodyMesh.build(HumanBodyMesh.Inputs(circumferences=inputs))
+            assertEquals(base.vertexCount,changed.vertexCount)
+            var changedPosition=false
+            for(i in base.vertices.indices step 7) {
+                assertEquals(base.vertices[i+6],changed.vertices[i+6],0f)
+                if(base.vertices[i]!=changed.vertices[i] || base.vertices[i+2]!=changed.vertices[i+2])
+                    changedPosition=true
+            }
+            assertTrue(changedPosition)
+        }
+    }
+
     @Test fun largerWaistAndWristChangeActualMeshGeometry() {
         val base=HumanBodyMesh.build(HumanBodyMesh.Inputs())
         val changed=HumanBodyMesh.build(HumanBodyMesh.Inputs(circumferences=mapOf("waist" to 112f,"wrist" to 23f)))

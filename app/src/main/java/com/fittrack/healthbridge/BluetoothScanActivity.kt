@@ -53,7 +53,9 @@ class BluetoothScanActivity : Activity(), DemoSession {
  private var sawActiveReading = false
  private var historyOutput: TextView? = null
  private var liveOutput: TextView? = null
- private var scanning = false
+ private val scanLifetime = BleScanLifetime()
+ private val scanning get() = scanLifetime.active
+ private fun acceptsScanCallback() = !demoSession && scanLifetime.acceptsCallback(isFinishing,isDestroyed)
  private var diagnosticMode = false
  private val diagnosticSamples = mutableListOf<String>()
  private val stageMarkers = mutableListOf<String>()
@@ -220,6 +222,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
  }
  }
  private fun connectScale() {
+  if(isFinishing || isDestroyed)return
   if(demoSession){Demo.blocked(this);return}
   if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
    requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 102)
@@ -245,6 +248,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
  private val found = linkedMapOf<String, String>()
  private val callback = object : ScanCallback() {
   override fun onScanResult(callbackType: Int, result: ScanResult) {
+   if(!acceptsScanCallback())return
    val name = result.scanRecord?.deviceName ?: "Unnamed"
    val address = result.device.address
    val services = result.scanRecord?.serviceUuids?.joinToString { it.uuid.toString() } ?: "none advertised"
@@ -280,7 +284,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
       }
       candidateLastMs = now
       if (reading.status in 0..3) sawActiveReading = true
-      if (candidateSettled && sawActiveReading && lastSavedSession.isEmpty() && reading.status == 255 && reading.adc in 1..1000) handler.post { if(scanning && lastSavedSession.isEmpty() && lastReading===reading) calculateComposition(autoSave = true) }
+      if (candidateSettled && sawActiveReading && lastSavedSession.isEmpty() && reading.status == 255 && reading.adc in 1..1000) handler.post { if(acceptsScanCallback() && lastSavedSession.isEmpty() && lastReading===reading) calculateComposition(autoSave = true) }
       latestDecoded = "%.2f kg | stable=%s | status=%d | ADC=%d | alg=%d".format(Locale.US, reading.weightKg, reading.stable, reading.status, reading.adc, reading.algorithmId)
      } else if (decodedCount == 0) latestDecoded = decoded.reason
      if (diagnosticSamples.size < 250) {
@@ -295,7 +299,9 @@ class BluetoothScanActivity : Activity(), DemoSession {
    if (!diagnosticMode) status.text = "Devices found: ${found.size}\n\n" + found.values.joinToString("\n\n")
   }
   override fun onScanFailed(errorCode: Int) {
-   scanning = false
+   if(!acceptsScanCallback())return
+   scanLifetime.stop()
+   handler.removeCallbacksAndMessages(null)
    feedback("Scan failed (code $errorCode)");measureButton.isEnabled=true;measureButton.text="Try again"
   }
  }
@@ -436,6 +442,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
   return true
  }
  private fun calculateComposition(autoSave: Boolean = false) {
+  if(autoSave && !acceptsScanCallback())return
   val reading = lastReading ?: run { compositionOutput.text = "No decoded HB-411 reading. Capture advertising first."; return }
   val age = ageInput.text.toString().toIntOrNull()
   val height = heightInput.text.toString().toIntOrNull()
@@ -534,6 +541,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
   } catch (e: Exception) { Toast.makeText(this, "History operation failed: ${e.message}", Toast.LENGTH_LONG).show() }
  }
  private fun scan() {
+  if(isFinishing || isDestroyed)return
   if(demoSession){Demo.blocked(this);return}
   val permissions = if (Build.VERSION.SDK_INT >= 31)
    arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
@@ -584,32 +592,36 @@ class BluetoothScanActivity : Activity(), DemoSession {
   status.text = if (diagnosticMode) "Capturing advertising for 25 seconds. Start with scale OFF, then wake it." else "Scanning... step on scale to wake it."
   if (diagnosticMode) stageMarkers.add("[AUTO ESTIMATED_IDLE] +0ms")
   try {
-   scanning = true
+   if(!scanLifetime.start())return
+   handler.removeCallbacksAndMessages(null)
    val settings = ScanSettings.Builder()
     .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
     .build()
    scanner.startScan(null, settings, callback)
    measureButton.isEnabled=false;measureButton.text="Listening…"
    handler.postDelayed({
-    if (scanning) {
+    if (scanLifetime.stop()) {
      try { scanner.stopScan(callback) } catch (_: Exception) {}
-     scanning = false
      measureButton.isEnabled=true;measureButton.text=if(lastSavedSession.isEmpty())"Try again" else "Measure again"
      if (found.isEmpty()) status.text = "No BLE devices found. Wake scale and retry."
      else status.append("\n\nScan complete.")
      if(diagnosticMode && lastSavedSession.isEmpty()) liveOutput?.text = "No new reading\nTry again"
     }
    }, if (diagnosticMode) 25000L else 12000L)
-  } catch (e: Exception) { scanning = false; feedback("Scan error: ${e.message}") }
+  } catch (e: Exception) { scanLifetime.stop(); handler.removeCallbacksAndMessages(null); feedback("Scan error: ${e.message}") }
  }
  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+  if(isFinishing || isDestroyed)return
   if (requestCode == 101 && grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) scan()
   else if (requestCode == 102 && grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) connectScale()
   else feedback("Bluetooth permission needed to scan.")
  }
  override fun onDestroy() {
-  if (scanning) try {
+  // Invalidate queued callbacks before calling into the platform scanner.
+  val wasScanning=scanLifetime.destroy()
+  handler.removeCallbacksAndMessages(null)
+  if (wasScanning) try {
    (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bluetoothLeScanner?.stopScan(callback)
   } catch (_: Exception) {}
   gatt?.close()

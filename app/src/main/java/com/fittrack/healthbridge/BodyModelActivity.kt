@@ -43,11 +43,13 @@ class BodyModelActivity : Activity(), DemoSession {
     private lateinit var status: TextView
     private lateinit var compare: Button
     private var modelView: ModelView? = null
+    private val renderControls = mutableListOf<Button>()
     private var renderer: ModelRenderer? = null
     private var selected: HumanBodyMesh.Region? = null
     private var reference = false
     private var previous=false
     private var currentInputs = HumanBodyMesh.Inputs()
+    private var refreshVisibleMetrics: (() -> Unit)? = null
     private var requestedInputs: HumanBodyMesh.Inputs? = null
     private var revision = 0
     private var resumed = false
@@ -76,7 +78,9 @@ class BodyModelActivity : Activity(), DemoSession {
         container = FrameLayout(this).apply { background=FitTrackTheme.card(palette,18f,resources.displayMetrics.density) }
         val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER}
         fun control(text:String,description:String=text,run:()->Unit){
-            controls.addView(action(text,description,run),LinearLayout.LayoutParams(dp(61),dp(48)).apply{bottomMargin=dp(4)})
+            val button=action(text,description,run)
+            renderControls.add(button)
+            controls.addView(button,LinearLayout.LayoutParams(dp(61),dp(48)).apply{bottomMargin=dp(4)})
         }
         control("Front"){modelView?.setAngle(0f)}
         control("Side"){modelView?.setAngle(90f)}
@@ -98,8 +102,12 @@ class BodyModelActivity : Activity(), DemoSession {
                     measures.addView(action(region.label+"   "+reading){select(region)},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(3)})
                 }
             }
+            val paneMargin=dp(if(active)145 else 62)
             (modelView?.layoutParams as? FrameLayout.LayoutParams)?.let{
-                it.marginEnd=dp(if(active)145 else 62);modelView?.layoutParams=it
+                it.marginEnd=paneMargin;modelView?.layoutParams=it
+            }
+            if(::status.isInitialized) (status.layoutParams as? FrameLayout.LayoutParams)?.let{
+                it.marginEnd=paneMargin;status.layoutParams=it
             }
             for(i in 0..1){
                 val tab=tabs.getChildAt(i) as Button
@@ -112,20 +120,20 @@ class BodyModelActivity : Activity(), DemoSession {
         tabs.addView(action("Body"){showMetrics(false)},weighted())
         tabs.addView(action("Metrics"){showMetrics(true)},weighted())
         showMetrics(false)
+        refreshVisibleMetrics={ if(list.visibility==View.VISIBLE) showMetrics(true) }
         container.addView(rail,FrameLayout.LayoutParams(dp(62),-2,Gravity.END or Gravity.CENTER_VERTICAL))
         container.addView(list,FrameLayout.LayoutParams(dp(145),-2,Gravity.END or Gravity.CENTER_VERTICAL))
         status = label("Preparing offline body model…",15f,true).apply { gravity = Gravity.CENTER; setPadding(dp(14),dp(12),dp(14),dp(12)) }
-        container.addView(status,FrameLayout.LayoutParams(-1,-1))
+        container.addView(status,FrameLayout.LayoutParams(-1,-1).apply{marginEnd=dp(62)})
         root.addView(container,LinearLayout.LayoutParams(-1,0,1f))
         val buttonRow=LinearLayout(this).apply{gravity=Gravity.CENTER}
         buttonRow.addView(action("Measurements"){startActivity(Intent(this,BodyMeasurementsActivity::class.java))},weighted())
-        compare = action(if(getSharedPreferences("fittrack_body_measurements",0).contains("previous_time"))"Previous inputs" else "Reference form") {
-            val hasPrevious=getSharedPreferences("fittrack_body_measurements",0).contains("previous_time")
-            previous=hasPrevious && !reference && !previous
+        compare = action(nextComparisonLabel()) {
+            previous=hasPreviousInputs() && !reference && !previous
             reference=if(previous)false else !reference
-            compare.text=if(reference)"Your inputs" else if(previous)"Reference form" else if(hasPrevious)"Previous inputs" else "Reference form"
-            compare.contentDescription=compare.text
-            refreshModel();showMetrics(list.visibility==View.VISIBLE)
+            updateComparisonButton()
+            refreshModel()
+            refreshVisibleMetrics?.invoke()
         }
         buttonRow.addView(compare,weighted())
         root.addView(buttonRow)
@@ -173,6 +181,21 @@ class BodyModelActivity : Activity(), DemoSession {
         setOnClickListener { click() }
     }
 
+    private fun hasPreviousInputs() =
+        getSharedPreferences("fittrack_body_measurements",MODE_PRIVATE).contains("previous_time")
+
+    private fun nextComparisonLabel() = when {
+        reference -> "Your inputs"
+        previous -> "Reference form"
+        hasPreviousInputs() -> "Previous inputs"
+        else -> "Reference form"
+    }
+
+    private fun updateComparisonButton() {
+        compare.text=nextComparisonLabel()
+        compare.contentDescription=compare.text
+    }
+
     private fun readInputs(): HumanBodyMesh.Inputs {
         val tape=getSharedPreferences("fittrack_body_measurements",MODE_PRIVATE)
         val profile=getSharedPreferences("hb411_profile",MODE_PRIVATE)
@@ -212,21 +235,24 @@ class BodyModelActivity : Activity(), DemoSession {
             if(isDestroyed) return@runOnUiThread
             unavailable=true
             modelView?.visibility=View.GONE
+            renderControls.forEach { it.isEnabled=false }
             status.text="$message\nYou can still select regions to view your saved measurements."
             status.visibility=View.VISIBLE
+            updateInfo()
         }
     }
 
     private fun select(region: HumanBodyMesh.Region?) {
         selected=region
-        modelView?.selectRegion(region)
+        if(!unavailable) modelView?.selectRegion(region)
         updateInfo()
     }
     private fun updateInfo() {
         val region=selected
         val heading=if(reference) "Generic reference form" else if(previous)"Previous measurements" else if(currentInputs.circumferences.isEmpty())"Reference · no measurements" else "Current measurements"
         if(region==null) {
-            info.text="$heading\nDrag to rotate · Pinch to zoom · Tap a region"
+            val hint=if(unavailable)"Select a region for saved measurements" else "Drag to rotate · Pinch to zoom · Tap a region"
+            info.text="$heading\n$hint"
             return
         }
         val value=region.key?.let { currentInputs.circumferences[it] }
@@ -243,7 +269,10 @@ class BodyModelActivity : Activity(), DemoSession {
         super.onResume()
         resumed=true
         modelView?.onResume()
+        if(previous && !hasPreviousInputs()) previous=false
+        updateComparisonButton()
         refreshModel()
+        refreshVisibleMetrics?.invoke()
     }
     override fun onPause() {
         if(resumed) modelView?.onPause()

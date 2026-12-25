@@ -118,7 +118,11 @@ object HumanBodyMesh {
         val out=FloatArray(tri.size*7)
         for(i in tri.indices step 3){
             val a=tri[i]*3;val b=tri[i+1]*3;val c=tri[i+2]*3
-            val id=region((p[a]+p[b]+p[c])/3,(p[a+1]+p[b+1]+p[c+1])/3).ordinal.toFloat()
+            // A triangle belongs to the same anatomical region in every morph.
+            // Classify on the immutable reference surface, not the shifted vertices.
+            val reference=surface.points
+            val id=region((reference[a]+reference[b]+reference[c])/3,
+                (reference[a+1]+reference[b+1]+reference[c+1])/3).ordinal.toFloat()
             for(k in i..i+2){
                 val j=tri[k]*3
                 for(axis in 0..2){out[k*7+axis]=p[j+axis];out[k*7+3+axis]=normals[j+axis]}
