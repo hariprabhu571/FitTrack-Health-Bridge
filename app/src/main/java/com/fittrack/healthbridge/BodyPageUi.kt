@@ -118,6 +118,12 @@ internal class BodyPageUi(private val a:Activity) {
     fun shell(content:LinearLayout):ScrollView{
         val root=col().apply{background=FitTrackTheme.pageBackground(p);clipChildren=false;clipToPadding=true;setPadding(dp(9),dp(2),dp(9),0)}
         FitScreen.insets(a,root)
+        // Keep the shared bell/profile header visible when the tall 3D content is scrolled.
+        if(content.childCount>0){
+            val header=content.getChildAt(0)
+            content.removeViewAt(0)
+            root.addView(header,LinearLayout.LayoutParams(-1,-2))
+        }
         content.setPadding(dp(6),0,dp(6),0)
         val scroll=ScrollView(a).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(content);FitScreen.clipScrollViewport(this)}
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))

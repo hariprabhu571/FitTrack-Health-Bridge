@@ -110,7 +110,10 @@ def capture_page(page, manifest):
     elif page=="steps-history":
         home_tile("Steps");expected=["Open reports","8,420 steps","Walking calories (estimated)","269 kcal","No shared record","Steps trend","Daily step history","January 2025"]
     elif page=="calories-history":
-        home_tile("Calories");go("Nutrition options");go("Nutrition trends");expected=["Open reports","920 kcal","Calories trend","Daily calorie history"]
+        # The owner retired the duplicate Nutrition trends route; preserve
+        # the exact dietary-calorie tile and monthly Nutrition history coverage.
+        home_tile("Calories");expected=["Nutrition","Energy","920 kcal","Protein","Meals"]
+
     else:
         raise ValueError(page)
     # Capture the first actual target viewport before scrolling. If semantic
@@ -122,6 +125,10 @@ def capture_page(page, manifest):
             root=ui.scroll_until(root,text,attempts=5)
         ui.require(root,text)
         assert ui.visible_match(root,text) is not None,"Expected visible UI bounds: "+text
+    if page=="calories-history":
+        root=ui.scroll_to_control(root,"Monthly",up=True);go("Monthly")
+        for text in ("Monthly overview","Days with records"):
+            root=ui.scroll_until(root,text);ui.require(root,text)
     print("Captured independent actual visual page",page,name,flush=True)
 
 

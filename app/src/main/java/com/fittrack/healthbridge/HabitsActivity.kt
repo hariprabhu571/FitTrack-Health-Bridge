@@ -434,6 +434,7 @@ class HabitsActivity : Activity(), DemoSession {
             content.addView(addButton,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(6)})
             val archivedCount=all.count{it.archived}
             if(archivedCount>0)content.addView(action("Archived habits ($archivedCount)"){showArchived=true;render()}.apply{
+                contentDescription="Archived habits"
                 textSize=13f;background=FitTrackUi.ripple(this@HabitsActivity,Color.TRANSPARENT,10)
             },LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
         }
