@@ -35,6 +35,7 @@ object FitTrackUi {
         textSize = size
         setTextColor(if(muted) FitTrackTheme.palette(activity).secondaryText else FitTrackTheme.palette(activity).text)
         typeface = Typeface.create(if(bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+        fontFeatureSettings = "tnum"
         includeFontPadding = false
         setLineSpacing(0f,1.08f)
     }
@@ -45,7 +46,8 @@ object FitTrackUi {
             contentDescription = description
             isFocusable = true
             isClickable = true
-            addView(icon(activity,name),FrameLayout.LayoutParams(dp(activity,23),dp(activity,23),Gravity.CENTER))
+            minimumWidth=dp(activity,48);minimumHeight=dp(activity,48)
+            addView(icon(activity,name),FrameLayout.LayoutParams(dp(activity,25),dp(activity,25),Gravity.CENTER))
             setOnClickListener { action() }
         }
 
@@ -68,6 +70,7 @@ object FitTrackUi {
                 "analytics" -> {line(4f,21f,21f,21f);line(4f,16f,4f,21f);line(9f,12f,9f,21f);line(14f,7f,14f,21f);line(19f,3f,19f,21f)}
                 "profile" -> {circle(12f,7f,3.5f);canvas.drawArc(4f,12f,20f,25f,190f,160f,false,pen)}
                 "plus" -> {line(12f,5f,12f,19f);line(5f,12f,19f,12f)}
+                "close" -> {line(6f,6f,18f,18f);line(18f,6f,6f,18f)}
                 "bell" -> {path(4f,18f,6f,15f,6f,10f);canvas.drawArc(6f,4f,18f,16f,180f,180f,false,pen);path(18f,10f,18f,15f,20f,18f,4f,18f);canvas.drawArc(9f,18f,15f,23f,0f,180f,false,pen)}
                 "pulse" -> {path(2f,12f,6f,12f,9f,5f,13f,20f,16f,10f,19f,12f,22f,12f)}
                 "steps" -> {canvas.drawOval(4f,3f,10f,12f,pen);canvas.drawOval(4.5f,14f,9.5f,18f,pen);canvas.drawOval(14f,7f,20f,16f,pen);canvas.drawOval(14.5f,18f,19.5f,22f,pen)}
@@ -98,14 +101,22 @@ object FitTrackUi {
         private val p=FitTrackTheme.palette(activity)
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND }
         private var fraction=if(ValueAnimator.areAnimatorsEnabled()) 0f else (score?:0)/100f
+        private var motion:ValueAnimator?=null
         init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO }
-        override fun onAttachedToWindow() { super.onAttachedToWindow();if(score!=null && ValueAnimator.areAnimatorsEnabled())ValueAnimator.ofFloat(0f,score/100f).apply{duration=380;addUpdateListener{fraction=it.animatedValue as Float;invalidate()};start()} }
+        override fun onAttachedToWindow() { super.onAttachedToWindow();motion?.cancel();if(score!=null && ValueAnimator.areAnimatorsEnabled())motion=ValueAnimator.ofFloat(fraction,(score/100f).coerceIn(0f,1f)).apply{duration=320;addUpdateListener{fraction=it.animatedValue as Float;invalidate()};start()} else fraction=((score?:0)/100f).coerceIn(0f,1f) }
+        override fun onDetachedFromWindow(){motion?.cancel();motion=null;super.onDetachedFromWindow()}
         override fun onDraw(c:Canvas) {
             val size=min(width,height).toFloat(); paint.strokeWidth=size*.062f
             val pad=paint.strokeWidth*.8f+size*.045f
             val bounds=RectF((width-size)/2+pad,(height-size)/2+pad,(width+size)/2-pad,(height+size)/2-pad)
             paint.color=p.divider;c.drawOval(bounds,paint)
-            if(score!=null && fraction>0f){paint.color=p.accent;c.drawArc(bounds,-90f,360f*fraction,false,paint)}
+            if(score!=null && fraction>0f){
+                paint.color=p.accent
+                if(FitTrackTheme.isDark(context as Activity))paint.shader=android.graphics.LinearGradient(bounds.left,bounds.top,bounds.right,bounds.bottom,
+                    intArrayOf(p.accent,android.graphics.Color.rgb(185,170,239)),null,android.graphics.Shader.TileMode.CLAMP)
+                c.drawArc(bounds,-90f,360f*fraction.coerceIn(0f,1f),false,paint)
+                paint.shader=null
+            }
         }
     }
 }

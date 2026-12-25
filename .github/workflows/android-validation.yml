@@ -44,18 +44,31 @@ jobs:
           FITTRACK_KEY_ALIAS: ${{ secrets.FITTRACK_KEY_ALIAS }}
           FITTRACK_KEY_PASSWORD: ${{ secrets.FITTRACK_KEY_PASSWORD }}
         run: |
-          gradle --no-daemon testDebugUnitTest assembleDebug
           test -n "$FITTRACK_KEYSTORE_PASSWORD"
           test -n "$FITTRACK_KEY_ALIAS"
           test -n "$FITTRACK_KEY_PASSWORD"
-          gradle --no-daemon assembleRelease
+          # Both variants use src/main and the shared src/test suite. Test the actual
+          # release variant; never skip fresh test execution when task outputs are cached.
+          gradle --build-cache :app:testReleaseUnitTest --rerun :app:assembleRelease
           test -s app/build/outputs/apk/release/app-release.apk
-      # Pinned signed build 44 is the compatibility baseline until its artifact expires.
+          python3 - <<'PYTEST'
+          import pathlib, re, xml.etree.ElementTree as ET
+          source = pathlib.Path("app/src/test")
+          expected = sum(len(re.findall(r"@Test\b", p.read_text())) for p in source.rglob("*.kt"))
+          reports = list(pathlib.Path("app/build/test-results/testReleaseUnitTest").glob("TEST-*.xml"))
+          suites = [ET.parse(p).getroot() for p in reports]
+          count = sum(int(s.get("tests", 0)) for s in suites)
+          failed = sum(int(s.get("errors", 0)) + int(s.get("failures", 0)) for s in suites)
+          skipped = sum(int(s.get("skipped", 0)) for s in suites)
+          assert expected > 0 and count >= expected and not failed and not skipped, (expected, count, failed, skipped)
+          print(f"Release variant ran {count} tests; required {expected}; failures={failed}; skipped={skipped}")
+          PYTEST
+      # Pinned signed build 47 is the compatibility baseline until its artifact expires.
       # Rotate this reference only to a verified release and update the checksum together.
       - uses: actions/download-artifact@v4
         with:
           name: fittrack-hb411-debug
-          run-id: 51741069487
+          run-id: 51748607762
           github-token: ${{ github.token }}
           path: baseline-for-signing
       - name: Verify release identity and upgrade compatibility
@@ -65,7 +78,7 @@ jobs:
           previous=baseline-for-signing/release/app-release.apk
           release=app/build/outputs/apk/release/app-release.apk
           test -s "$previous"
-          printf '%s  %s\n' '2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48' "$previous" | sha256sum --check
+          printf '%s  %s\n' '13c83213ce29345e49cd680a41c121236db470c183ead411b2bd09d4a346eb91' "$previous" | sha256sum --check
           tools="$ANDROID_HOME/build-tools/36.0.0"
           # Both signatures must verify, and every signer must match exactly.
           certs() {
@@ -85,36 +98,105 @@ jobs:
           read -r release_package release_version <<< "$(details "$release")"
           test "$previous_package" = com.fittrack.healthbridge
           test "$release_package" = "$previous_package"
-          test "$previous_version" = 44
+          test "$previous_version" = 47
           [[ "$release_version" =~ ^[0-9]+$ ]]
           (( release_version > previous_version ))
+          # Task output caching must never allow delivery of an older APK.
+          test "$release_version" = "$GITHUB_RUN_NUMBER"
           {
             echo "Package: $release_package"
             echo "Version code: $release_version (upgrade baseline: $previous_version)"
             echo "SHA256: $(sha256sum "$release" | awk '{print $1}')"
             printf 'Signer certificate SHA-256: %s\n' "$release_certs"
-            echo "Release signatures verified; compatibility confirmed against signed build 44."
+            echo "Release signatures verified; compatibility confirmed against signed build 47."
           } | tee app/build/outputs/apk/release/verification.txt
+      - name: Stage verified release
+        run: |
+          mkdir -p verified-apk/release
+          cp app/build/outputs/apk/release/app-release.apk verified-apk/release/
+          cp app/build/outputs/apk/release/verification.txt verified-apk/release/
       - uses: actions/upload-artifact@v4
         if: success()
         with:
+          # Preserve the historical artifact and release/ path for existing consumers.
+          # There is only a verified signed release APK in future validation archives.
           name: fittrack-hb411-debug
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/release/verification.txt
+          path: verified-apk/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fittrack-release-unit-tests
+          path: app/build/test-results/testReleaseUnitTest/TEST-*.xml
+          if-no-files-found: warn
+
+  # Prepare a fresh emulator snapshot in parallel with the APK build. Only clean
+  # platform state is cached; test shards never save an attached app or its data.
+  prepare-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      cache-key: ${{ steps.key.outputs.value }}
+    steps:
+      - name: Clean emulator cache key
+        id: key
+        shell: bash
+        run: echo "value=fittrack-clean-avd-v1-${ImageOS:-ubuntu}-${ImageVersion:-unknown}-api35-google-x86_64-pixel6" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/test.avd
+            ~/.android/avd/test.ini
+            /usr/local/lib/android/sdk/system-images/android-35/google_apis/x86_64
+          key: ${{ steps.key.outputs.value }}
+          lookup-only: true
+      - name: Enable KVM for clean snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Boot clean emulator and generate only a pristine snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: true
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            test -z "$(adb shell pm list packages com.fittrack.healthbridge)"
+            echo "Verified clean emulator; no FitTrack APK or records installed."
+      - uses: actions/cache/save@v4
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.android/avd/test.avd
+            ~/.android/avd/test.ini
+            /usr/local/lib/android/sdk/system-images/android-35/google_apis/x86_64
+          key: ${{ steps.key.outputs.value }}
 
 
   ui-screenshots:
-    needs: test-and-build
+    needs: [test-and-build, prepare-emulator]
     runs-on: ubuntu-latest
     timeout-minutes: 18
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 17
       matrix:
-        suite: [dark, light, upgrade-history]
+        suite: [dark, light]
+        section: [measure, body, quick, habits, analytics, profile, sync, home]
+        include:
+          - suite: upgrade-history
+            section: full
     permissions:
       contents: read
       actions: read
@@ -141,19 +223,57 @@ jobs:
         if: matrix.suite == 'upgrade-history'
         with:
           name: fittrack-hb411-debug
-          run-id: 51741069487
+          run-id: 51748607762
           github-token: ${{ github.token }}
           path: baseline-for-ui
       - name: Verify exact upgrade input
         if: matrix.suite == 'upgrade-history'
         run: |
-          printf '%s  %s\n' '2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48' baseline-for-ui/release/app-release.apk | sha256sum --check
+          printf '%s  %s\n' '13c83213ce29345e49cd680a41c121236db470c183ead411b2bd09d4a346eb91' baseline-for-ui/release/app-release.apk | sha256sum --check
+      # Restore only. A cache miss (or optional prewarm failure) falls back
+      # to the same disposable cold boot, never to skipping signed verification.
+      - uses: actions/cache/restore@v4
+        id: restore-emulator
+        if: needs.prepare-emulator.outputs.cache-key != ''
+        continue-on-error: true
+        with:
+          path: |
+            ~/.android/avd/test.avd
+            ~/.android/avd/test.ini
+            /usr/local/lib/android/sdk/system-images/android-35/google_apis/x86_64
+          key: ${{ needs.prepare-emulator.outputs.cache-key }}
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Capture actual APK on Android emulator
+      - name: Capture actual APK on cached clean Android emulator
+        id: warm-ui
+        if: steps.restore-emulator.outputs.cache-hit == 'true'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 75
+          disable-animations: true
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            touch "$RUNNER_TEMP/fittrack-signed-check-started"
+            python3 scripts/capture_ui.py --suite ${{ matrix.suite }} --section ${{ matrix.section }}
+      - name: Do not retry an actual app/test failure
+        if: steps.warm-ui.outcome == 'failure'
+        run: |
+          if [ -f "$RUNNER_TEMP/fittrack-signed-check-started" ]; then
+            echo "::error::The signed UI assertions started and failed; preserve that result."
+            exit 1
+          fi
+          echo "Clean snapshot failed before tests started; booting a fresh emulator."
+      - name: Capture actual APK on fresh Android emulator
+        if: steps.restore-emulator.outputs.cache-hit != 'true' || steps.warm-ui.outcome == 'failure'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -161,11 +281,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 scripts/capture_ui.py --suite ${{ matrix.suite }}
+          force-avd-creation: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 scripts/capture_ui.py --suite ${{ matrix.suite }} --section ${{ matrix.section }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fittrack-ui-screenshots-${{ matrix.suite }}
+          name: fittrack-ui-screenshots-${{ matrix.suite }}-${{ matrix.section }}
           path: ui-screenshots/
           if-no-files-found: warn

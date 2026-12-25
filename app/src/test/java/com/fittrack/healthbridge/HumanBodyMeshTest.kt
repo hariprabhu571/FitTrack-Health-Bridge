@@ -28,6 +28,10 @@ class HumanBodyMeshTest {
         assertEquals(0,mesh.vertexCount%3)
         var positiveDepth=false; var negativeDepth=false; var head=false; var foot=false
         val v=mesh.vertices
+        assertEquals(mesh.vertexCount,mesh.clothing.size)
+        assertTrue(mesh.clothing.all { it.isFinite() && it in 0f..1f })
+        assertTrue(mesh.clothing.any { it>=.99f })
+        assertTrue(mesh.clothing.any { it==0f })
         for(i in v.indices step 7) {
             for(j in i..i+6) assertTrue(v[j].isFinite())
             if(v[i+2]>.08f) positiveDepth=true
@@ -48,6 +52,7 @@ class HumanBodyMeshTest {
             val inputs=regions.associate { requireNotNull(it.key) to it.referenceCm*factor }
             val changed=HumanBodyMesh.build(HumanBodyMesh.Inputs(circumferences=inputs))
             assertEquals(base.vertexCount,changed.vertexCount)
+            assertTrue(base.clothing.contentEquals(changed.clothing))
             var changedPosition=false
             for(i in base.vertices.indices step 7) {
                 assertEquals(base.vertices[i+6],changed.vertices[i+6],0f)
@@ -74,5 +79,40 @@ class HumanBodyMeshTest {
         val wrist=HumanBodyMesh.Region.WRIST
         assertTrue(outer(changed,waist,.255f,.29f)>outer(base,waist,.255f,.29f)+.025f)
         assertTrue(outer(changed,wrist,-.125f,-.055f)>outer(base,wrist,-.125f,-.055f)+.004f)
+    }
+
+    @Test fun fittedTrunksCoverPelvisAndDoNotExtendToHandsOrTorso() {
+        assertEquals(1f,HumanBodyMesh.shortsMask(0f,0f),0f)
+        assertEquals(1f,HumanBodyMesh.shortsMask(.18f,-.22f),0f)
+        assertEquals(1f,HumanBodyMesh.shortsMask(-.18f,-.22f),0f)
+        assertEquals(0f,HumanBodyMesh.shortsMask(.31f,-.13f),0f)
+        assertEquals(0f,HumanBodyMesh.shortsMask(.1f,.48f),0f)
+        assertEquals(0f,HumanBodyMesh.shortsMask(0f,-.56f),0f)
+    }
+
+    private fun identity()=FloatArray(16).apply { this[0]=1f;this[5]=1f;this[10]=1f;this[15]=1f }
+
+    @Test fun frontmostTriangleWinsAndEmptySpaceDoesNotSelect() {
+        fun triangle(z:Float,r:HumanBodyMesh.Region)=floatArrayOf(
+            -.6f,-.4f,z,0f,0f,1f,r.ordinal.toFloat(),
+            .6f,-.4f,z,0f,0f,1f,r.ordinal.toFloat(),
+            0f,.6f,z,0f,0f,1f,r.ordinal.toFloat()
+        )
+        val vertices=triangle(.3f,HumanBodyMesh.Region.HIP)+triangle(-.2f,HumanBodyMesh.Region.WAIST)
+        assertEquals(HumanBodyMesh.Region.WAIST,HumanBodyMesh.pickRegion(vertices,identity(),200f,200f,400,400))
+        assertEquals(null,HumanBodyMesh.pickRegion(vertices,identity(),0f,0f,400,400))
+        // Zoom and rotation follow the exact rendered matrix rather than an unprojected tap.
+        val reverse=identity().apply{this[0]=-1.25f;this[5]=1.25f;this[10]=-1f}
+        assertEquals(HumanBodyMesh.Region.HIP,HumanBodyMesh.pickRegion(vertices,reverse,200f,200f,400,400))
+    }
+
+    @Test fun renderedReferenceWaistCanBePickedAtCenterAfterRotationAndDeformation() {
+        for(input in listOf(HumanBodyMesh.Inputs(),HumanBodyMesh.Inputs(circumferences=mapOf("waist" to 108f)))) {
+            val mesh=HumanBodyMesh.build(input)
+            val front=identity()
+            val back=identity().apply{this[0]=-1f;this[10]=-1f}
+            for(matrix in listOf(front,back))
+                assertEquals(HumanBodyMesh.Region.WAIST,HumanBodyMesh.pickRegion(mesh.vertices,matrix,200f,150f,400,400))
+        }
     }
 }

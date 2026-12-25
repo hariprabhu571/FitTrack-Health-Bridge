@@ -33,10 +33,8 @@ def wait_ui():
             shell("cmd statusbar collapse")
             shell("wm dismiss-keyguard")
         path="/sdcard/fittrack-ui.xml"
-        shell("rm -f "+path)
         try:
-            shell("uiautomator dump "+path)
-            root=ET.fromstring(adb("exec-out","cat",path,stdout=subprocess.PIPE).stdout)
+            root=ET.fromstring(shell("rm -f "+path+" && uiautomator dump "+path+" >/dev/null && cat "+path))
         except (ET.ParseError, subprocess.CalledProcessError):
             continue
         window=root.find("node")
@@ -79,7 +77,7 @@ def tap_node(n):
     shell("input tap %d %d"%((x1+x2)//2,(y1+y2)//2))
 def shot(name, root):
     page=name.split("-")[0].title()
-    if page in ('Home','Profile','Measure','Analytics') and not any(n.get("content-desc")==page and n.get("selected")=="true"
+    if page in ('Home','Profile','Measure','Timeline') and not any(n.get("content-desc")==page and n.get("selected")=="true"
                for n in root.iter("node")):
         raise AssertionError("Incorrect navigation selection for "+name)
     if not focused(): raise AssertionError("Overlay before "+name)
@@ -96,7 +94,7 @@ def start():
 def choose(root,label):
     for attempt in range(5):
         for n in root.iter("node"):
-            if label in [n.get("text"),n.get("content-desc")]:
+            if label in [n.get("text"),n.get("content-desc")] or (n.get("content-desc") or "").startswith(label+", "):
                 coords=list(map(int,re.findall(r"\d+",n.get("bounds"))))
                 if len(coords)==4 and coords[3]-coords[1]>30:
                     tap_node(n)
@@ -117,8 +115,14 @@ def scroll_until(root,text,up=False,attempts=6):
     require(root,text)
     return root
 
-def open_history(root):
-    return choose(choose(choose(root,"Measure"),"Measure now"),"Measurement history")
+def open_history(root,baseline=False):
+    root=choose(root,"Measure")
+    if baseline:
+        return choose(choose(root,"Measure now"),"Measurement history")
+    return choose(choose(root,"Trends & History"),"Scale history import / export")
+
+def open_manual_entries(root):
+    return choose(choose(root,"Quick add"),"Manual entries")
 
 def assert_history_controls(root,demo):
     for label in ("Export history to file","Import history from file"):
@@ -137,10 +141,8 @@ def wait_document_ui():
     for _ in range(12):
         time.sleep(.5)
         path="/sdcard/fittrack-picker.xml"
-        shell("rm -f "+path)
         try:
-            shell("uiautomator dump "+path)
-            root=ET.fromstring(adb("exec-out","cat",path,stdout=subprocess.PIPE).stdout)
+            root=ET.fromstring(shell("rm -f "+path+" && uiautomator dump "+path+" >/dev/null && cat "+path))
         except (ET.ParseError,subprocess.CalledProcessError):
             continue
         node=root.find("node")
@@ -164,7 +166,7 @@ def picker_downloads(root):
     return wait_document_ui()
 
 def import_history_fixture(root):
-    """Seed actual scale history with synthetic, intentionally duplicated rows on build 44."""
+    """Seed actual scale history with synthetic, intentionally duplicated rows on build 47."""
     name="fittrack-history-test-input.txt"
     today=datetime.date.today()
     lines=[
@@ -177,7 +179,7 @@ def import_history_fixture(root):
         fixture.write_text(expected+"\n"+lines[0]+"\n",encoding="utf-8")
         shell("mkdir -p /sdcard/Download")
         adb("push",str(fixture),"/sdcard/Download/"+name)
-    root=open_history(root)
+    root=open_history(root,baseline=True)
     require(root,"No saved measurements yet")
     root=assert_history_controls(root,demo=False)
     tap_node(require(root,"Import history from file"))
@@ -190,7 +192,7 @@ def import_history_fixture(root):
     tap_node(file_node)
     root=wait_ui()
     require(root,"83.25 kg")
-    shot("baseline-44-history-before-upgrade",root)
+    shot("baseline-47-history-before-upgrade",root)
     return root,expected
 
 def export_history_fixture(root,expected):
@@ -211,14 +213,14 @@ def export_history_fixture(root,expected):
     shot("history-real-exported",root)
     return root
 
-def save_water(root,amount):
+def save_water(root,amount,baseline=False):
     root=choose(choose(root,"Quick add"),"Water")
     tap(root,"Water (L)");time.sleep(.5)
     shell("input text "+amount);time.sleep(.5)
     if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
     root=wait_ui();require(root,amount)
     root=choose(root,"Save entry")
-    root=scroll_until(root,"Manual entries")
+    root=scroll_until(root,"Manual entries") if baseline else open_manual_entries(root)
     require(root,"Manual entries")
     return scroll_until(root,amount+"0 L" if amount=="0.5" else amount+" L")
 
@@ -245,7 +247,9 @@ def installed_version():
     assert match is not None,"FitTrack package version missing"
     return int(match.group(1))
 
-def tour(root,theme):
+SECTIONS=("measure","body","quick","habits","analytics","profile","sync","home")
+
+def tour(root,theme,section="full"):
     def capture(name,expected):
         print("Checking",name,theme,flush=True)
         shot(name+"-"+theme,root)
@@ -258,113 +262,219 @@ def tour(root,theme):
         nonlocal root
         shell("input keyevent BACK")
         root=wait_ui()
-    go("Measure")
-    capture("measure","Latest saved")
-    require(root,"↓ −0.40 kg")
-    require(root,"↓ −0.1")
-    root=scroll_until(root,"Weight · 7 days")
-    capture("measure-weight-7-days","Weight · 7 days")
-    root=scroll_until(root,"Sample HB-411 · 7 of 7 recorded days")
-    capture("measure-weight-7-days-coverage","Sample HB-411 · 7 of 7 recorded days")
-    root=scroll_until(root,"Measure now",up=True)
-    go("Measure now")
-    capture("live","Ready to measure")
-    require(root,"90.00 kg")
-    go("Preview measurement");capture("live-preview","90.00 kg")
-    go("Scale profile");capture("scale-profile","Save profile");back()
-    go("Measurement history")
-    capture("history","Export history")
-    require(root,"Sample weight measurements")
-    require(root,"Exit demo to import or export history")
-    root=assert_history_controls(root,demo=True)
-    require(root,"90.00 kg")
-    back()
-    back()
-    go("3D body visualization")
-    root,bounds=wait_body_model(root)
-    time.sleep(1);root,bounds=wait_body_model(wait_ui())
-    capture("body","Select region")
-    # Drag inside the measured model bounds rather than on the rail controls.
-    x1,y1,x2,y2=bounds
-    y=(y1+y2)//2
-    shell("input swipe %d %d %d %d 550"%(x1+(x2-x1)//4,y,x1+3*(x2-x1)//4,y))
-    time.sleep(.8);root,_=wait_body_model(wait_ui())
-    capture("body-dragged","Select region")
-    go("Reset")
-    go("Metrics");capture("body-metrics","Waist")
-    if theme=="dark":
-        # Save a different synthetic circumference while the existing model screen is open.
-        # Returning must refresh both the metric rail and the previous-input action.
-        go("Measurements")
-        tap(root,"Waist in centimeters");time.sleep(.3)
+    def contains_section(name):
+        return section in ("full",name)
+    def selected(label):
+        assert any(n.get("selected")=="true" and (
+            n.get("text")==label or (n.get("content-desc") or "").startswith(label))
+            for n in root.iter("node")), "Selection not confirmed: "+label
+    def scroll_selected(label):
+        nonlocal root
+        for _ in range(7):
+            if any(n.get("selected")=="true" and (n.get("text")==label or
+                (n.get("content-desc") or "").startswith(label)) for n in root.iter("node")):
+                return
+            shell("input swipe 510 1770 510 530 390");root=wait_ui()
+        selected(label)
+    if contains_section("measure"):
+        go("Measure")
+        capture("measure","Live scale reading")
+        root=scroll_until(root,"Latest saved")
+        capture("measure-saved","Latest saved")
+        root=scroll_until(root,"↓ −0.40 kg")
+        require(root,"↓ −0.40 kg")
+        root=scroll_until(root,"↓ −0.1")
+        require(root,"↓ −0.1")
+        go("Trends & History")
+        root=scroll_until(root,"Weight · 7 days")
+        capture("measure-weight-7-days","Weight · 7 days")
+        root=scroll_until(root,"Sample scale readings · 7 of 7 recorded days")
+        capture("measure-weight-7-days-coverage","Sample scale readings · 7 of 7 recorded days")
+        root=scroll_until(root,"Selected point",up=True)
+        require(root,"90.00 kg")
+        go("Previous point");capture("measure-previous-point","90.40 kg")
+        go("Next point");require(root,"90.00 kg")
+        go("Measure")
+        go("Measure now")
+        capture("live","Ready to measure")
+        require(root,"90.00 kg")
+        go("Preview measurement");capture("live-preview","90.00 kg")
+        # Candidate history is intentionally reached through Trends & History;
+        # the v47 compatibility fixture uses its original Measure Now link.
+        root=open_history(root)
+        capture("history","Export history")
+        require(root,"Sample weight measurements")
+        require(root,"Exit demo to import or export history")
+        root=assert_history_controls(root,demo=True)
+        require(root,"90.00 kg")
+    if contains_section("body"):
+        go("Measure")
+        go("3D body visualization")
+        root,bounds=wait_body_model(root)
+        time.sleep(1);root,bounds=wait_body_model(wait_ui())
+        capture("body","Select region")
+        x1,y1,x2,y2=bounds
+        y=(y1+y2)//2
+        shell("input swipe %d %d %d %d 550"%(x1+(x2-x1)//4,y,x1+3*(x2-x1)//4,y))
+        time.sleep(.8);root,_=wait_body_model(wait_ui())
+        capture("body-dragged","Select region")
+        go("Reset")
+        root,bounds=wait_body_model(root)
+        x1,y1,x2,y2=bounds
+        shell("input tap %d %d"%((x1+x2)//2,y1+int(.375*(y2-y1))))
+        root,_=wait_body_model(wait_ui())
+        capture("body-hit","Waist · Current measurements")
+        root=scroll_until(root,"Edit tape value")
+        go("Edit tape value")
+        tap(root,"Waist in centimeters")
         shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 96")
-        if "mInputShown=true" in shell("dumpsys input_method"): shell("input keyevent BACK")
-        root=wait_ui();require(root,"96")
-        go("Save measurements");require(root,"Saved locally")
-        back();root,_=wait_body_model(root)
-        capture("body-current-after-tape","96.0 cm")
-        go("Previous inputs");root,_=wait_body_model(root)
-        capture("body-previous","94.0 cm")
-        require(root,"Previous measurements")
-        go("Reference form");root,_=wait_body_model(root)
-        require(root,"Generic reference form")
-        go("Your inputs");root,_=wait_body_model(root)
-        require(root,"96.0 cm")
-    go("Body")
-    go("Zoom in");capture("zoom","Zoom out");go("Reset")
-    go("Side");capture("side","Zoom in")
-    go("Back");capture("rear","Zoom in")
-    go("Front")
-    if any(n.get("content-desc")=="Previous inputs" or n.get("text")=="Previous inputs" for n in root.iter("node")):
-        go("Previous inputs");root,_=wait_body_model(root)
-    go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Your inputs")
-    go("Select region");capture("regions","Anatomical region")
-    go("Waist");capture("selected","Waist")
-    back()
-    go("Quick add");capture("quick","Manual weight")
-    for title,slug in [("Meal","meal"),("Water","water"),("Workout","workout"),("Sleep","sleep-entry"),("Manual weight","manual-weight")]:
-        go(title)
-        if title=="Meal":
-            capture("meal-import","Demo meals")
-            go("Nutrition sources");capture("writers","Sample records only");back()
-            go("Enter manually")
-        capture(slug,"Save entry")
-        # The save-and-isolation assertion is in the independent upgrade-history shard.
+        if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
+        root=wait_ui()
+        capture("body-edit-preview","Preview · 96.0 cm")
+        go("Cancel");require(root,"Saved circumference: 94.0 cm")
+        if theme=="light":
+            go("History");capture("body-tape-history","Waist · Tape history");back()
+        root,bounds=wait_body_model(root)
+        x1,y1,x2,y2=bounds
+        shell("input tap %d %d"%(x1+8,y1+8))
+        root,_=wait_body_model(wait_ui());require(root,"Drag to rotate")
+        go("Metrics");capture("body-metrics","Waist")
+        if theme=="dark":
+            # Save a different synthetic circumference while the existing model screen is open.
+            go("Measurements")
+            tap(root,"Waist in centimeters");time.sleep(.3)
+            shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 96")
+            if "mInputShown=true" in shell("dumpsys input_method"): shell("input keyevent BACK")
+            root=wait_ui();require(root,"96")
+            go("Save measurements");root=scroll_until(root,"Saved locally",up=True);require(root,"Saved locally")
+            back();root,_=wait_body_model(root)
+            capture("body-current-after-tape","96.0 cm")
+            go("Previous inputs");root,_=wait_body_model(root)
+            capture("body-previous","94.0 cm")
+            require(root,"Previous measurements")
+            go("Reference form");root,_=wait_body_model(root)
+            require(root,"Generic reference form")
+            go("Your inputs");root,_=wait_body_model(root)
+            require(root,"96.0 cm")
+            # Historical rows must reflect the successful tape edit (not the cancelled preview).
+            go("Body");go("Select region");go("Waist")
+            go("History");capture("body-tape-history","Waist · Tape history")
+            require(root,"96.0");require(root,"94.0");back()
+            root,bounds=wait_body_model(root)
+            x1,y1,x2,y2=bounds
+            shell("input tap %d %d"%(x1+8,y1+8));root=wait_ui()
+        go("Body")
+        go("Zoom in");capture("zoom","Zoom out");go("Reset")
+        go("Side");capture("side","Zoom in")
+        go("Back");capture("rear","Zoom in")
+        go("Front")
+        if any(n.get("content-desc")=="Previous inputs" or n.get("text")=="Previous inputs" for n in root.iter("node")):
+            go("Previous inputs");root,_=wait_body_model(root)
+        go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Your inputs")
+        go("Select region");capture("regions","Anatomical region")
+        go("Waist");capture("selected","Waist")
         back()
-        if title=="Meal":back()
-    go("Tape measurement");capture("tape","Waist")
-    back();go("Scale reading");require(root,"Ready to measure");back();go("Habit");capture("habits","Add habit")
-    go("+ Add habit");capture("habit-new","Create habit");back()
-    go("Weekly");capture("habits-week","Weekly");go("Monthly");capture("habits-month","Monthly");go("Daily")
-    go("Details 10,000 steps");capture("habit-detail","30 days")
-    go("Custom");capture("habit-range","Custom date range");back()
-    go("Customize calendar colors");capture("habit-colors","Calendar status colors");back()
-    go("Edit habit");capture("habit-edit","Edit habit");back()
-    go("Analytics");capture("analytics","Weight trend")
-    go("Manual");capture("manual-chart","Manual");go("HB-411")
-    go("Weekly / monthly reports");capture("reports","Weekly");go("Weekly");capture("weekly","Last 7 days");back()
-    go("Insights");capture("insights","Weight trend");back()
-    go("Goals & plan");capture("goals","Weight target")
-    root=scroll_until(root,"Distance reduced · 25%");capture("goals-weight-progress","Distance reduced · 25%")
-    root=scroll_until(root,"Set target",up=True)
-    go("Set target");capture("target","Save");back();back()
-    go("Profile");go("My profile");capture("display-name","Display name");back();go("Settings");capture("settings","Appearance")
-    shell("input swipe 500 1690 500 800 350");root=wait_ui();capture("privacy","Restore scale")
-    go("Advanced scale diagnostics");capture("advanced","Scan 12 seconds");back()
-    shell("input swipe 500 700 500 1750 350");root=wait_ui()
-    go("Reminders");capture("reminders","Weigh-in")
-    root=scroll_until(root,"Water");capture("reminders-water","Water")
-    root=scroll_until(root,"Workout");capture("reminders-workout","Workout");back()
-    go("Sync permissions");capture("sync","Health Connect")
-    go("Nutrition");capture("nutrition","Energy")
-    require(root,"Protein")
-    root=scroll_until(root,"Protein target progress: 78 percent")
-    capture("nutrition-protein-goal","Protein target progress: 78 percent")
-    require(root,"Target 130.0 g")
-    go("Home")
-    tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Sleep,"))
-    tap_node(tile);root=wait_ui();capture("sleep","Last 7 nights")
-    go("Home");shell("input swipe 500 1600 500 700 300");root=wait_ui();go("Daily timeline");capture("timeline","Timeline")
+        go("Measure")
+        go("Tape measurements");capture("tape","Waist");back()
+    if contains_section("quick"):
+        go("Home")
+        go("Quick add");capture("quick","Manual entries")
+        for label in ("Measure","Meal","Water","Workout","Sleep","Habit"):
+            require(root,label)
+        go("Close quick add")
+        for title,slug in [("Meal","meal"),("Water","water"),("Workout","workout"),("Sleep","sleep-entry")]:
+            go("Quick add");go(title)
+            if title=="Meal":
+                capture("meal-import","Demo meals")
+                go("Nutrition sources");capture("writers","Sample records only");back()
+                go("Enter manually")
+            root=scroll_until(root,"Save entry")
+            capture(slug,"Save entry")
+            back()
+            if title=="Meal":back()
+        go("Measure");go("Add manual weight");capture("manual-weight","Save entry");back()
+        go("Quick add");go("Measure")
+        if not any("Ready to measure" in (n.get("text") or "") for n in root.iter("node")):
+            require(root,"Live scale reading")
+            go("Measure now")
+        require(root,"Ready to measure");back()
+    if contains_section("habits"):
+        go("Home");go("Quick add");go("Habit");capture("habits","Add habit")
+        go("+ Add habit");capture("habit-new","Create habit");back()
+        go("Weekly");capture("habits-week","Weekly");go("Monthly");capture("habits-month","Monthly");go("Daily")
+        go("Details 10,000 steps");capture("habit-detail","30 days")
+        go("Custom");capture("habit-range","Custom date range");back()
+        today=datetime.date.today()
+        go(f"{today.day} {today.strftime('%b %Y')} · Completed")
+        root=scroll_until(root,"Selected day")
+        capture("habit-selected-day","Selected day")
+        for detail in ("Recorded","Target","Source"):
+            root=scroll_until(root,detail);require(root,detail)
+        root=scroll_until(root,"Fixed status colors")
+        capture("habit-colors","Fixed status colors")
+        go("Edit habit");capture("habit-edit","Edit habit");back()
+    if contains_section("analytics"):
+        go("Measure");go("Trends & History")
+        root=scroll_until(root,"Weight · 7 days")
+        capture("analytics","Weight · 7 days")
+        root=scroll_until(root,"30 days",up=True)
+        go("30 days");require(root,"Weight · 30 days")
+        require(root,"90 days");require(root,"All")
+        go("Manual weight");capture("manual-chart","Manual weight")
+        scroll_selected("Manual weight");selected("Manual weight")
+        go("Scale weight");scroll_selected("Scale weight");selected("Scale weight")
+        # Generic Analytics still exists as a child of Home's non-scale metric tiles.
+        go("Home")
+        tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Steps,"))
+        tap_node(tile);root=wait_ui()
+        capture("analytics-generic","Steps trend")
+        go("Weekly / monthly reports");capture("reports","Weekly");go("Weekly");capture("weekly","Last 7 days");back()
+        go("Insights");capture("insights","Weight trend");back()
+        go("Goals & plan");capture("goals","Weight target")
+        root=scroll_until(root,"Distance reduced")
+        capture("goals-weight-progress","Distance reduced");require(root,"25 percent")
+        root=scroll_until(root,"Set target")
+        go("Set target");capture("target","Save");back();back()
+    if contains_section("profile"):
+        go("Profile");go("My profile");capture("display-name","Edit profile")
+        for label in ("Display name","Age (years)","Height (cm)","Sex used for estimates","Save profile"):
+            root=scroll_until(root,label);require(root,label)
+        capture("scale-profile","Save profile")
+        go("Save profile");capture("profile-saved","Alex Morgan")
+        root=scroll_until(root,"90.0 kg");require(root,"90.0 kg")
+        go("Settings");capture("settings","Appearance")
+        root=scroll_until(root,"Restore scale");capture("privacy","Restore scale")
+        go("Advanced scale diagnostics");capture("advanced","Scan 12 seconds");back()
+    if contains_section("sync"):
+        go("Profile");go("Settings")
+        go("Reminders");capture("reminders","Weigh-in")
+        root=scroll_until(root,"Water");capture("reminders-water","Water")
+        root=scroll_until(root,"Workout");capture("reminders-workout","Workout");back()
+        go("Sync permissions");capture("sync","Sample data");require(root,"Demo session · no live sync")
+        go("Nutrition");capture("nutrition","Energy")
+        require(root,"Protein")
+        root=scroll_until(root,"Protein target progress: 78 percent")
+        capture("nutrition-protein-goal","Protein target progress: 78 percent")
+        require(root,"Target 130.0 g")
+        root=scroll_until(root,"Monthly",up=True)
+        go("Monthly");capture("nutrition-monthly","days with records")
+        today=datetime.date.today()
+        go(f"{today.strftime('%a')}, {today.day} {today.strftime('%b %Y')} · All four nutrients")
+        root=scroll_until(root,"Selected day");capture("nutrition-monthly-day","Selected day")
+        root=scroll_until(root,"Daily",up=True);go("Daily")
+        go("More nutrients");capture("nutrition-daily-nutrients","More nutrients");back()
+        go("Meal detail");capture("nutrition-meal-detail","Meal detail");back()
+    if contains_section("home"):
+        go("Home")
+        root=scroll_until(root,"7h 20m")
+        tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Sleep,"))
+        tap_node(tile);root=wait_ui();capture("sleep","Last 7 nights")
+        go("Home");go("Daily timeline");capture("timeline","Timeline")
+        go("Scale");capture("timeline-scale-filter","HB-411");selected("Scale")
+        go("Manual");selected("Manual")
+        assert not any("Greek yogurt & berries" in (n.get("text") or "") for n in root.iter("node")), "Imported meals leaked into Manual filter"
+        go("All sources")
+        go("Nutrition");capture("timeline-nutrition-filter","Greek yogurt & berries")
     return root
 
 def candidate_input():
@@ -375,21 +485,21 @@ def candidate_input():
     digest=hashlib.sha256(apk.read_bytes()).hexdigest()
     assert f"SHA256: {digest}" in verified,"Candidate differs from package verified by build job"
     assert f"Package: {PACKAGE}" in verified and "Signer certificate SHA-256:" in verified
-    version=re.search(r"Version code: (\d+) \(upgrade baseline: 44\)",verified)
-    assert version and int(version.group(1))>44,"Candidate version not verified as newer than baseline"
+    version=re.search(r"Version code: (\d+) \(upgrade baseline: 47\)",verified)
+    assert version and int(version.group(1))>47,"Candidate version not verified as newer than baseline"
     print("Signed candidate APK SHA256",digest,"version",version.group(1),flush=True)
     return apk,int(version.group(1))
 
 def configure_emulator():
     assert shell("getprop ro.kernel.qemu").strip()=="1"
-    shell("cmd uimode night yes")
-    # Screenshot dimensions roughly match a modern 393dp phone.
-    shell("wm size 1080x2340");shell("wm density 440")
-    shell("settings put system font_scale 1.0")
-    shell("settings put global window_animation_scale 0")
-    shell("settings put global transition_animation_scale 0")
-    shell("settings put global animator_duration_scale 0")
-    shell("cmd statusbar collapse");shell("wm dismiss-keyguard")
+    # A cached AVD is allowed only if the app is absent, so each shard still
+    # begins with a truly fresh installation and never inherits app data.
+    assert not shell("pm list packages "+PACKAGE).strip(), "Expected pristine emulator before signed install"
+    # Same modern 393dp screenshot geometry and motion settings, one ADB round trip.
+    shell("set -e; cmd uimode night yes; wm size 1080x2340; wm density 440; "
+          "settings put system font_scale 1.0; settings put global window_animation_scale 0; "
+          "settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; "
+          "cmd statusbar collapse; wm dismiss-keyguard")
 
 def install_candidate(apk,version):
     adb("install","-r",str(apk))
@@ -397,7 +507,7 @@ def install_candidate(apk,version):
 
 def assert_candidate_empty(root):
     shot("home-empty-dark",root);require(root,"No score")
-    root=choose(root,"Measure");shot("measure-empty-dark",root);require(root,"No saved measurements")
+    root=choose(root,"Measure");root=scroll_until(root,"No saved measurements");shot("measure-empty-dark",root);require(root,"No saved measurements")
     assert not any("↓" in n.get("text","") or "↑" in n.get("text","") for n in root.iter("node"))
     root=choose(choose(root,"Quick add"),"Meal")
     time.sleep(2);root=wait_ui()
@@ -411,56 +521,74 @@ def enter_demo(root):
     return choose(root,"Start demo")
 
 def assert_demo_home_profile(root,theme):
-    shot("home-"+theme,root);require(root,"Daily habit consistency");require(root,"10,420");require(root,"7h 20m");require(root,"Today's habits")
-    root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"Alex Morgan");require(root,"My progress");require(root,"90.0 kg");require(root,"-3.4 kg")
+    shot("home-"+theme,root);require(root,"Daily habit consistency")
+    root=scroll_until(root,"10,420");require(root,"10,420")
+    root=scroll_until(root,"7h 20m");require(root,"7h 20m")
+    root=scroll_until(root,"Today's habits");require(root,"Today's habits")
+    root=choose(root,"Profile");shot("profile-"+theme,root);require(root,"Alex Morgan")
+    root=scroll_until(root,"90.0 kg");require(root,"90.0 kg")
+    root=scroll_until(root,"My progress");require(root,"My progress")
+    root=scroll_until(root,"-3.4 kg");require(root,"-3.4 kg")
     root=choose(root,"Home");require(root,"Daily habit consistency")
     return root
 
-def theme_suite(apk,version,theme):
+def theme_suite(apk,version,theme,section):
     install_candidate(apk,version)
     root=start()
     if theme=="dark":
-        root=assert_candidate_empty(root)
+        if section in ("full","measure"):
+            root=assert_candidate_empty(root)
         root=choose(choose(root,"Profile"),"Settings")
         root=choose(root,"Dark");root=choose(root,"Start demo")
     else:
         root=enter_demo(root)
         root=choose(choose(root,"Profile"),"Settings")
         root=choose(root,"Light")
-        shot("settings-light-before-reinstall",root)
-        # Test same APK reinstallation and explicit light-theme persistence in this shard.
-        shell("am force-stop "+PACKAGE)
-        install_candidate(apk,version)
-        root=start();require(root,"Daily habit consistency")
-        root=choose(choose(root,"Profile"),"Settings")
-        require(root,"End demo")
-        assert any("Light" in (n.get("text"),n.get("content-desc")) and n.get("selected")=="true"
-                   for n in root.iter("node")),"Light appearance did not persist after reinstall"
-        shot("settings-light-after-reinstall",root)
+        if section in ("full","profile"):
+            shot("settings-light-before-reinstall",root)
+            shell("am force-stop "+PACKAGE)
+            install_candidate(apk,version)
+            root=start();require(root,"Daily habit consistency")
+            root=choose(choose(root,"Profile"),"Settings")
+            require(root,"End demo")
+            assert any("Light" in (n.get("text"),n.get("content-desc")) and n.get("selected")=="true"
+                       for n in root.iter("node")), "Light appearance did not persist after reinstall"
+            shot("settings-light-after-reinstall",root)
         root=choose(root,"Home")
-    root=assert_demo_home_profile(root,theme)
-    root=tour(root,theme)
-    root=choose(root,"Exit demo");require(root,"No score")
-    root=choose(root,"Measure");require(root,"No saved measurements")
-    if theme=="dark":
-        shell("am force-stop "+PACKAGE);shell("wm size 900x1900");shell("settings put system font_scale 1.2")
-        root=start();root=choose(root,"Quick add");shot("quick-small",root);require(root,"Meal")
+    if section in ("full","home"):
+        root=assert_demo_home_profile(root,theme)
+    else:
+        require(root,"Daily habit consistency")
+    root=tour(root,theme,section)
+    if section in ("full","home"):
+        if theme=="dark":
+            root=choose(root,"Home")
+            shell("settings put global animator_duration_scale 1; settings put global window_animation_scale 1; settings put global transition_animation_scale 1")
+            root=choose(root,"Quick add");shot("quick-motion-dark",root);require(root,"Manual entries")
+            root=choose(root,"Close quick add");require(root,"Daily habit consistency")
+            shell("settings put global animator_duration_scale 0; settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
+        root=choose(root,"Exit demo");require(root,"No score")
+        root=choose(root,"Measure");root=scroll_until(root,"No saved measurements")
+        require(root,"No saved measurements")
+        if theme=="dark":
+            shell("am force-stop "+PACKAGE);shell("wm size 900x1900");shell("settings put system font_scale 1.2")
+            root=start();root=choose(root,"Quick add");shot("quick-small",root);require(root,"Meal")
 
 def upgrade_history_suite(apk,version):
     baseline=pathlib.Path("baseline-for-ui/release/app-release.apk")
     assert baseline.is_file(),"Signed upgrade baseline missing"
     baseline_sha=hashlib.sha256(baseline.read_bytes()).hexdigest()
-    assert baseline_sha=="2a4b735e780a3fd15d7a4bd5856a0366db3b2e678f5aa9033e6b7023ad275a48","Wrong upgrade baseline"
-    print("Signed build 44 baseline SHA256",baseline_sha,flush=True)
+    assert baseline_sha=="13c83213ce29345e49cd680a41c121236db470c183ead411b2bd09d4a346eb91","Wrong upgrade baseline"
+    print("Signed build 47 baseline SHA256",baseline_sha,flush=True)
     adb("install","-r",str(baseline))
-    assert installed_version()==44,"Build 44 was not installed"
-    root=start();require(root,"No score");shot("baseline-44-home-empty-dark",root)
-    root=save_water(root,"0.75");require(root,"0.75 L");shot("baseline-44-water-before-upgrade",root)
+    assert installed_version()==47,"Build 47 was not installed"
+    root=start();require(root,"No score");shot("baseline-47-home-empty-dark",root)
+    root=save_water(root,"0.75",baseline=True);require(root,"0.75 L");shot("baseline-47-water-before-upgrade",root)
     root,expected=import_history_fixture(root)
     # No uninstall or data clear: both independent record stores must survive the upgrade.
     shell("am force-stop "+PACKAGE)
     install_candidate(apk,version)
-    root=start();root=choose(root,"Quick add");root=scroll_until(root,"0.75 L")
+    root=start();root=open_manual_entries(root);root=scroll_until(root,"0.75 L")
     require(root,"0.75 L")
     assert sum(n.get("text")=="0.75 L" for n in root.iter("node"))==1,"Upgrade duplicated the baseline water record"
     shot("personal-before",root)
@@ -474,7 +602,7 @@ def upgrade_history_suite(apk,version):
     root=assert_history_controls(root,demo=True);require(root,"90.00 kg")
     assert not any(n.get("text") in ("83.25 kg","83.75 kg") for n in root.iter("node"))
     shot("history-demo-isolated-dark",root)
-    root=choose(root,"Exit demo");root=choose(root,"Quick add")
+    root=choose(root,"Exit demo");root=open_manual_entries(root)
     root=scroll_until(root,"0.75 L");require(root,"0.75 L");shot("personal-after",root)
     assert not any("0.50 L" in n.get("text","") for n in root.iter("node"))
     root=open_history(root);require(root,"83.25 kg")
@@ -482,14 +610,65 @@ def upgrade_history_suite(apk,version):
     export_history_fixture(root,expected)
     print("Signed upgrade and demo isolation passed: exact history export and original water preserved.",flush=True)
 
+SCREENSHOT_GROUPS={
+    "measure": ("measure","measure-saved","measure-weight-7-days","measure-weight-7-days-coverage",
+                "measure-previous-point","live","live-preview","history"),
+    "body": ("body","body-dragged","body-hit","body-edit-preview","body-tape-history",
+             "body-metrics","zoom","side","rear","reference","regions","selected","tape"),
+    "quick": ("quick","meal-import","writers","meal","water","workout","sleep-entry","manual-weight"),
+    "habits": ("habits","habit-new","habits-week","habits-month","habit-detail","habit-range",
+               "habit-selected-day","habit-colors","habit-edit"),
+    "analytics": ("analytics","manual-chart","analytics-generic","reports","weekly","insights",
+                  "goals","goals-weight-progress","target"),
+    "profile": ("display-name","scale-profile","profile-saved","settings","privacy","advanced"),
+    "sync": ("reminders","reminders-water","reminders-workout","sync","nutrition",
+             "nutrition-protein-goal","nutrition-monthly","nutrition-monthly-day",
+             "nutrition-daily-nutrients","nutrition-meal-detail"),
+    "home": ("home","profile","sleep","timeline","timeline-scale-filter","timeline-nutrition-filter"),
+}
+UPGRADE_SCREENSHOTS={"baseline-47-home-empty-dark","baseline-47-water-before-upgrade",
+ "baseline-47-history-before-upgrade","personal-before","history-real-before-demo",
+ "water-saved-dark","history-demo-isolated-dark","personal-after","history-real-after-demo","history-real-exported"}
+def expected_screenshots(suite,section):
+    if suite=="upgrade-history":
+        return UPGRADE_SCREENSHOTS.copy()
+    sections=SECTIONS if section=="full" else (section,)
+    names={f"{name}-{suite}" for sec in sections for name in SCREENSHOT_GROUPS[sec]}
+    if suite=="dark":
+        if "measure" in sections:
+            names.update(("home-empty-dark","measure-empty-dark","nutrition-real","sources-real"))
+        if "body" in sections:
+            names.update(("body-current-after-tape-dark","body-previous-dark"))
+        if "home" in sections:
+            names.update(("quick-small","quick-motion-dark"))
+    if suite=="light" and "profile" in sections:
+        names.update(("settings-light-before-reinstall","settings-light-after-reinstall"))
+    return names
+
+def verify_screenshot_pairs(suite,section):
+    expected=expected_screenshots(suite,section)
+    png={p.stem for p in OUT.glob("*.png")}
+    xml={p.stem for p in OUT.glob("*.xml")}
+    assert png==xml, f"PNG/XML evidence mismatch: {png ^ xml}"
+    assert expected <= png, f"Missing required evidence: {expected-png}"
+    for name in expected:
+        assert (OUT/(name+".png")).stat().st_size>0
+        assert ET.parse(OUT/(name+".xml")).getroot().find("node").get("package")==PACKAGE
+    print(f"Verified {len(expected)} required screenshot/hierarchy pairs for {suite}/{section}",flush=True)
+
 if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite",required=True,choices=("dark","light","upgrade-history"))
-    suite=parser.parse_args().suite
+    parser.add_argument("--section",default="full",choices=("full",*SECTIONS))
+    args=parser.parse_args()
+    suite,section=args.suite,args.section
+    if suite=="upgrade-history" and section!="full":
+        parser.error("upgrade-history must run complete")
     apk,version=candidate_input()
     configure_emulator()
     if suite=="upgrade-history":
         upgrade_history_suite(apk,version)
     else:
-        theme_suite(apk,version,suite)
-    print("Signed smoke shard passed:",suite,flush=True)
+        theme_suite(apk,version,suite,section)
+    verify_screenshot_pairs(suite,section)
+    print("Signed smoke shard passed:",suite,section,flush=True)

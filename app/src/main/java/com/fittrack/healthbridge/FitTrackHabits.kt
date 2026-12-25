@@ -93,6 +93,7 @@ object FitTrackHabits {
     }
     /** Reads a snapshot once; calendar rendering never repeatedly parses preferences per day. */
     class Snapshot(c: Context) {
+        private val sampleSession=Demo.enabled(c)
         private val logs = obj(prefs(c).getString(LOGS, null))
         private val syncPrefs = c.getSharedPreferences("fittrack_sync", Context.MODE_PRIVATE)
         private val synced = obj(syncPrefs.getString("days", null))
@@ -122,6 +123,43 @@ object FitTrackHabits {
             }
             return day?.optDouble(key, Double.NaN)?.takeIf { it.isFinite() && it >= 0 }
                 ?: manualLogs[date.toString()].orEmpty().mapNotNull { it.values[key]?.takeIf { v -> v.isFinite() && v >= 0 } }.takeIf { it.isNotEmpty() }?.sum()
+        }
+        /** Source of the available observation, not a claim of a successful fresh sync. */
+        fun sourceOf(h:Habit,date:LocalDate):String? {
+            val day=synced.optJSONObject(date.toString())
+            if(h.mode==Mode.MANUAL){
+                val marker=logs.optJSONObject(h.id)?.optString(date.toString())
+                val marked=marker==Status.COMPLETE.name || marker==Status.MISSED.name
+                return if(marked)if(sampleSession)"Sample check-in" else "Manual check-in" else null
+            }
+            if(h.mode==Mode.WEIGHT){
+                val sources=mutableListOf<String>()
+                if((localWeights[date]?:0)>0)sources.add("HB-411")
+                if(day?.optDouble("weight",Double.NaN)?.let{it.isFinite() && it>0}==true)sources.add("Health Connect")
+                if(manualLogs[date.toString()].orEmpty().any{it.values["manualWeight"]?.let{v->v.isFinite() && v>0}==true})sources.add("Manual entry")
+                return if(sources.isEmpty())null else if(sampleSession)"Sample records" else sources.joinToString(" · ")
+            }
+            val key=when(h.mode){
+                Mode.STEPS->"steps";Mode.SLEEP->"sleepHours";Mode.PROTEIN->"protein";Mode.CALORIES->"calories"
+                Mode.WATER->"water";Mode.EXERCISE->"exerciseMinutes";else->return null
+            }
+            if(key in NutritionImport.keys && NutritionImport.hasCachedNutrition(day,nutritionPreference)){
+                if(sampleSession)return "Sample records"
+                val origin=(if(NutritionImport.cachedValue(day,key,nutritionPreference)!=null)day?.optString(key+"Source").orEmpty() else "")
+                    .ifBlank{NutritionImport.cachedMeals(day,nutritionPreference).firstOrNull()?.optString("source").orEmpty()}
+                    .ifBlank{day?.optString("mealsSource")?.takeIf{NutritionImport.matchesOrigin(nutritionPreference,it)}.orEmpty()}
+                    .ifBlank{NutritionImport.keys.firstOrNull{NutritionImport.cachedValue(day,it,nutritionPreference)!=null}
+                        ?.let{day?.optString(it+"Source")}.orEmpty()}
+                val known=NutritionImport.sourceLabel(origin)
+                return if(known!="Health Connect" || origin.isBlank())known else "Health Connect · $origin"
+            }
+            if(value(h,date)==null)return null
+            if(sampleSession)return "Sample records"
+            if(key !in NutritionImport.keys && day?.optDouble(key,Double.NaN)?.let{it.isFinite() && it>=0}==true){
+                val origin=day?.optString(key+"Source").orEmpty()
+                return if(origin.isBlank())"Health Connect" else "Health Connect · $origin"
+            }
+            return "Manual entry"
         }
         fun status(h: Habit, date: LocalDate, today: LocalDate = LocalDate.now()): Status {
             var observed = value(h, date)

@@ -362,7 +362,6 @@ class BluetoothScanActivity : Activity(), DemoSession {
   layout.addView(measureButton)
   layout.addView(saved)
   fun route(label:String,id:String){layout.addView(Button(this).apply{text=label;setOnClickListener{startActivity(Intent(this@BluetoothScanActivity,BluetoothScanActivity::class.java).putExtra("section",id))}})}
-  route("Scale profile","profile");route("Measurement history","history")
   profile.addView(FitTrackUi.label(this,"Profile for composition estimates",18f,false,true))
       ageInput = EditText(this).apply { hint = "Age (years)"; inputType = 2 }
   heightInput = EditText(this).apply { hint = "Height (cm)"; inputType = 2 }
@@ -554,7 +553,7 @@ class BluetoothScanActivity : Activity(), DemoSession {
   val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
   if (adapter == null || !adapter.isEnabled) { feedback("Enable Bluetooth first."); return }
   if (scanning) return
-  if(normal && ((ageInput.text.toString().toIntOrNull()?:0) !in 1..120 || (heightInput.text.toString().toIntOrNull()?:0) !in 80..250)){feedback("Save age and height in Scale profile first.");return}
+  if(normal && ((ageInput.text.toString().toIntOrNull()?:0) !in 1..120 || (heightInput.text.toString().toIntOrNull()?:0) !in 80..250)){feedback("Add age and height in My profile first.");return}
   val scanner = adapter.bluetoothLeScanner ?: run { feedback("BLE scanner unavailable."); return }
   found.clear()
   diagnosticSamples.clear()

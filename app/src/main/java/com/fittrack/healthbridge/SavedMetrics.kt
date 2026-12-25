@@ -68,7 +68,7 @@ object SavedMetrics {
                 if(pounds && hero && d!=null && d!=0.0)(if(d>0)"↑ +" else "↓ −")+format(abs(d)) else t
             }
             val tint=when(c?.progress){1->p.success;-1->p.missed;else->p.secondaryText}
-            val title=when(key){"Weight"->"Latest saved · HB-411";"Visceral fat index"->"Visceral index";"Subcutaneous fat"->"Under-skin fat";else->key}
+            val title=when(key){"Weight"->"Latest saved";"Visceral fat index"->"Visceral index";"Subcutaneous fat"->"Under-skin fat";else->key}
             line(title,13f,true,true)
             if(hero && columns>1){
                 val main=LinearLayout(a).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
@@ -82,10 +82,9 @@ object SavedMetrics {
                 if(change!=null)line(change,13f,false,true,tint)
             }
             if(c!=null){
-                if(hero || c.latest.timestamp!=weight?.latest?.timestamp)line(c.latest.timestamp,12f,true)
-                val prior=c.previous?.let{"Previous "+format(it.metrics.getValue(key))+" · "+it.timestamp}
-                if(hero && prior!=null)line(prior,12f,true)
-                val note=listOfNotNull(key+" · "+format(c.value),c.latest.timestamp,prior,change).joinToString("\n")
+                val recorded=displayScaleTimestamp(c.latest.timestamp)
+                if(hero || c.latest.timestamp!=weight?.latest?.timestamp)line(recorded,12f,true)
+                val note=listOfNotNull(key+" · "+format(c.value),recorded,change).joinToString("\n")
                 contentDescription=title+" · "+note
                 isFocusable=true
                 setOnClickListener{

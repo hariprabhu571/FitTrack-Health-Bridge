@@ -8,8 +8,8 @@ import android.view.View
 import android.widget.TextView
 
 /**
- * FitTrack minimal design foundation.
- * Neutral surfaces dominate; violet is reserved for interactive emphasis.
+ * FitTrack premium design foundation.
+ * Layered graphite surfaces and ice-blue accents create consistent visual hierarchy.
  * Green/red are only semantic statuses, never decorative backgrounds.
  */
 object FitTrackTheme {
@@ -43,25 +43,25 @@ object FitTrackTheme {
     }
 
     fun palette(activity: Activity): Palette = if (isDark(activity)) Palette(
-        background = Color.rgb(0, 0, 0),
-        surface = Color.rgb(15, 15, 17),
-        elevated = Color.rgb(28, 28, 28),
-        text = Color.rgb(245, 245, 245),
-        secondaryText = Color.rgb(174, 174, 174),
-        divider = Color.rgb(47, 47, 47),
-        accent = Color.rgb(192, 178, 225),
-        success = Color.rgb(155, 198, 172),
-        missed = Color.rgb(217, 157, 161)
+        background = Color.rgb(8, 11, 15),
+        surface = Color.rgb(17, 24, 32),
+        elevated = Color.rgb(27, 37, 49),
+        text = Color.rgb(249, 251, 254),
+        secondaryText = Color.rgb(179, 193, 208),
+        divider = Color.rgb(48, 62, 77),
+        accent = Color.rgb(164, 222, 250),
+        success = Color.rgb(145, 224, 182),
+        missed = Color.rgb(255, 174, 180)
     ) else Palette(
-        background = Color.rgb(255, 255, 255),
-        surface = Color.rgb(247, 247, 249),
-        elevated = Color.rgb(237, 237, 237),
-        text = Color.rgb(22, 22, 22),
-        secondaryText = Color.rgb(95, 95, 95),
-        divider = Color.rgb(221, 221, 221),
-        accent = Color.rgb(126, 106, 167),
-        success = Color.rgb(73, 131, 96),
-        missed = Color.rgb(169, 88, 98)
+        background = Color.rgb(246, 249, 252),
+        surface = Color.rgb(255, 255, 255),
+        elevated = Color.rgb(232, 240, 248),
+        text = Color.rgb(18, 29, 41),
+        secondaryText = Color.rgb(77, 93, 111),
+        divider = Color.rgb(196, 208, 221),
+        accent = Color.rgb(38, 86, 124),
+        success = Color.rgb(23, 111, 68),
+        missed = Color.rgb(167, 58, 75)
     )
 
     fun card(palette: Palette, radiusDp: Float, density: Float): GradientDrawable =
@@ -73,9 +73,12 @@ object FitTrackTheme {
         }
 
     fun fadeIn(view: View, durationMs: Long = 220L) {
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) { view.alpha = 1f; return }
-        view.alpha = 0f
-        view.animate().alpha(1f).setDuration(durationMs).start()
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) { view.alpha = 1f; view.translationY=0f;return }
+        view.animate().cancel()
+        view.alpha = .88f
+        view.translationY = 6f * view.resources.displayMetrics.density
+        view.animate().alpha(1f).translationY(0f).setDuration(durationMs)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
 
     fun text(view: TextView, palette: Palette, secondary: Boolean = false) {

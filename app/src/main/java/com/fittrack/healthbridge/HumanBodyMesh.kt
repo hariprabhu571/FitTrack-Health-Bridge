@@ -2,7 +2,6 @@ package com.fittrack.healthbridge
 
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Posed CC0 MakeHuman surface. See docs/BODY_ASSET.md for provenance. */
@@ -23,7 +22,8 @@ object HumanBodyMesh {
     }
 
     /** Interleaved x/y/z, smooth normal x/y/z, and anatomical region id. */
-    data class Mesh(val vertices: FloatArray) {
+    data class Mesh(val vertices: FloatArray, val clothing: FloatArray) {
+        init { require(vertices.size % 7 == 0 && clothing.size == vertices.size / 7) }
         val vertexCount: Int get() = vertices.size / 7
     }
 
@@ -76,6 +76,43 @@ object HumanBodyMesh {
         else->Region.FOOT
     }
 
+    /** Reference-coordinate coverage, kept independent from deformation and selected region. */
+    internal fun shortsMask(x:Float,y:Float):Float {
+        // Cover pelvis/upper thigh fully, with a short soft edge above knees and waist.
+        // Exclude the distal arms and hands that lie next to the upper legs.
+        val core=smooth(-.335f,-.310f,y)*(1f-smooth(.158f,.183f,y))
+        return core * (1f-smooth(.223f,.253f,abs(x)))
+    }
+
+    /**
+     * Hit-tests the exact displayed orthographic mesh using its MVP snapshot.
+     * The nearest visible triangle wins on overlapping front/back or limb surfaces.
+     */
+    internal fun pickRegion(vertices:FloatArray,matrix:FloatArray,x:Float,y:Float,width:Int,height:Int):Region? {
+        if(width<=0 || height<=0 || matrix.size!=16 || vertices.size%21!=0)return null
+        if(x !in 0f..width.toFloat() || y !in 0f..height.toFloat())return null
+        val px=2f*x/width-1f; val py=1f-2f*y/height
+        fun component(index:Int,row:Int)=matrix[row]*vertices[index]+matrix[row+4]*vertices[index+1]+
+            matrix[row+8]*vertices[index+2]+matrix[row+12]
+        var depth=Float.POSITIVE_INFINITY
+        var hit=-1
+        for(i in vertices.indices step 21) {
+            val ax=component(i,0); val ay=component(i,1)
+            val bx=component(i+7,0); val by=component(i+7,1)
+            val cx=component(i+14,0); val cy=component(i+14,1)
+            if(px<minOf(ax,bx,cx) || px>maxOf(ax,bx,cx) || py<minOf(ay,by,cy) || py>maxOf(ay,by,cy))continue
+            val denom=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy)
+            if(abs(denom)<1e-10f)continue
+            val u=((by-cy)*(px-cx)+(cx-bx)*(py-cy))/denom
+            val v=((cy-ay)*(px-cx)+(ax-cx)*(py-cy))/denom
+            val w=1f-u-v
+            if(u<0f || v<0f || w<0f)continue
+            val z=u*component(i,2)+v*component(i+7,2)+w*component(i+14,2)
+            if(z in -1f..1f && z<depth){depth=z;hit=vertices[i+6].toInt()}
+        }
+        return Region.values().getOrNull(hit)
+    }
+
     fun build(input:Inputs):Mesh {
         val surface=base
         val p=surface.points.copyOf()
@@ -116,19 +153,22 @@ object HumanBodyMesh {
             for(j in i..i+2)normals[j]/=length
         }
         val out=FloatArray(tri.size*7)
+        val clothing=FloatArray(tri.size)
+        val reference=surface.points
         for(i in tri.indices step 3){
             val a=tri[i]*3;val b=tri[i+1]*3;val c=tri[i+2]*3
             // A triangle belongs to the same anatomical region in every morph.
             // Classify on the immutable reference surface, not the shifted vertices.
-            val reference=surface.points
             val id=region((reference[a]+reference[b]+reference[c])/3,
                 (reference[a+1]+reference[b+1]+reference[c+1])/3).ordinal.toFloat()
             for(k in i..i+2){
                 val j=tri[k]*3
                 for(axis in 0..2){out[k*7+axis]=p[j+axis];out[k*7+3+axis]=normals[j+axis]}
                 out[k*7+6]=id
+                // Opaque fitted shorts follow the existing anatomical surface through every morph.
+                clothing[k]=shortsMask(reference[j],reference[j+1])
             }
         }
-        return Mesh(out)
+        return Mesh(out,clothing)
     }
 }

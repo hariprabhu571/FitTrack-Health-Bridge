@@ -7,7 +7,22 @@ import android.widget.*
 object FitScreen {
     fun tint(a:Activity,d:android.app.AlertDialog){
         val p=FitTrackTheme.palette(a)
-        for(i in -3..-1)d.getButton(i)?.setTextColor(p.accent)
+        val win=d.window
+        win?.setBackgroundDrawable(FitTrackUi.round(a,p.surface,24,p.divider))
+        win?.setDimAmount(.58f)
+        val message=d.findViewById<TextView>(android.R.id.message)
+        message?.apply{setTextColor(p.text);textSize=15f;setLineSpacing(0f,1.12f)}
+        val titleId=a.resources.getIdentifier("alertTitle","id","android")
+        if(titleId!=0)d.findViewById<TextView>(titleId)?.apply{
+            setTextColor(p.text);textSize=20f;typeface=android.graphics.Typeface.create("sans-serif-medium",0)
+        }
+        for(i in -3..-1)d.getButton(i)?.apply{
+            setTextColor(if(i==-1)p.background else p.text)
+            isAllCaps=false; textSize=14f
+            minHeight=FitTrackUi.dp(a,48)
+            background=FitTrackUi.ripple(a,if(i==-1)p.accent else p.elevated,13,p.divider)
+            setPadding(FitTrackUi.dp(a,12),FitTrackUi.dp(a,6),FitTrackUi.dp(a,12),FitTrackUi.dp(a,6))
+        }
     }
     fun insets(a:Activity,root:View){
         val p=FitTrackTheme.palette(a)
@@ -29,12 +44,13 @@ object FitScreen {
         insets(a,root)
         val header=LinearLayout(a).apply{gravity=Gravity.CENTER_VERTICAL}
         header.addView(FitTrackUi.iconButton(a,"back","Back"){a.finish()},LinearLayout.LayoutParams(dp(48),dp(48)))
-        header.addView(FitTrackUi.label(a,title,19f,false,true).apply{gravity=Gravity.CENTER;setPadding(0,0,dp(48),0)},LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(FitTrackUi.label(a,title,22f,false,true).apply{typeface=android.graphics.Typeface.create("serif",0);gravity=Gravity.CENTER;setPadding(0,0,dp(48),0)},LinearLayout.LayoutParams(0,-2,1f))
         root.addView(header)
         body.setPadding(dp(5),dp(6),dp(5),dp(14))
         root.addView(ScrollView(a).apply{isVerticalScrollBarEnabled=false;addView(body)},LinearLayout.LayoutParams(-1,0,1f))
         root.addView(FitTrackBottomNav.create(a))
         a.setContentView(root)
+        FitTrackTheme.fadeIn(body)
     }
     fun style(a:Activity,layout:LinearLayout){
         val p=FitTrackTheme.palette(a)
