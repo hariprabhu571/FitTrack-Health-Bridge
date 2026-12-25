@@ -295,10 +295,65 @@ jobs:
           path: ui-screenshots/
           if-no-files-found: warn
 
+  # Additional dark visual evidence on a non-cutout, normalized Android
+  # viewport. The original Pixel 6 functional matrix remains mandatory.
+  reference-screens:
+    needs: [test-and-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        group: [home, measure, habits, activity, nutrition, body-profile, progress, settings]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fittrack-hb411-debug
+          path: apk-for-ui
+      - name: Verify exact signed candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=apk-for-ui/release/app-release.apk
+          report=apk-for-ui/release/verification.txt
+          test -s "$candidate"
+          grep -Fx 'Package: com.fittrack.healthbridge' "$report"
+          grep -q '^Signer certificate SHA-256: ' "$report"
+          hash=$(sed -n 's/^SHA256: //p' "$report")
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$hash" "$candidate" | sha256sum --check
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Capture independent approved-reference states
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 scripts/capture_reference_pages.py --group ${{ matrix.group }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fittrack-reference-screens-${{ matrix.group }}
+          path: ui-screenshots/
+          if-no-files-found: warn
+
   # Visual acceptance is separate from functional/signed APK checks. It never
   # substitutes design-board images for actual emulator evidence.
   visual-acceptance:
-    needs: [test-and-build, ui-screenshots]
+    needs: [test-and-build, ui-screenshots, reference-screens]
     if: always() && needs.test-and-build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -314,7 +369,7 @@ jobs:
           sparse-checkout: docs/design/premium-v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: fittrack-ui-screenshots-dark-*
+          pattern: fittrack-reference-screens-*
           path: actual-dark-screens
           merge-multiple: false
       - uses: actions/setup-python@v5

@@ -23,7 +23,7 @@ object FitTrackUi {
     fun round(activity: Activity, color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(activity, radius).toFloat()
-        stroke?.let { setStroke(dp(activity, 1).coerceAtLeast(1), it) }
+        stroke?.let { setStroke((activity.resources.displayMetrics.density*.65f+.5f).toInt().coerceAtLeast(1), it) }
     }
     fun ripple(activity: Activity, fill: Int, radius: Int = 12, stroke: Int? = null): RippleDrawable {
         val p = FitTrackTheme.palette(activity)
@@ -42,23 +42,23 @@ object FitTrackUi {
         val p=FitTrackTheme.palette(activity)
         val header=LinearLayout(activity).apply{
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
-            setPadding(dp(activity,22),0,dp(activity,12),0);minimumHeight=dp(activity,35)
+            setPadding(dp(activity,22),0,dp(activity,12),0);minimumHeight=dp(activity,28)
         }
-        header.addView(icon(activity,"brand",p.accent),LinearLayout.LayoutParams(dp(activity,22),dp(activity,22)).apply{marginEnd=dp(activity,6)})
-        header.addView(label(activity,"FITTRACK AI",12f,false,true).apply{letterSpacing=.13f;isSingleLine=true},LinearLayout.LayoutParams(-2,-2))
+        header.addView(icon(activity,"brand",p.accent),LinearLayout.LayoutParams(dp(activity,18),dp(activity,18)).apply{marginEnd=dp(activity,7)})
+        header.addView(label(activity,"FITTRACK AI",11.5f,false,true).apply{letterSpacing=.13f;isSingleLine=true},LinearLayout.LayoutParams(-2,-2))
         if(Demo.enabled(activity)){
             val badge=label(activity,"DEMO",9f,true,true).apply{
-                gravity=Gravity.CENTER;setPadding(dp(activity,5),dp(activity,4),dp(activity,5),dp(activity,4))
+                gravity=Gravity.CENTER;setPadding(dp(activity,5),dp(activity,2),dp(activity,5),dp(activity,2))
                 background=round(activity,p.elevated,6,p.divider);contentDescription="Exit demo"
                 isClickable=true;isFocusable=true;setOnClickListener{Demo.switch(activity)}
             }
-            header.addView(badge,LinearLayout.LayoutParams(-2,dp(activity,24)).apply{marginStart=dp(activity,8)})
+            header.addView(badge,LinearLayout.LayoutParams(-2,dp(activity,16)).apply{marginStart=dp(activity,8)})
             Demo.markHeader(activity)
         }
         header.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
         val bell=FrameLayout(activity).apply{
             contentDescription="Reminders";isClickable=true;isFocusable=true
-            addView(icon(activity,"bell",p.text),FrameLayout.LayoutParams(dp(activity,22),dp(activity,22),Gravity.CENTER))
+            addView(icon(activity,"bell",p.text),FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),Gravity.CENTER))
             setOnClickListener{
                 if(remindersAction!=null)remindersAction.invoke()
                 else activity.startActivity(android.content.Intent(activity,MainActivity::class.java).apply{
@@ -67,7 +67,7 @@ object FitTrackUi {
                 })
             }
         }
-        header.addView(bell,LinearLayout.LayoutParams(dp(activity,42),dp(activity,35)))
+        header.addView(bell,LinearLayout.LayoutParams(dp(activity,42),dp(activity,28)))
         return header
     }
     fun label(activity: Activity, text: String, size: Float, muted: Boolean = false, bold: Boolean = false) = TextView(activity).apply {
@@ -110,6 +110,13 @@ object FitTrackUi {
                 "brand" -> {val old=pen.strokeWidth;pen.strokeWidth=5.2f;line(3f,18f,12f,5f);line(12f,18f,21f,5f);pen.strokeWidth=old}
                 "workout" -> {line(5f,5f,5f,19f);line(7f,7f,7f,17f);line(17f,7f,17f,17f);line(19f,5f,19f,19f);line(7f,12f,17f,12f)}
                 "sleepbed" -> {line(3f,5f,3f,21f);rect(3f,12f,21f,18f);rect(4f,8f,10f,12f);rect(10f,9f,21f,12f);line(21f,12f,21f,21f)}
+                "calendar" -> {rect(4f,5f,20f,21f);line(8f,3f,8f,7f);line(16f,3f,16f,7f);line(4f,10f,20f,10f)}
+                "trend" -> {path(3f,19f,9f,12f,13f,16f,21f,6f);path(14f,6f,21f,6f,21f,13f)}
+                "sun" -> {circle(12f,12f,4.5f);for(i in 0..7){val a=i*Math.PI/4;line((12+7*kotlin.math.cos(a)).toFloat(),(12+7*kotlin.math.sin(a)).toFloat(),(12+10*kotlin.math.cos(a)).toFloat(),(12+10*kotlin.math.sin(a)).toFloat())}}
+                "shield" -> {val p=Path();p.moveTo(12f,2.5f);p.lineTo(21f,6f);p.lineTo(20f,13f);p.quadTo(19f,18f,12f,22f);p.quadTo(5f,18f,4f,13f);p.lineTo(3f,6f);p.close();canvas.drawPath(p,pen);path(8f,12f,11f,15f,16f,9f)}
+                "accessibility" -> {circle(12f,5f,2.2f);path(4f,9f,12f,11f,20f,9f);line(12f,11f,12f,15f);path(12f,15f,7f,22f);path(12f,15f,17f,22f)}
+                "database" -> {canvas.drawOval(4f,3f,20f,9f,pen);line(4f,6f,4f,18f);line(20f,6f,20f,18f);canvas.drawArc(4f,9f,20f,15f,0f,180f,false,pen);canvas.drawArc(4f,15f,20f,21f,0f,180f,false,pen)}
+                "info" -> {circle(12f,12f,9f);line(12f,11f,12f,17f);circle(12f,7f,.6f)}
                 "analytics" -> {line(4f,21f,21f,21f);line(4f,16f,4f,21f);line(9f,12f,9f,21f);line(14f,7f,14f,21f);line(19f,3f,19f,21f)}
                 "profile" -> {circle(12f,7f,3.5f);canvas.drawArc(4f,12f,20f,25f,190f,160f,false,pen)}
                 "plus" -> {line(12f,5f,12f,19f);line(5f,12f,19f,12f)}
@@ -119,7 +126,7 @@ object FitTrackUi {
                 "steps" -> {canvas.drawOval(4f,3f,10f,12f,pen);canvas.drawOval(4.5f,14f,9.5f,18f,pen);canvas.drawOval(14f,7f,20f,16f,pen);canvas.drawOval(14.5f,18f,19.5f,22f,pen)}
                 "nutrition" -> {path(3f,3f,3f,10f,9f,10f,9f,3f);line(6f,3f,6f,22f);path(17f,3f,14f,9f,14f,12f,18f,12f,18f,22f);line(18f,3f,18f,12f)}
                 "protein" -> {path(7f,8f,17f,8f,17f,16f,7f,16f,7f,8f);rect(3f,6f,7f,18f,1f);rect(17f,6f,21f,18f,1f)}
-                "sleep" -> {val p=Path();p.moveTo(18f,3f);p.cubicTo(5f,1f,1f,16f,10f,20f);p.cubicTo(15f,23f,21f,19f,22f,13f);p.cubicTo(12f,17f,8f,8f,18f,3f);canvas.drawPath(p,pen)}
+                "sleep","moon" -> {val p=Path();p.moveTo(18f,3f);p.cubicTo(5f,1f,1f,16f,10f,20f);p.cubicTo(15f,23f,21f,19f,22f,13f);p.cubicTo(12f,17f,8f,8f,18f,3f);canvas.drawPath(p,pen)}
                 "water" -> {val p=Path();p.moveTo(12f,3f);p.cubicTo(9f,8f,5f,11f,5f,15f);p.cubicTo(5f,24f,19f,24f,19f,15f);p.cubicTo(19f,11f,15f,8f,12f,3f);canvas.drawPath(p,pen)}
                 "check" -> path(5f,12f,10f,17f,19f,7f)
                 "chevron" -> path(9f,5f,16f,12f,9f,19f)

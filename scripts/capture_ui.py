@@ -22,6 +22,17 @@ def adb(*args, **kw):
 def shell(command):
     return adb("shell", command, text=True, stdout=subprocess.PIPE).stdout
 
+def read_shell(command):
+    """Retry transient read-only ADB diagnostics; never replay an input or save."""
+    for attempt in range(4):
+        try:
+            return shell(command)
+        except subprocess.CalledProcessError as error:
+            print("Read-only ADB probe failed:", command, error.returncode, flush=True)
+            if attempt==3:
+                raise
+            time.sleep((.35,1,2)[attempt])
+
 def focused_window_owner(dump):
     """Return actual package/UID for the currently focused WindowState, never its title."""
     current=re.search(r"(?m)^\s*mCurrentFocus=Window\{([^\s}]+)\s+[^}]*\}",dump)
@@ -44,16 +55,16 @@ def focused_window_owner(dump):
     return None,None
 
 def focused():
-    package,uid=focused_window_owner(shell("dumpsys window windows"))
+    package,uid=focused_window_owner(read_shell("dumpsys window windows"))
     if package is None and uid is None:
-        package,uid=focused_window_owner(shell("dumpsys window"))
+        package,uid=focused_window_owner(read_shell("dumpsys window"))
     if package is not None:
         return package==PACKAGE
     if uid is None:
         return False
     # Some platform builds omit the package field but expose the owner UID.
     # Resolve our installed package's actual UID, not an arbitrary dialog name.
-    info=shell("pm list packages -U "+PACKAGE)
+    info=read_shell("pm list packages -U "+PACKAGE)
     expected=re.search(r"(?m)^package:"+re.escape(PACKAGE)+r"\s+uid:(\d+)\s*$",info)
     return expected is not None and uid==int(expected.group(1))
 
@@ -262,7 +273,7 @@ def save_water(root,amount,baseline=False):
         root=choose(root,"Log custom water amount")
     tap(root,"Water (L)");time.sleep(.5)
     shell("input text "+amount);time.sleep(.5)
-    if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
+    if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
     root=wait_ui();require(root,amount)
     root=choose(root,"Save entry")
     root=open_manual_entries(root,baseline=baseline)
@@ -318,7 +329,7 @@ def tap_demo_weight_point(root,index):
 
 
 def installed_version():
-    info=shell("dumpsys package "+PACKAGE)
+    info=read_shell("dumpsys package "+PACKAGE)
     match=re.search(r"\bversionCode=(\d+)",info)
     assert match is not None,"FitTrack package version missing"
     return int(match.group(1))
@@ -410,7 +421,7 @@ def tour(root,theme,section="full"):
         go("Edit tape value")
         tap(root,"Waist in centimeters")
         shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 96")
-        if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
+        if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
         root=wait_ui()
         capture("body-edit-preview","Preview · 96.0 cm")
         go("Cancel");require(root,"Saved circumference: 94.0 cm")
@@ -424,7 +435,7 @@ def tour(root,theme,section="full"):
             go("Measurements")
             tap(root,"Waist in centimeters");time.sleep(.3)
             shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 96")
-            if "mInputShown=true" in shell("dumpsys input_method"): shell("input keyevent BACK")
+            if "mInputShown=true" in read_shell("dumpsys input_method"): shell("input keyevent BACK")
             root=wait_ui();require(root,"96")
             go("Save measurements");root=scroll_until(root,"Saved locally",up=True);require(root,"Saved locally")
             back();root,_=wait_body_model(root)
@@ -481,7 +492,7 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Save entry");require(root,"Save entry")
         root=scroll_until(root,"Weight (kg)",up=True);tap(root,"Weight (kg)")
         shell("input text 88.8")
-        if "mInputShown=true" in shell("dumpsys input_method"):shell("input keyevent BACK")
+        if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
         root=wait_ui();root=scroll_until(root,"Save entry");go("Save entry")
         require(root,"90.00 kg")
         go("Trends & History");go("Weight · 7 days · Select metric or source");go("Manual weight")
@@ -541,8 +552,9 @@ def tour(root,theme,section="full"):
         go("Set target");capture("target","Save");back();back()
     if contains_section("profile"):
         go("Profile");go("Edit profile");capture("display-name","Edit profile")
-        for label in ("Display name","Age (years)","Height (cm)","Sex used for estimates","Save profile"):
+        for label in ("Display name","Age (years)","Height (cm)","Sex","Female","Male","Not set","Save profile"):
             root=scroll_until(root,label);require(root,label)
+        require(root,"Age, height and sex are used for future scale estimates")
         capture("scale-profile","Save profile")
         go("Save profile");capture("profile-saved","Alex Morgan")
         root=scroll_until(root,"90.0 kg");require(root,"90.0 kg")
@@ -610,7 +622,7 @@ def candidate_input():
     return apk,int(version.group(1))
 
 def configure_emulator():
-    assert shell("getprop ro.kernel.qemu").strip()=="1"
+    assert read_shell("getprop ro.kernel.qemu").strip()=="1"
     # A cached AVD is allowed only if the app is absent, so each shard still
     # begins with a truly fresh installation and never inherits app data.
     assert not shell("pm list packages "+PACKAGE).strip(), "Expected pristine emulator before signed install"
@@ -669,7 +681,7 @@ def theme_suite(apk,version,theme,section):
             install_candidate(apk,version)
             root=start();require(root,"Daily habit consistency")
             root=choose(choose(root,"Profile"),"Settings")
-            require(root,"End demo")
+            require(root,"Exit demo")
             assert any("Light" in (n.get("text"),n.get("content-desc")) and n.get("selected")=="true"
                        for n in root.iter("node")), "Light appearance did not persist after reinstall"
             shot("settings-light-after-reinstall",root)

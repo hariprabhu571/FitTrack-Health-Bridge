@@ -39,7 +39,7 @@ object FitTrackQuickActions {
         dialog.setTitle("Quick add")
         dialog.setCancelable(true)
         val root=FrameLayout(activity).apply{
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(Color.TRANSPARENT);clipChildren=false;clipToPadding=false
             if(android.os.Build.VERSION.SDK_INT>=28)accessibilityPaneTitle="Quick add"
         }
         var closing=false

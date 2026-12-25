@@ -27,7 +27,7 @@ internal class BodyPageUi(private val a:Activity) {
         setPadding(dp(padding),dp(padding),dp(padding),dp(padding))
     }
     fun add(parent:LinearLayout,view:View,margin:Int=0){parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(margin)})}
-    fun line(parent:LinearLayout){parent.addView(View(a).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,dp(1)))}
+    fun line(parent:LinearLayout){parent.addView(View(a).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(-1,(a.resources.displayMetrics.density*.65f).toInt().coerceAtLeast(1)))}
     fun divider(parent:LinearLayout,height:Int=42){parent.addView(View(a).apply{setBackgroundColor(p.divider)},LinearLayout.LayoutParams(dp(1),dp(height)).apply{marginStart=dp(8);marginEnd=dp(8)})}
     fun weight(n:Float=1f)=LinearLayout.LayoutParams(0,-2,n)
     fun action(value:String,description:String=value,accent:Boolean=false,run:()->Unit)=TextView(a).apply{
@@ -49,18 +49,20 @@ internal class BodyPageUi(private val a:Activity) {
             typeface=FitTrackUi.editorial(a);includeFontPadding=false
             setPadding(dp(5),0,dp(5),0)
         })
-        add(parent,text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),13f,true).apply{
+        add(parent,text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy",Locale.getDefault())),12f,true).apply{
             setPadding(dp(5),0,dp(5),0)
-        },4)
-        add(parent,text(subtitle,12.5f,true).apply{setPadding(dp(5),0,dp(3),0)},5)
+        },2)
+        add(parent,text(subtitle,if(a.resources.configuration.fontScale>1.15f)12f else 10.5f,true).apply{
+            setPadding(dp(5),0,dp(3),0)
+        },3)
     }
     fun shell(content:LinearLayout):ScrollView{
-        val root=col().apply{background=FitTrackTheme.pageBackground(p);setPadding(dp(9),dp(2),dp(9),0)}
+        val root=col().apply{background=FitTrackTheme.pageBackground(p);clipChildren=false;clipToPadding=false;setPadding(dp(9),dp(2),dp(9),0)}
         FitScreen.insets(a,root)
         content.setPadding(dp(6),0,dp(6),0)
         val scroll=ScrollView(a).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(content)}
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        root.addView(FitTrackBottomNav.create(a))
+        root.addView(FitTrackBottomNav.create(a),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         a.setContentView(root)
         // The GL body surface is exempt from alpha/translation changes; other content fades itself.
         return scroll

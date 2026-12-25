@@ -3,6 +3,19 @@ package com.fittrack.healthbridge
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
+import android.view.accessibility.AccessibilityManager
+import android.view.inputmethod.InputMethodManager
 import android.text.Editable
 import android.text.TextWatcher
 import android.text.InputType
@@ -49,6 +62,12 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
     private var screen:ScrollView?=null
     private fun dp(n:Int)=ui.dp(n)
     private fun value(v:Float?,digits:Int=1)=ui.number(v,digits)
+    // Ref 14 is intentionally dense. Large font/touch exploration keeps 48dp form targets.
+    private val compact:Boolean get()=resources.configuration.screenWidthDp>=360 &&
+        resources.configuration.fontScale<=1.12f &&
+        !(getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager).isTouchExplorationEnabled
+    private val rowHeight:Int get()=if(compact)29 else 48
+    private val formAccent:Int get()=if(FitTrackTheme.isDark(this))Color.rgb(165,145,229) else Color.rgb(119,101,169)
 
     override fun onCreate(savedInstanceState:Bundle?) {
         if(FitTrackTheme.isDark(this))setTheme(android.R.style.Theme_Material_NoActionBar)
@@ -58,55 +77,59 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.editorialHeader(root,"Tape Measurements","Record and track body circumference measurements (cm).")
 
         // Reference 14: paired saved-set dates, then compact editable previous/current/change table.
-        val overview=ui.card(13,11)
+        val overview=ui.card(13,8)
         val dates=ui.row()
         fun dateColumn(icon:String,title:String):Pair<LinearLayout,Pair<TextView,TextView>> {
-            val cell=ui.row().apply{minimumHeight=dp(48)}
-            cell.addView(FitTrackUi.icon(this,icon,palette.accent),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(8)})
+            val cell=ui.row().apply{minimumHeight=dp(if(compact)43 else 48)}
+            cell.addView(FitTrackUi.icon(this,icon,if(icon=="tape")formAccent else palette.accent),LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(7)})
             val content=ui.col()
-            ui.add(content,ui.text(title,12f,true,true))
-            val heading=ui.text("",16f,false,true)
-            ui.add(content,heading,4)
-            val caption=ui.text("",11f,true)
-            ui.add(content,caption,3)
+            ui.add(content,ui.text(title,11f,true,true))
+            val heading=ui.text("",15f,false,true)
+            ui.add(content,heading,2)
+            val caption=ui.text("",10f,true)
+            ui.add(content,caption,2)
             cell.addView(content,LinearLayout.LayoutParams(0,-2,1f))
             return cell to (heading to caption)
         }
         val first=dateColumn("tape","Last Saved");lastSaved=first.second.first;lastTime=first.second.second
         val second=dateColumn("timeline","Previous");previousDate=second.second.first;previousDays=second.second.second
-        dates.addView(first.first,ui.weight());ui.divider(dates,45);dates.addView(second.first,ui.weight(.86f))
+        dates.addView(first.first,ui.weight());ui.divider(dates,40);dates.addView(second.first,ui.weight(.86f))
         ui.add(overview,dates)
-        ui.add(root,overview,12)
+        ui.add(root,overview,9)
 
-        val table=ui.card(12,8)
-        val header=ui.row().apply{minimumHeight=dp(36)}
-        header.addView(ui.text("Measurement",12f,true,true),LinearLayout.LayoutParams(0,-2,1.20f))
+        val table=ui.card(12,6)
+        val header=ui.row().apply{minimumHeight=dp(if(compact)29 else 36)}
+        header.addView(ui.text("Measurement",11f,true,true),LinearLayout.LayoutParams(0,-2,1.20f))
         val prevHead=ui.col().apply{gravity=Gravity.CENTER}
-        prevHead.addView(ui.text("Previous",12f,false,true))
-        previousHeader=ui.text("",10f,true).apply{gravity=Gravity.CENTER}
+        prevHead.addView(ui.text("Previous",11f,false,true))
+        previousHeader=ui.text("",9.5f,true).apply{gravity=Gravity.CENTER}
         prevHead.addView(previousHeader,LinearLayout.LayoutParams(-1,-2))
         header.addView(prevHead,LinearLayout.LayoutParams(0,-2,.92f))
         val currentHead=ui.col().apply{gravity=Gravity.CENTER}
-        currentHead.addView(ui.text("Current",12f,false,true))
-        currentHeader=ui.text("",10f,true).apply{gravity=Gravity.CENTER}
+        currentHead.addView(ui.text("Current",11f,false,true))
+        currentHeader=ui.text("",9.5f,true).apply{gravity=Gravity.CENTER}
         currentHead.addView(currentHeader,LinearLayout.LayoutParams(-1,-2))
         header.addView(currentHead,LinearLayout.LayoutParams(0,-2,1.02f))
-        header.addView(ui.text("Change",12f,false,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,.92f))
+        header.addView(ui.text("Change",11f,false,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,.92f))
         ui.add(table,header)
         items.forEach{(key,title)->
             ui.line(table)
-            val line=ui.row().apply{minimumHeight=dp(48)}
-            line.addView(ui.text(title,13f,false,true),LinearLayout.LayoutParams(0,-2,1.20f))
-            val previousText=ui.text("",15f).apply{gravity=Gravity.CENTER}
+            val line=ui.row().apply{minimumHeight=dp(rowHeight)}
+            line.addView(ui.text(title,12.5f,false,true),LinearLayout.LayoutParams(0,-2,1.20f))
+            val previousText=ui.text("",13.4f).apply{gravity=Gravity.CENTER}
             line.addView(previousText,LinearLayout.LayoutParams(0,-2,.92f))
             priorLabels[key]=previousText
             val field=EditText(this).apply{
                 inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 setSingleLine(true);setTextColor(palette.text);setHintTextColor(palette.secondaryText)
-                textSize=16f;typeface=android.graphics.Typeface.create("sans-serif-medium",0)
+                textSize=13.5f;typeface=FitTrackUi.sans(this@BodyMeasurementsActivity,true)
                 hint="—";contentDescription="$title in centimeters";gravity=Gravity.CENTER
-                minHeight=dp(48);setPadding(dp(4),0,dp(4),0)
-                background=FitTrackUi.round(this@BodyMeasurementsActivity,palette.elevated,8,palette.accent)
+                includeFontPadding=false
+                minHeight=dp(rowHeight);setPadding(dp(6),0,dp(5),0)
+                background=InsetDrawable(FitTrackUi.round(this@BodyMeasurementsActivity,palette.elevated,8,formAccent),0,dp(3),0,dp(3))
+                val pencil=FieldPencil(formAccent).apply{setBounds(0,0,dp(12),dp(12))}
+                setCompoundDrawables(null,null,pencil,null)
+                compoundDrawablePadding=dp(2)
                 setText(current.values[key]?.let{value(it)}.orEmpty())
                 addTextChangedListener(object:TextWatcher{
                     override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
@@ -115,48 +138,74 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
                 })
             }
             fields[key]=field
-            line.addView(field,LinearLayout.LayoutParams(0,dp(48),1.02f).apply{topMargin=dp(2);bottomMargin=dp(2)})
-            val change=ui.text("",11.5f,true).apply{gravity=Gravity.END;setPadding(dp(3),0,0,0)}
+            line.addView(field,LinearLayout.LayoutParams(0,dp(rowHeight),1.02f))
+            // The entire row focuses the field, not just its small visible editor.
+            line.isClickable=true;line.setOnClickListener{
+                field.requestFocus()
+                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field,InputMethodManager.SHOW_IMPLICIT)
+            }
+            val change=ui.text("",11f,true).apply{gravity=Gravity.END;setPadding(dp(3),0,0,0)}
             deltaLabels[key]=change
             line.addView(change,LinearLayout.LayoutParams(0,-2,.92f))
             ui.add(table,line)
         }
-        ui.add(root,table,10)
+        ui.add(root,table,8)
 
-        val ratio=ui.card(13,11)
+        val ratio=ui.card(13,8)
         val ratioRow=ui.row()
         ratioRow.addView(FitTrackUi.icon(this,"measure",palette.accent),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(7)})
         val left=ui.col()
-        ui.add(left,ui.text("Waist-to-Hip Ratio",12f,true,true))
+        ui.add(left,ui.text("Waist-to-Hip Ratio",11.5f,true,true))
         val ratioScore=ui.row()
-        ratioValue=ui.text("—",24f,false,true);ratioScore.addView(ratioValue)
+        ratioValue=ui.text("—",22f,false,true);ratioScore.addView(ratioValue)
         ratioChange=ui.text("",12f,true);ratioScore.addView(ratioChange,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
-        ui.add(left,ratioScore,4)
+        ui.add(left,ratioScore,3)
         ratioRow.addView(left,ui.weight())
-        ui.divider(ratioRow,43)
+        ui.divider(ratioRow,37)
         val ref=ui.col()
-        ui.add(ref,ui.text("Previous set",12f,true,true))
+        ui.add(ref,ui.text("Previous set",11.5f,true,true))
         previousRatio=ui.text("—",18f,false,true)
         ui.add(ref,previousRatio,4)
         ui.add(ref,ui.text("Recorded measurements",10f,true),3)
         ratioRow.addView(ref,ui.weight(.78f))
         ui.add(ratio,ratioRow)
-        ui.add(root,ratio,9)
+        ui.add(root,ratio,8)
         saveButton=ui.action("✓  Save Measurements","Save measurements",true){save()}
-        saveButton.textSize=16f
-        saveButton.background=FitTrackUi.ripple(this,palette.accent,12)
-        ui.add(root,saveButton,10)
+        saveButton.textSize=14.5f
+        val dark=FitTrackTheme.isDark(this)
+        val gradient=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,if(dark)
+            intArrayOf(Color.rgb(178,166,247),Color.rgb(156,141,232))
+            else intArrayOf(Color.rgb(113,92,176),Color.rgb(90,73,149))
+        ).apply{cornerRadius=dp(11).toFloat();setStroke(dp(1),formAccent)}
+        saveButton.background=InsetDrawable(RippleDrawable(ColorStateList.valueOf(0x33000000),gradient,null),0,dp(4),0,dp(4))
+        ui.add(root,saveButton,6)
 
-        recent=ui.card(13,10)
-        ui.add(root,recent,10)
+        recent=ui.card(13,8)
+        ui.add(root,recent,7)
         ui.add(root,ui.text(if(Demo.enabled(this))"ⓘ  DEMO data only. Not a medical diagnosis or health advice."
-            else "ⓘ  Tape measurements are not a medical diagnosis or health advice.",11f,true).apply{gravity=Gravity.CENTER},13)
+            else "ⓘ  Tape measurements are not a medical diagnosis or health advice.",11f,true).apply{gravity=Gravity.CENTER},10)
 
         bind=true
         renderSaved()
         bind=false
         screen=ui.shell(root)
         FitTrackTheme.fadeIn(root)
+    }
+
+    /** Native outline-pencil marker retained inside each editable cell. */
+    private class FieldPencil(private val tint:Int):Drawable(){
+        private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color=tint;style=Paint.Style.STROKE;strokeWidth=1.7f;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
+        }
+        override fun draw(canvas:Canvas){
+            canvas.save();canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
+            canvas.scale(bounds.width()/24f,bounds.height()/24f)
+            val path=Path().apply{moveTo(3f,21f);lineTo(4f,16f);lineTo(17f,3f);lineTo(21f,7f);lineTo(8f,20f);close()}
+            canvas.drawPath(path,pen);canvas.drawLine(14f,6f,18f,10f,pen);canvas.restore()
+        }
+        override fun setAlpha(alpha:Int){pen.alpha=alpha;invalidateSelf()}
+        override fun setColorFilter(filter:ColorFilter?){pen.colorFilter=filter;invalidateSelf()}
+        @Deprecated("Deprecated in Java") override fun getOpacity()=PixelFormat.TRANSLUCENT
     }
 
     private fun parse(field:EditText):Float?{
@@ -200,7 +249,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         title.addView(FitTrackUi.icon(this,"timeline",palette.accent),LinearLayout.LayoutParams(dp(20),dp(20)).apply{marginEnd=dp(7)})
         title.addView(ui.text("History (Recent)",14f,false,true),ui.weight())
         val viewAll=ui.text("View All ›",12f,false,true).apply{
-            setTextColor(palette.accent);contentDescription="View all tape history";minHeight=dp(48);gravity=Gravity.CENTER
+            setTextColor(palette.accent);contentDescription="View all tape history";minHeight=dp(if(compact)30 else 48);gravity=Gravity.CENTER
             isClickable=true;isFocusable=true;setOnClickListener{showHistory(history)}
         }
         title.addView(viewAll)
@@ -208,11 +257,11 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.line(recent)
         val shown=previous?:history.firstOrNull()
         if(shown==null)ui.add(recent,ui.text("No saved measurement sets",12f,true),8)
-        else ui.add(recent,historyRow(shown),6)
+        else ui.add(recent,historyRow(shown),4)
     }
 
     private fun historyRow(item:TapeSnapshot)=ui.row().apply{
-        minimumHeight=dp(50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
+        minimumHeight=dp(if(compact)39 else 50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
         setOnClickListener{showSnapshot(item)}
         val date=ui.col()
         ui.add(date,ui.text(ui.date(item.timestamp),12f,false,true));ui.add(date,ui.text(ui.time(item.timestamp),11f,true),3)

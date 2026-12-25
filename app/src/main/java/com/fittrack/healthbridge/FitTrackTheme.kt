@@ -74,14 +74,14 @@ object FitTrackTheme {
     )
 
     /** The curved ribbon is drawn natively, not as a flattened reference image. */
-    fun pageBackground(palette: Palette): Drawable = CurvedSurface(palette,0f,0f,true,false)
+    fun pageBackground(palette: Palette,style:String="default"): Drawable = CurvedSurface(palette,0f,0f,true,false,false,style)
     fun card(palette: Palette, radiusDp: Float, density: Float): Drawable =
-        CurvedSurface(palette,radiusDp*density,density.coerceAtLeast(1f)*.7f,false,false)
+        CurvedSurface(palette,radiusDp*density,density.coerceAtLeast(1f)*.7f,false,false,false,"default")
     fun accentCard(palette: Palette, radiusDp: Float, density: Float, violet:Boolean=false): Drawable =
-        CurvedSurface(palette,radiusDp*density,density.coerceAtLeast(1f)*.7f,false,violet)
+        CurvedSurface(palette,radiusDp*density,density.coerceAtLeast(1f)*.7f,false,violet,true,"default")
 
     private class CurvedSurface(
-        val p:Palette, val radius:Float, val stroke:Float, val page:Boolean,val violet:Boolean
+        val p:Palette, val radius:Float, val stroke:Float, val page:Boolean,val violet:Boolean,val accentCard:Boolean,val pageStyle:String
     ):Drawable(){
         private val ink=Paint(Paint.ANTI_ALIAS_FLAG)
         private val shape=Path()
@@ -101,22 +101,33 @@ object FitTrackTheme {
             canvas.drawRect(0f,0f,w,h,ink);ink.shader=null
             // A restrained blue/violet curved surface catches light like the approved panels.
             ribbon.reset()
-            if(page){
-                ribbon.moveTo(w*.68f,0f)
-                ribbon.cubicTo(w*.52f,h*.12f,w*.23f,h*.15f,0f,h*.22f)
-                ribbon.lineTo(0f,h*.49f)
-                ribbon.cubicTo(w*.40f,h*.41f,w*.75f,h*.44f,w,h*.27f)
-                ribbon.lineTo(w,0f);ribbon.close()
+            if(page && pageStyle=="Measure"){
+                // The Measure board has the larger diagonal arc, always below status chrome.
+                ribbon.moveTo(w*.67f,h*.036f)
+                ribbon.cubicTo(w*.48f,h*.13f,w*.28f,h*.13f,0f,h*.205f)
+                ribbon.lineTo(0f,h*.47f)
+                ribbon.cubicTo(w*.48f,h*.41f,w*.72f,h*.43f,w,h*.33f)
+                ribbon.lineTo(w,h*.036f);ribbon.close()
+            }else if(page){
+                // Other concept pages have a low-contrast crest behind the upper right card.
+                ribbon.moveTo(w*.53f,h*.16f)
+                ribbon.cubicTo(w*.72f,h*.118f,w*.94f,h*.075f,w*.97f,h*.13f)
+                ribbon.lineTo(w*.97f,h*.205f)
+                ribbon.cubicTo(w*.83f,h*.20f,w*.68f,h*.19f,w*.53f,h*.16f);ribbon.close()
+            }else if(accentCard){
+                ribbon.moveTo(w,h*.18f)
+                ribbon.cubicTo(w*.84f,h*.72f,w*.70f,h*.91f,w*.38f,h)
+                ribbon.lineTo(w,h);ribbon.close()
             }else{
-                ribbon.moveTo(w,h*.12f)
-                ribbon.cubicTo(w*.81f,h*.75f,w*.65f,h*.90f,w*.40f,h)
+                ribbon.moveTo(w,h*.63f)
+                ribbon.cubicTo(w*.89f,h*.83f,w*.80f,h*.94f,w*.63f,h)
                 ribbon.lineTo(w,h);ribbon.close()
             }
             val tint=if(violet)Color.rgb(154,138,218) else Color.rgb(111,193,237)
-            val topRibbon=if(dark)Color.argb(if(page)24 else 9,Color.red(tint),Color.green(tint),Color.blue(tint))
-                else Color.argb(if(page)16 else 12,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
-            val endRibbon=if(dark)Color.argb(if(page)3 else 18,Color.red(tint),Color.green(tint),Color.blue(tint))
-                else Color.argb(5,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
+            val topRibbon=if(dark)Color.argb(if(page&&pageStyle=="Measure")24 else if(page)18 else if(accentCard)12 else 3,Color.red(tint),Color.green(tint),Color.blue(tint))
+                else Color.argb(if(page)10 else 6,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
+            val endRibbon=if(dark)Color.argb(if(page)4 else if(accentCard)20 else 7,Color.red(tint),Color.green(tint),Color.blue(tint))
+                else Color.argb(4,Color.red(p.accent),Color.green(p.accent),Color.blue(p.accent))
             ink.shader=LinearGradient(0f,0f,w,h,topRibbon,endRibbon,Shader.TileMode.CLAMP)
             canvas.drawPath(ribbon,ink);ink.shader=null
             canvas.restore()

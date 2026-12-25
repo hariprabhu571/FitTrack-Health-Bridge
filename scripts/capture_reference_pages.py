@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Capture only the 24 approved dark visual states on a flat normalized AVD.
+
+This is additional real signed-APK evidence, not a substitute for any of
+capture_ui.py's functional, security, light-theme, or upgrade assertions.
+Each page starts independently at Home. Continue other pages after a page
+fails, preserve its actual screenshot, and fail the group at the end.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import time
+
+import capture_ui as ui
+
+GROUPS = {
+    "home": ("01","04","07"),
+    "measure": ("02","03","24"),
+    "habits": ("05","06","15"),
+    "activity": ("08","09","14"),
+    "nutrition": ("10","11","12"),
+    "body-profile": ("13","19","23"),
+    "progress": ("16","17","18"),
+    "settings": ("20","21","22"),
+}
+
+
+def verify_device():
+    print("Visual evidence device: flat/non-cutout generic Android AVD, not actual Samsung hardware", flush=True)
+    print(ui.read_shell("wm size; wm density; getprop ro.product.model; getprop ro.build.version.sdk"), flush=True)
+    # Preserve all system/gesture bars; record measured inset geometry without
+    # changing or cropping app pixels. No immersive policy override.
+    display=ui.read_shell("dumpsys window displays | grep -E 'statusBars|navigationBars|displayCutout|mDisplayInfo' || true")
+    print("Actual display inset geometry:", display, flush=True)
+
+
+def reset_home():
+    ui.shell("am force-stop "+ui.PACKAGE)
+    root=ui.start()
+    ui.require(root,"Exit demo")
+    root=ui.choose(root,"Home")
+    ui.require(root,"Daily habit consistency")
+    return root
+
+
+def capture_page(page, manifest):
+    root=reset_home()
+    def go(label):
+        nonlocal root
+        root=ui.choose(root,label)
+    def quick(label):
+        go("Quick add");go(label)
+    def profile(label):
+        go("Profile");go(label)
+    def home_tile(prefix):
+        nonlocal root
+        root=ui.scroll_until(root,prefix)
+        tile=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith(prefix+","))
+        ui.tap_node(tile);root=ui.wait_ui()
+    expected=[]
+    if page=="01":
+        expected=["Daily habit consistency","Today's habits"]
+    elif page=="02":
+        go("Measure");expected=["Latest saved","90.00 kg"]
+    elif page=="03":
+        go("Measure");go("Trends & History");expected=["Weight · 7 days","Sample scale readings · 7 of 7 recorded days","Selected point: 90.00 kg"]
+    elif page=="04":
+        go("Daily timeline");expected=["Timeline","HB-411"]
+    elif page=="05":
+        quick("Habit");expected=["Daily Habits","4/5"]
+    elif page=="06":
+        quick("Habit");go("Details 100 g protein");expected=["Habit Detail","100 g protein","Fixed status colors"]
+    elif page=="07":
+        go("Quick add");expected=["Close quick add","Measure","Meal","Water","Workout","Sleep","Habit"]
+    elif page=="08":
+        quick("Water");expected=["Today's Intake","Log custom water amount","Water Log"]
+    elif page=="09":
+        quick("Workout");expected=["Today's Workout","Log Workout","Workout History"]
+    elif page=="10":
+        quick("Meal");expected=["Energy","Protein","Target 130.0 g"]
+    elif page=="11":
+        quick("Meal");go("Monthly");expected=["Monthly overview","Days with records"]
+    elif page=="12":
+        quick("Meal");go("Chicken & rice bowl");expected=["Meal detail","Chicken & rice bowl","Lunch"]
+    elif page=="13":
+        profile("3D body view");root,_=ui.wait_body_model(root);time.sleep(.5);root,_=ui.wait_body_model(ui.wait_ui())
+        expected=["Key Measurements","Waist","Interactive body model. Rotate by dragging"]
+    elif page=="14":
+        profile("Body measurements");expected=["Waist","Save measurements"]
+    elif page=="15":
+        home_tile("Sleep");expected=["Last 7 nights","Saved Sleep Logs"]
+    elif page=="16":
+        profile("Goals & plan");expected=["Weight target","25 percent"]
+    elif page=="17":
+        profile("Reports");go("Weekly");expected=["Weekly highlights","Last 7 days"]
+    elif page=="18":
+        home_tile("Steps");go("Insights");expected=["Your insights","Weight trend"]
+    elif page=="19":
+        go("Profile");expected=["Alex Morgan","Edit profile"]
+    elif page=="20":
+        profile("Settings");expected=["Appearance","Time, Date & Units"]
+    elif page=="21":
+        profile("Devices & data sync");expected=["Sample data","Demo session · no live sync"]
+    elif page=="22":
+        profile("Reminders");expected=["Weigh-in","Water","Workout"]
+    elif page=="23":
+        profile("Edit profile");expected=["Edit profile","Display name","Age (years)","Height (cm)","Sex","Save profile"]
+    elif page=="24":
+        go("Measure");go("Add manual weight");expected=["Manual Weight Entry","Weight (kg)","Save entry"]
+    else:
+        raise ValueError(page)
+    # Capture the first actual target viewport before scrolling. If semantic
+    # content is missing, this still leaves honest actual evidence for diffing.
+    name=Path(manifest[page]["actual"]).stem
+    ui.shot(name,root)
+    for text in expected:
+        if not any(text.casefold() in ((n.get("text") or "")+" "+(n.get("content-desc") or "")).casefold() for n in root.iter("node")):
+            root=ui.scroll_until(root,text,attempts=5)
+        ui.require(root,text)
+    print("Captured independent actual visual page",page,name,flush=True)
+
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--group",required=True,choices=GROUPS)
+    args=p.parse_args()
+    manifest={s["reference"][:2]:s for s in json.loads(Path(__file__).with_name("approved_screen_manifest.json").read_text())["screens"]}
+    apk,version=ui.candidate_input()
+    ui.configure_emulator()
+    verify_device()
+    ui.install_candidate(apk,version)
+    root=ui.start()
+    root=ui.choose(ui.choose(root,"Profile"),"Settings")
+    root=ui.choose(root,"Dark")
+    root=ui.choose(root,"Start demo")
+    ui.require(root,"Exit demo")
+    failures=[]
+    for page in GROUPS[args.group]:
+        try:
+            capture_page(page,manifest)
+        except (AssertionError, subprocess.CalledProcessError, StopIteration, ValueError) as error:
+            failures.append({"page":page,"error":str(error)})
+            print("Visual page capture failed:",page,error,flush=True)
+    expected={Path(manifest[page]["actual"]).stem for page in GROUPS[args.group]}
+    png={p.stem for p in ui.OUT.glob("*.png")}
+    xml={p.stem for p in ui.OUT.glob("*.xml")}
+    report={"group":args.group,"version":version,"apk_sha256":hashlib.sha256(apk.read_bytes()).hexdigest(),
+            "expected":sorted(expected),"png":sorted(png),"xml":sorted(xml),"failures":failures}
+    (ui.OUT/"reference-capture-report.json").write_text(json.dumps(report,indent=2)+"\n")
+    assert png==xml==expected, f"Missing or extra visual evidence: {expected-png}, {png^xml}"
+    assert not failures,failures
+    print("All",len(expected),"independent reference states captured and checked",flush=True)
+
+
+if __name__=="__main__":
+    main()

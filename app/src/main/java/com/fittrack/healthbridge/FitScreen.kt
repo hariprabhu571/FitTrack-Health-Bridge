@@ -40,7 +40,7 @@ object FitScreen {
     fun show(a:Activity,title:String,body:LinearLayout){
         val p=FitTrackTheme.palette(a)
         fun dp(x:Int)=FitTrackUi.dp(a,x)
-        val root=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;background=FitTrackTheme.pageBackground(p);setPadding(dp(9),0,dp(9),0)}
+        val root=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;background=FitTrackTheme.pageBackground(p);clipChildren=false;clipToPadding=false;setPadding(dp(9),0,dp(9),0)}
         insets(a,root)
         root.addView(FitTrackUi.brandHeader(a))
         val header=LinearLayout(a).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(6),0,dp(6),dp(4))}
@@ -49,7 +49,7 @@ object FitScreen {
         root.addView(header)
         body.setPadding(dp(6),0,dp(6),dp(12))
         root.addView(ScrollView(a).apply{isVerticalScrollBarEnabled=false;addView(body)},LinearLayout.LayoutParams(-1,0,1f))
-        root.addView(FitTrackBottomNav.create(a))
+        root.addView(FitTrackBottomNav.create(a),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         a.setContentView(root)
         FitTrackTheme.fadeIn(body)
     }
