@@ -1,147 +1,266 @@
 package com.fittrack.healthbridge
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import java.time.temporal.ChronoUnit
 
-/** Optional locally recorded circumference measurements. These are not regional fat measurements. */
+/** Reference-matched table for actual local tape entries, with legacy-compatible history. */
 class BodyMeasurementsActivity : Activity(), DemoSession {
     override val demoSession by lazy { Demo.current(baseContext) }
     override fun getSharedPreferences(name:String?,mode:Int):android.content.SharedPreferences =
         super.getSharedPreferences(Demo.file(name,demoSession),mode)
 
-    private val prefs by lazy { getSharedPreferences("fittrack_body_measurements",MODE_PRIVATE) }
+    private val prefs by lazy{getSharedPreferences("fittrack_body_measurements",MODE_PRIVATE)}
+    private val ui by lazy{BodyPageUi(this)}
     private val palette get()=FitTrackTheme.palette(this)
     private val fields=linkedMapOf<String,EditText>()
-    private val items=listOf("waist" to "Waist","hip" to "Hip","wrist" to "Wrist","neck" to "Neck",
-        "chest" to "Chest","upper_arm" to "Upper arm","thigh" to "Thigh","calf" to "Calf")
-    private lateinit var root:LinearLayout
-    private lateinit var summary:TextView
-    private lateinit var savedRows:LinearLayout
-    private lateinit var recordedLabel:TextView
-    private val previousLabels=linkedMapOf<String,TextView>()
-
-    private fun dp(value:Int)=FitTrackUi.dp(this,value)
-    private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-    private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-    private fun text(value:String,size:Float=14f,muted:Boolean=false,bold:Boolean=false)=FitTrackUi.label(this,value,size,muted,bold)
-    private fun rounded(radius:Int=16)=col().apply{
-        background=FitTrackUi.round(this@BodyMeasurementsActivity,palette.surface,radius,palette.divider)
-        setPadding(dp(14),dp(10),dp(14),dp(12))
-    }
-    private fun add(parent:LinearLayout,view:View,margin:Int=0){
-        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(margin)})
-    }
-    private fun line(parent:LinearLayout){
-        parent.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,dp(1)))
-    }
-    private fun stamp(ms:Long)=if(ms>0)Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a",Locale.getDefault())) else "Date unavailable"
-    private fun n(value:Float)=String.format(Locale.US,"%.1f",value)
+    private val priorLabels=linkedMapOf<String,TextView>()
+    private val deltaLabels=linkedMapOf<String,TextView>()
+    private val items=listOf("neck" to "Neck","chest" to "Chest","waist" to "Waist","hip" to "Hip",
+        "upper_arm" to "Upper Arm","thigh" to "Thigh","wrist" to "Wrist","calf" to "Calf")
+    private lateinit var lastSaved:TextView
+    private lateinit var lastTime:TextView
+    private lateinit var previousDate:TextView
+    private lateinit var previousDays:TextView
+    private lateinit var currentHeader:TextView
+    private lateinit var previousHeader:TextView
+    private lateinit var ratioValue:TextView
+    private lateinit var ratioChange:TextView
+    private lateinit var previousRatio:TextView
+    private lateinit var current: TapeSnapshot
+    private var previous:TapeSnapshot?=null
+    private var bind=false
+    private lateinit var recent:LinearLayout
+    private lateinit var saveButton:TextView
+    private var screen:ScrollView?=null
+    private fun dp(n:Int)=ui.dp(n)
+    private fun value(v:Float?,digits:Int=1)=ui.number(v,digits)
 
     override fun onCreate(savedInstanceState:Bundle?) {
         if(FitTrackTheme.isDark(this))setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
-        root=col()
-        val hero=rounded()
-        add(hero,text("BODY MEASUREMENTS",11f,true,true).apply{letterSpacing=.08f})
-        recordedLabel=text("",24f,false,true);add(hero,recordedLabel,5)
-        summary=text("",13f,true);add(hero,summary,6)
-        add(root,hero,4)
-        add(root,text("Circumferences · centimeters",19f,false,true),14)
-        add(root,text("Edit measurements taken by tape. Blank fields are unrecorded.",13f,true),5)
+        current=TapeHistory.current(prefs);previous=TapeHistory.read(prefs).firstOrNull{it.timestamp<current.timestamp}
+        val root=ui.col().apply{setPadding(0,0,0,dp(12))}
+        ui.editorialHeader(root,"Tape Measurements","Record and track body circumference measurements (cm).")
 
-        val form=rounded()
-        items.forEachIndexed{i,(key,title)->
-            if(i>0)line(form)
-            val line=row().apply{setPadding(0,dp(7),0,dp(7))}
-            val details=col().apply{
-                addView(text(title,16f,false,true))
-                val note=text("",12f,true);previousLabels[key]=note;add(this,note,4)
-            }
-            line.addView(details,LinearLayout.LayoutParams(0,-2,1f))
+        // Reference 14: paired saved-set dates, then compact editable previous/current/change table.
+        val overview=ui.card(13,11)
+        val dates=ui.row()
+        fun dateColumn(icon:String,title:String):Pair<LinearLayout,Pair<TextView,TextView>> {
+            val cell=ui.row().apply{minHeight=dp(48)}
+            cell.addView(FitTrackUi.icon(this,icon,palette.accent),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(8)})
+            val content=ui.col()
+            ui.add(content,ui.text(title,12f,true,true))
+            val heading=ui.text("",16f,false,true)
+            ui.add(content,heading,4)
+            val caption=ui.text("",11f,true)
+            ui.add(content,caption,3)
+            cell.addView(content,LinearLayout.LayoutParams(0,-2,1f))
+            return cell to (heading to caption)
+        }
+        val first=dateColumn("tape","Last Saved");lastSaved=first.second.first;lastTime=first.second.second
+        val second=dateColumn("timeline","Previous");previousDate=second.second.first;previousDays=second.second.second
+        dates.addView(first.first,ui.weight());ui.divider(dates,45);dates.addView(second.first,ui.weight(.86f))
+        ui.add(overview,dates)
+        ui.add(root,overview,12)
+
+        val table=ui.card(12,8)
+        val header=ui.row().apply{minHeight=dp(36)}
+        header.addView(ui.text("Measurement",12f,true,true),LinearLayout.LayoutParams(0,-2,1.20f))
+        val prevHead=ui.col().apply{gravity=Gravity.CENTER}
+        prevHead.addView(ui.text("Previous",12f,false,true))
+        previousHeader=ui.text("",10f,true).apply{gravity=Gravity.CENTER}
+        prevHead.addView(previousHeader,LinearLayout.LayoutParams(-1,-2))
+        header.addView(prevHead,LinearLayout.LayoutParams(0,-2,.92f))
+        val currentHead=ui.col().apply{gravity=Gravity.CENTER}
+        currentHead.addView(ui.text("Current",12f,false,true))
+        currentHeader=ui.text("",10f,true).apply{gravity=Gravity.CENTER}
+        currentHead.addView(currentHeader,LinearLayout.LayoutParams(-1,-2))
+        header.addView(currentHead,LinearLayout.LayoutParams(0,-2,1.02f))
+        header.addView(ui.text("Change",12f,false,true).apply{gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,.92f))
+        ui.add(table,header)
+        items.forEach{(key,title)->
+            ui.line(table)
+            val line=ui.row().apply{minHeight=dp(48)}
+            line.addView(ui.text(title,13f,false,true),LinearLayout.LayoutParams(0,-2,1.20f))
+            val previousText=ui.text("",15f).apply{gravity=Gravity.CENTER}
+            line.addView(previousText,LinearLayout.LayoutParams(0,-2,.92f))
+            priorLabels[key]=previousText
             val field=EditText(this).apply{
                 inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 setSingleLine(true);setTextColor(palette.text);setHintTextColor(palette.secondaryText)
-                hint="—";contentDescription="$title in centimeters";gravity=Gravity.CENTER;textSize=18f
-                minHeight=dp(48);background=FitTrackUi.round(this@BodyMeasurementsActivity,palette.elevated,12,palette.divider)
-                setPadding(dp(8),dp(7),dp(8),dp(7))
-                val saved=prefs.getFloat(key,0f)
-                if(saved.isFinite()&&saved>0f)setText(saved.toString())
+                textSize=16f;typeface=android.graphics.Typeface.create("sans-serif-medium",0)
+                hint="—";contentDescription="$title in centimeters";gravity=Gravity.CENTER
+                minHeight=dp(48);setPadding(dp(4),0,dp(4),0)
+                background=FitTrackUi.round(this@BodyMeasurementsActivity,palette.elevated,8,palette.accent)
+                setText(current.values[key]?.let{value(it)}.orEmpty())
+                addTextChangedListener(object:TextWatcher{
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(!bind)renderDraft()}
+                    override fun afterTextChanged(s:Editable?){}
+                })
             }
             fields[key]=field
-            line.addView(field,LinearLayout.LayoutParams(dp(102),-2))
-            line.addView(text("  cm",14f,true))
-            form.addView(line)
+            line.addView(field,LinearLayout.LayoutParams(0,dp(48),1.02f).apply{topMargin=dp(2);bottomMargin=dp(2)})
+            val change=ui.text("",11.5f,true).apply{gravity=Gravity.END;setPadding(dp(3),0,0,0)}
+            deltaLabels[key]=change
+            line.addView(change,LinearLayout.LayoutParams(0,-2,.92f))
+            ui.add(table,line)
         }
-        add(root,form,10)
-        add(root,text("Save measurements",16f,false,true).apply{
-            setTextColor(palette.background);gravity=Gravity.CENTER;minHeight=dp(52)
-            background=FitTrackUi.ripple(this@BodyMeasurementsActivity,palette.accent,16)
-            isClickable=true;isFocusable=true;setOnClickListener{save()}
-        },12)
-        add(root,text("Saved measurement history",19f,false,true),16)
-        savedRows=rounded();add(root,savedRows,7)
-        add(root,text("Body map information is illustrative. A tape measure cannot identify fat in individual body regions.",13f,true),10)
-        showSummary()
-        FitScreen.show(this,"Tape measurements",root)
+        ui.add(root,table,10)
+
+        val ratio=ui.card(13,11)
+        val ratioRow=ui.row()
+        ratioRow.addView(FitTrackUi.icon(this,"measure",palette.accent),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(7)})
+        val left=ui.col()
+        ui.add(left,ui.text("Waist-to-Hip Ratio",12f,true,true))
+        val ratioScore=ui.row()
+        ratioValue=ui.text("—",24f,false,true);ratioScore.addView(ratioValue)
+        ratioChange=ui.text("",12f,true);ratioScore.addView(ratioChange,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
+        ui.add(left,ratioScore,4)
+        ratioRow.addView(left,ui.weight())
+        ui.divider(ratioRow,43)
+        val ref=ui.col()
+        ui.add(ref,ui.text("Previous set",12f,true,true))
+        previousRatio=ui.text("—",18f,false,true)
+        ui.add(ref,previousRatio,4)
+        ui.add(ref,ui.text("Recorded measurements",10f,true),3)
+        ratioRow.addView(ref,ui.weight(.78f))
+        ui.add(ratio,ratioRow)
+        ui.add(root,ratio,9)
+        saveButton=ui.action("✓  Save Measurements","Save measurements",true){save()}
+        saveButton.textSize=16f
+        saveButton.background=FitTrackUi.ripple(this,palette.accent,12)
+        ui.add(root,saveButton,10)
+
+        recent=ui.card(13,10)
+        ui.add(root,recent,10)
+        ui.add(root,ui.text(if(Demo.enabled(this))"ⓘ  DEMO data only. Not a medical diagnosis or health advice."
+            else "ⓘ  Tape measurements are not a medical diagnosis or health advice.",11f,true).apply{gravity=Gravity.CENTER},13)
+
+        bind=true
+        renderSaved()
+        bind=false
+        screen=ui.shell(root)
+        FitTrackTheme.fadeIn(root)
     }
 
-    private fun save() {
-        val values=mutableMapOf<String,Float>()
-        for((key,field) in fields){
-            val raw=field.text.toString().trim().replace(',','.')
-            val value=raw.toFloatOrNull()
-            if(raw.isNotEmpty()&&(value==null||!value.isFinite()||value<=0f||value>300f)){
+    private fun parse(field:EditText):Float?{
+        val raw=field.text.toString().trim().replace(',','.')
+        if(raw.isEmpty())return null
+        return raw.toFloatOrNull()?.takeIf{it.isFinite()&&it>0f&&it<=300f}
+    }
+
+    private fun draft()=fields.mapNotNull{(key,field)->parse(field)?.let{key to it}}.toMap()
+
+    private fun renderDraft(){
+        if(!::ratioValue.isInitialized)return
+        val draft=draft()
+        currentHeader.text=if(draft!=current.values)"Editing" else ui.date(current.timestamp)
+        val prior=previous?.values.orEmpty()
+        // No clinical direction or goal is fabricated for circumference changes.
+        for((key,_) in items){
+            priorLabels[key]?.text=value(prior[key])
+            deltaLabels[key]?.text=ui.delta(draft[key],prior[key])
+        }
+        val rr=ui.ratio(draft); val pr=ui.ratio(prior)
+        ratioValue.text=value(rr,2);ratioChange.text=ui.delta(rr,pr,"",2);previousRatio.text=value(pr,2)
+        if(draft!=current.values)saveButton.contentDescription="Save measurements"
+    }
+
+    private fun renderSaved(){
+        current=TapeHistory.current(prefs)
+        val history=TapeHistory.read(prefs)
+        previous=history.firstOrNull{it.timestamp<current.timestamp}
+        lastSaved.text=ui.date(current.timestamp)
+        lastTime.text=if(current.timestamp>0)"${ui.time(current.timestamp)} · Manual entry" else "No saved set"
+        previousDate.text=ui.date(previous?.timestamp?:0L)
+        previousDays.text=previous?.timestamp?.takeIf{it>0L}?.let{ms->
+            val days=ChronoUnit.DAYS.between(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate(),LocalDate.now())
+            when{days==0L->"Today";days>0L->"$days days ago";else->ui.time(ms)}
+        }?:"No previous set"
+        previousHeader.text=ui.date(previous?.timestamp?:0L)
+        renderDraft()
+        recent.removeAllViews()
+        val title=ui.row()
+        title.addView(FitTrackUi.icon(this,"timeline",palette.accent),LinearLayout.LayoutParams(dp(20),dp(20)).apply{marginEnd=dp(7)})
+        title.addView(ui.text("History (Recent)",14f,false,true),ui.weight())
+        val viewAll=ui.text("View All ›",12f,false,true).apply{
+            setTextColor(palette.accent);contentDescription="View all tape history";minHeight=dp(48);gravity=Gravity.CENTER
+            isClickable=true;isFocusable=true;setOnClickListener{showHistory(history)}
+        }
+        title.addView(viewAll)
+        ui.add(recent,title)
+        ui.line(recent)
+        val shown=previous?:history.firstOrNull()
+        if(shown==null)ui.add(recent,ui.text("No saved measurement sets",12f,true),8)
+        else ui.add(recent,historyRow(shown),6)
+    }
+
+    private fun historyRow(item:TapeSnapshot)=ui.row().apply{
+        minHeight=dp(50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
+        setOnClickListener{showSnapshot(item)}
+        val date=ui.col()
+        ui.add(date,ui.text(ui.date(item.timestamp),12f,false,true));ui.add(date,ui.text(ui.time(item.timestamp),11f,true),3)
+        addView(date,ui.weight(1.1f));ui.divider(this,34)
+        fun cell(title:String,v:String){
+            val col=ui.col()
+            ui.add(col,ui.text(title,10.5f,true))
+            ui.add(col,ui.text(v,12f,false,true),3)
+            addView(col,ui.weight())
+        }
+        cell("Waist",item.values["waist"]?.let{value(it)+" cm"}?:"—")
+        cell("Hip",item.values["hip"]?.let{value(it)+" cm"}?:"—")
+        cell("WHR",value(ui.ratio(item.values),2))
+        addView(ui.text("›",20f,true))
+    }
+
+    private fun showHistory(history:List<TapeSnapshot>){
+        val panel=ui.col().apply{setPadding(dp(14),dp(7),dp(14),dp(7))}
+        if(history.isEmpty())ui.add(panel,ui.text("No saved measurement sets",14f,true))
+        history.forEachIndexed{index,item->
+            if(index>0)ui.line(panel)
+            ui.add(panel,historyRow(item),4)
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("Tape measurement history")
+            .setView(ScrollView(this).apply{addView(panel)}).setPositiveButton("Close",null).show()
+        FitScreen.tint(this,dialog)
+    }
+
+    private fun showSnapshot(item:TapeSnapshot){
+        val details=items.map{(key,title)->"$title   "+(item.values[key]?.let{value(it)+" cm"}?:"Not recorded")}
+        val dialog=AlertDialog.Builder(this).setTitle(ui.date(item.timestamp)+" · "+ui.time(item.timestamp))
+            .setMessage(details.joinToString("\n")+"\n\nWaist-to-hip ratio: "+value(ui.ratio(item.values),2))
+            .setPositiveButton("Close",null).show()
+        FitScreen.tint(this,dialog)
+    }
+
+    private fun save(){
+        for((_,field) in fields){
+            if(field.text.isNotBlank()&&parse(field)==null){
                 field.error="Enter a valid circumference between 0 and 300 cm";field.requestFocus();return
             }
-            values[key]=value?:0f
         }
-        val changed=TapeHistory.save(prefs,values)
-        showSummary(if(changed)"Saved locally. " else "No changes to save. ")
-    }
-
-    private fun showSummary(prefix:String=""){
-        val current=TapeHistory.current(prefs)
-        val values=current.values
-        val history=TapeHistory.read(prefs)
-        val waist=values["waist"]?.takeIf{it>0f}
-        val hip=values["hip"]?.takeIf{it>0f}
-        val ratio=if(waist!=null&&hip!=null)String.format(Locale.US,"%.2f",waist/hip) else "Add waist and hip"
-        val count=values.values.count{it>0f}
-        recordedLabel.text="$count / ${items.size} recorded"
-        val previousSnapshot=history.firstOrNull{it.timestamp<current.timestamp}
-        summary.text=prefix+"Waist-to-hip ratio: "+ratio+"\nLast saved · "+stamp(current.timestamp)+
-            (previousSnapshot?.let{"\nPrevious · "+stamp(it.timestamp)}?:"")
-        previousLabels.forEach{(key,view)->
-            val value=values[key]?.takeIf{it>0f}
-            val readings=TapeHistory.regionReadings(history,key)
-            val latestReading=readings.firstOrNull()
-            val prior=readings.getOrNull(1)
-            val before=prior?.values?.get(key)
-            view.text=when{
-                value==null->"Not recorded"
-                prior!=null&&before!=null->"Previous "+n(before)+" cm · "+String.format(Locale.US,"%+.1f cm",value-before)+"\n"+stamp(prior.timestamp)
-                latestReading!=null->"Saved "+n(value)+" cm · "+stamp(latestReading.timestamp)
-                else->"Saved "+n(value)+" cm"
-            }
-        }
-        savedRows.removeAllViews()
-        if(history.isEmpty())add(savedRows,text("No dated tape measurements yet.",14f,true))
-        else history.forEachIndexed{i,snapshot->
-            if(i>0)line(savedRows)
-            add(savedRows,text(stamp(snapshot.timestamp),14f,false,true),8)
-            val recorded=items.mapNotNull{(key,title)->snapshot.values[key]?.takeIf{it>0f}?.let{"$title ${n(it)} cm"}}
-            add(savedRows,text(recorded.joinToString(" · ").ifBlank{"No circumferences recorded"},13f,true),4)
-        }
+        val changed=TapeHistory.save(prefs,draft())
+        renderSaved()
+        saveButton.contentDescription="Save measurements"
+        lastSaved.contentDescription=if(changed)"Saved locally · "+ui.date(current.timestamp) else "No changes · "+ui.date(current.timestamp)
+        Toast.makeText(this,if(changed)"Saved locally." else "No changes to save.",Toast.LENGTH_SHORT).show()
+        // Show the new saved-set date after committing; preserve the form and history.
+        screen?.smoothScrollTo(0,0)
     }
 }

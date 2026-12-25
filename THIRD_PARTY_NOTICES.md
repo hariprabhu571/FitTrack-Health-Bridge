@@ -29,3 +29,11 @@ SOFTWARE.
 ## Elink SDK
 
 LocalScale bundles `AILinkSecretAndroid.jar`, `AILinkUtils.jar`, and native `libAILinkBle-lib.so` files. These SDK components may have licensing terms distinct from LocalScale's MIT-licensed application source. They have **not** been copied into this repository. Until the SDK's redistribution and use terms are confirmed and its binary integrated, the app cannot decrypt HB-411 measurements.
+
+## UI fonts
+
+The bundled Inter (Copyright 2020 The Inter Project Authors) and Playfair Display
+(Copyright 2017 The Playfair Display Project Authors) fonts are unmodified fonts
+distributed under the SIL Open Font License 1.1. Their complete license notices
+are included with the font files in the app assets. Typeface assets ensure
+the approved reference's editorial typography is consistent across devices.

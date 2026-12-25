@@ -2,15 +2,23 @@ package com.fittrack.healthbridge
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Shader
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
-/** Draw and select real observations in chronological position, with no generated values. */
+/** Chronological real points only, rendered as a native line/area graph. */
 internal class MeasurementTrendChart(
     context:Context,
     private val points:List<MeasurementPoint>,
@@ -26,100 +34,117 @@ internal class MeasurementTrendChart(
     private var ys=FloatArray(0)
     private val dateFmt=DateTimeFormatter.ofPattern("d MMM",Locale.US)
     init {
-        isClickable=true
-        isFocusable=true
-        importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES
+        isClickable=true;isFocusable=true;importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES
         updateDescription()
     }
     private fun updateDescription(){
         val point=points.getOrNull(selected)
-        contentDescription=if(point==null)"No recorded points"
-        else "$metric chart. Selected ${measurementValue(metric,point.value)}, ${point.dateText}. Use previous or next point for accessible selection."
+        contentDescription=if(point==null)"No recorded points" else
+            "$metric chart. Selected point: ${measurementValue(metric,point.value)} · ${point.dateText}. Tap or use previous/next accessibility actions."
     }
     fun selectPoint(index:Int){
         if(index !in points.indices)return
-        selected=index
-        updateDescription()
-        invalidate()
-        chosen(index)
+        selected=index;updateDescription();invalidate();chosen(index)
     }
     override fun onDraw(canvas:Canvas) {
         super.onDraw(canvas)
         if(points.isEmpty()||width<dp(80)||height<dp(70))return
-        val minValue=points.minOf{it.value}
-        val maxValue=points.maxOf{it.value}
-        val gap=maxOf((maxValue-minValue)*.12,abs(minValue)*.015,.1)
-        val low=(minValue-gap).coerceAtLeast(0.0)
-        val high=maxValue+gap
-        paint.style=Paint.Style.FILL
-        paint.textSize=dp(10)
-        val tickLabels=(0..2).map { i->
-            val v=high-(high-low)*i/2
-            val digits=if(metric in listOf("Weight","Manual weight"))2 else if(metric in listOf("BMR","Body age","Visceral fat index"))0 else 1
-            String.format(Locale.US,"%.${digits}f",v)
+        val min=points.minOf{it.value};val max=points.maxOf{it.value}
+        val padding=maxOf((max-min)*.12,abs(min)*.006,.1)
+        val rawSpan=(max-min)+padding*2
+        val unit=when {
+            rawSpan<1->.2
+            rawSpan<2.5->.5
+            rawSpan<5->1.0
+            rawSpan<10->2.0
+            rawSpan<25->5.0
+            rawSpan<50->10.0
+            rawSpan<100->20.0
+            else->ceil(rawSpan/5)
         }
-        val left=dp(7)+tickLabels.maxOf{paint.measureText(it)}+dp(9)
-        val right=(width-dp(9)).coerceAtLeast(left+dp(2))
-        val top=dp(12)
-        val bottom=(height-dp(24)).coerceAtLeast(top+dp(2))
-        val start=points.first().axis
-        val end=points.last().axis
-        xs=FloatArray(points.size){i->
-            if(end-start<1e-9)(left+right)/2 else left+((points[i].axis-start)/(end-start)).toFloat()*(right-left)
-        }
+        val low=(floor((min-padding)/unit)*unit).coerceAtLeast(0.0)
+        val high=maxOf(low+unit,ceil((max+padding)/unit)*unit)
+        val steps=((high-low)/unit).toInt().coerceIn(2,7)
+        paint.style=Paint.Style.FILL;paint.textSize=dp(9);paint.textAlign=Paint.Align.RIGHT
+        val tickLabels=(0..steps).map{i->val v=high-(high-low)*i/steps;String.format(Locale.US,if(unit<1)"%.1f" else "%.0f",v)}
+        val left=dp(5)+tickLabels.maxOf{paint.measureText(it)}+dp(8)
+        val right=(width-dp(5)).coerceAtLeast(left+dp(2))
+        val top=dp(12);val bottom=(height-dp(20)).coerceAtLeast(top+dp(2))
+        val start=points.first().axis;val end=points.last().axis
+        xs=FloatArray(points.size){i->if(end-start<1e-9)(left+right)/2 else left+((points[i].axis-start)/(end-start)).toFloat()*(right-left)}
         ys=FloatArray(points.size){i->bottom-((points[i].value-low)/(high-low)).toFloat()*(bottom-top)}
+        val dash=DashPathEffect(floatArrayOf(dp(2),dp(3)),0f)
         paint.strokeWidth=dp(1)
         tickLabels.forEachIndexed{i,text->
-            val y=top+(bottom-top)*i/2
-            paint.color=palette.divider
-            canvas.drawLine(left,y,right,y,paint)
-            paint.color=palette.secondaryText
-            canvas.drawText(text,dp(3),y+dp(3),paint)
+            val y=top+(bottom-top)*i/steps;paint.color=palette.divider;paint.pathEffect=dash
+            canvas.drawLine(left,y,right,y,paint);paint.pathEffect=null
+            paint.color=palette.secondaryText;canvas.drawText(text,left-dp(4),y+dp(3),paint)
         }
-        paint.color=palette.secondaryText
-        val first=points.first().date.format(dateFmt)
-        val last=points.last().date.format(dateFmt)
-        canvas.drawText(first,left,bottom+dp(17),paint)
-        if(first!=last)canvas.drawText(last,right-paint.measureText(last),bottom+dp(17),paint)
+        val labelIndexes=if(points.size<=7)points.indices.toList() else (0..5).map{it*(points.lastIndex)/5}.distinct()
+        labelIndexes.forEach{i->
+            val x=xs[i];paint.color=palette.divider;paint.pathEffect=dash;canvas.drawLine(x,top,x,bottom,paint);paint.pathEffect=null
+            val label=points[i].date.format(dateFmt);paint.color=palette.secondaryText;paint.textAlign=Paint.Align.CENTER
+            canvas.drawText(label,x.coerceIn(paint.measureText(label)/2,width-paint.measureText(label)/2),bottom+dp(13),paint)
+        }
+        paint.color=palette.divider;canvas.drawLine(left,bottom,right,bottom,paint);canvas.drawLine(left,top,left,bottom,paint)
         if(points.size>1){
-            val line=Path().apply{
-                moveTo(xs[0],ys[0]);for(i in 1 until xs.size)lineTo(xs[i],ys[i])
+            fun buildLine(closed:Boolean)=Path().apply{
+                moveTo(xs[0],ys[0]);for(i in 1 until xs.size){
+                    // Monotone smooth joins stay between real adjacent observations.
+                    val middle=(xs[i-1]+xs[i])/2;cubicTo(middle,ys[i-1],middle,ys[i],xs[i],ys[i])
+                }
+                if(closed){lineTo(xs.last(),bottom);lineTo(xs.first(),bottom);close()}
             }
-            paint.style=Paint.Style.STROKE
-            paint.strokeWidth=dp(2)
-            paint.strokeJoin=Paint.Join.ROUND
-            paint.strokeCap=Paint.Cap.ROUND
-            paint.color=palette.accent
-            canvas.drawPath(line,paint)
-            paint.style=Paint.Style.FILL
+            paint.shader=LinearGradient(0f,top,0f,bottom,
+                Color.argb(105,Color.red(palette.accent),Color.green(palette.accent),Color.blue(palette.accent)),
+                Color.argb(0,Color.red(palette.accent),Color.green(palette.accent),Color.blue(palette.accent)),Shader.TileMode.CLAMP)
+            canvas.drawPath(buildLine(true),paint);paint.shader=null
+            paint.style=Paint.Style.STROKE;paint.strokeWidth=density*1.8f
+            paint.strokeJoin=Paint.Join.ROUND;paint.strokeCap=Paint.Cap.ROUND;paint.color=palette.accent
+            canvas.drawPath(buildLine(false),paint);paint.style=Paint.Style.FILL
         }
-        paint.color=palette.accent
-        for(i in points.indices)canvas.drawCircle(xs[i],ys[i],dp(if(points.size>60)2 else 3),paint)
+        for(i in points.indices){paint.color=palette.accent;canvas.drawCircle(xs[i],ys[i],dp(if(points.size>60)1 else 3),paint);if(points.size<=60){paint.color=palette.text;canvas.drawCircle(xs[i],ys[i],dp(1),paint)}}
         if(selected in points.indices){
             val x=xs[selected];val y=ys[selected]
-            paint.color=palette.secondaryText
-            paint.strokeWidth=dp(1)
-            canvas.drawLine(x,top,x,bottom,paint)
-            paint.color=palette.surface
-            canvas.drawCircle(x,y,dp(6),paint)
-            paint.color=palette.accent
-            canvas.drawCircle(x,y,dp(4),paint)
+            paint.color=palette.secondaryText;paint.pathEffect=dash;paint.strokeWidth=dp(1)
+            canvas.drawLine(x,top,x,bottom,paint);paint.pathEffect=null
+            paint.color=palette.surface;canvas.drawCircle(x,y,dp(6),paint)
+            paint.style=Paint.Style.STROKE;paint.color=palette.accent;paint.strokeWidth=dp(2);canvas.drawCircle(x,y,dp(6),paint);paint.style=Paint.Style.FILL
+            paint.color=palette.text;canvas.drawCircle(x,y,dp(3),paint)
+            val point=points[selected];val tip=point.date.format(dateFmt)+" · "+measurementValue(metric,point.value)
+            paint.textSize=dp(10);paint.textAlign=Paint.Align.LEFT
+            val w=paint.measureText(tip)+dp(12);val h=dp(20)
+            val x1=(x-w/2).coerceIn(2*density,(width-w-dp(2)).coerceAtLeast(dp(2)))
+            val y1=(y-h-dp(10)).coerceAtLeast(0f)
+            paint.color=palette.elevated;canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint)
+            paint.style=Paint.Style.STROKE;paint.color=palette.secondaryText;paint.strokeWidth=dp(1);canvas.drawRoundRect(x1,y1,x1+w,y1+h,dp(5),dp(5),paint);paint.style=Paint.Style.FILL
+            paint.color=palette.text;canvas.drawText(tip,x1+dp(6),y1+dp(13),paint)
         }
     }
     override fun onTouchEvent(event:MotionEvent):Boolean{
         if(points.isEmpty())return false
         if(event.actionMasked==MotionEvent.ACTION_DOWN)return true
         if(event.actionMasked==MotionEvent.ACTION_UP&&xs.size==points.size){
-            // Pick closest plotted observation, including different same-day values.
-            val index=points.indices.minByOrNull{i->
-                val dx=xs[i]-event.x;val dy=ys[i]-event.y
-                dx*dx+dy*dy
-            }
+            val index=points.indices.minByOrNull{i->val dx=xs[i]-event.x;val dy=ys[i]-event.y;dx*dx+dy*dy}
             if(index!=null)selectPoint(index)
-            performClick()
-            return true
+            performClick();return true
         }
         return true
     }
     override fun performClick():Boolean{super.performClick();return true}
+    private fun step(delta:Int):Boolean{val i=selected+delta;if(i !in points.indices)return false;selectPoint(i);return true}
+    override fun onInitializeAccessibilityNodeInfo(info:AccessibilityNodeInfo){
+        super.onInitializeAccessibilityNodeInfo(info)
+        if(selected>0)info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        if(selected<points.lastIndex)info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+    }
+    override fun performAccessibilityAction(action:Int,args:android.os.Bundle?):Boolean=when(action){
+        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD->step(-1)
+        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD->step(1)
+        else->super.performAccessibilityAction(action,args)
+    }
+    override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean=when(keyCode){
+        KeyEvent.KEYCODE_DPAD_LEFT->step(-1);KeyEvent.KEYCODE_DPAD_RIGHT->step(1)
+        else->super.onKeyDown(keyCode,event)
+    }
 }

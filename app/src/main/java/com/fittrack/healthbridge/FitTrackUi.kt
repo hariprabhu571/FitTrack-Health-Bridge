@@ -30,11 +30,51 @@ object FitTrackUi {
         return RippleDrawable(ColorStateList.valueOf((p.accent and 0x00FFFFFF) or 0x26000000),
             round(activity,fill,radius,stroke),round(activity,android.graphics.Color.WHITE,radius))
     }
+    private val faces=mutableMapOf<String,Typeface>()
+    fun editorial(activity:Activity):Typeface=font(activity,"editorial-bold.ttf","serif",Typeface.BOLD)
+    fun editorialRegular(activity:Activity):Typeface=font(activity,"editorial-regular.ttf","serif",Typeface.NORMAL)
+    fun sans(activity:Activity,bold:Boolean=false):Typeface=font(activity,if(bold)"inter-bold.ttf" else "inter-regular.ttf","sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
+    private fun font(activity:Activity,asset:String,fallback:String,style:Int):Typeface =
+        faces.getOrPut(asset){runCatching{Typeface.createFromAsset(activity.assets,"fonts/"+asset)}.getOrElse{Typeface.create(fallback,style)}}
+    fun gradientCard(activity:Activity,radius:Int=12,violet:Boolean=false)=FitTrackTheme.accentCard(FitTrackTheme.palette(activity),radius.toFloat(),activity.resources.displayMetrics.density,violet)
+    /** Shared branded line. The demo badge is also the existing exit-demo action. */
+    fun brandHeader(activity:Activity,remindersAction:(()->Unit)?=null):LinearLayout{
+        val p=FitTrackTheme.palette(activity)
+        val header=LinearLayout(activity).apply{
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(activity,22),0,dp(activity,12),0);minimumHeight=dp(activity,35)
+        }
+        header.addView(icon(activity,"brand",p.accent),LinearLayout.LayoutParams(dp(activity,22),dp(activity,22)).apply{marginEnd=dp(activity,6)})
+        header.addView(label(activity,"FITTRACK AI",12f,false,true).apply{letterSpacing=.13f;isSingleLine=true},LinearLayout.LayoutParams(-2,-2))
+        if(Demo.enabled(activity)){
+            val badge=label(activity,"DEMO",9f,true,true).apply{
+                gravity=Gravity.CENTER;setPadding(dp(activity,5),dp(activity,4),dp(activity,5),dp(activity,4))
+                background=round(activity,p.elevated,6,p.divider);contentDescription="Exit demo"
+                isClickable=true;isFocusable=true;setOnClickListener{Demo.switch(activity)}
+            }
+            header.addView(badge,LinearLayout.LayoutParams(-2,dp(activity,24)).apply{marginStart=dp(activity,8)})
+            Demo.markHeader(activity)
+        }
+        header.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
+        val bell=FrameLayout(activity).apply{
+            contentDescription="Reminders";isClickable=true;isFocusable=true
+            addView(icon(activity,"bell",p.text),FrameLayout.LayoutParams(dp(activity,22),dp(activity,22),Gravity.CENTER))
+            setOnClickListener{
+                if(remindersAction!=null)remindersAction.invoke()
+                else activity.startActivity(android.content.Intent(activity,MainActivity::class.java).apply{
+                    putExtra(FitTrackBottomNav.DESTINATION,"Reminders")
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            }
+        }
+        header.addView(bell,LinearLayout.LayoutParams(dp(activity,42),dp(activity,35)))
+        return header
+    }
     fun label(activity: Activity, text: String, size: Float, muted: Boolean = false, bold: Boolean = false) = TextView(activity).apply {
         this.text = text
         textSize = size
         setTextColor(if(muted) FitTrackTheme.palette(activity).secondaryText else FitTrackTheme.palette(activity).text)
-        typeface = Typeface.create(if(bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+        typeface = sans(activity,bold)
         fontFeatureSettings = "tnum"
         includeFontPadding = false
         setLineSpacing(0f,1.08f)
@@ -66,7 +106,10 @@ object FitTrackUi {
             when(name) {
                 "home" -> {path(3f,10f,12f,3f,21f,10f,21f,21f,15f,21f,15f,15f,9f,15f,9f,21f,3f,21f,3f,10f)}
                 "measure" -> {rect(3f,3f,21f,21f,4f);canvas.drawArc(7f,6f,17f,15f,190f,160f,false,pen);line(12f,10f,14f,7.5f)}
-                "timeline" -> {rect(4f,5f,20f,21f);line(8f,3f,8f,7f);line(16f,3f,16f,7f);line(4f,10f,20f,10f);line(8f,14f,16f,14f);line(8f,17f,14f,17f)}
+                "timeline" -> {line(5f,4f,5f,20f);for(y in listOf(5f,12f,19f)){circle(5f,y,1.1f);line(10f,y,21f,y)}}
+                "brand" -> {val old=pen.strokeWidth;pen.strokeWidth=5.2f;line(3f,18f,12f,5f);line(12f,18f,21f,5f);pen.strokeWidth=old}
+                "workout" -> {line(5f,5f,5f,19f);line(7f,7f,7f,17f);line(17f,7f,17f,17f);line(19f,5f,19f,19f);line(7f,12f,17f,12f)}
+                "sleepbed" -> {line(3f,5f,3f,21f);rect(3f,12f,21f,18f);rect(4f,8f,10f,12f);rect(10f,9f,21f,12f);line(21f,12f,21f,21f)}
                 "analytics" -> {line(4f,21f,21f,21f);line(4f,16f,4f,21f);line(9f,12f,9f,21f);line(14f,7f,14f,21f);line(19f,3f,19f,21f)}
                 "profile" -> {circle(12f,7f,3.5f);canvas.drawArc(4f,12f,20f,25f,190f,160f,false,pen)}
                 "plus" -> {line(12f,5f,12f,19f);line(5f,12f,19f,12f)}
@@ -74,7 +117,7 @@ object FitTrackUi {
                 "bell" -> {path(4f,18f,6f,15f,6f,10f);canvas.drawArc(6f,4f,18f,16f,180f,180f,false,pen);path(18f,10f,18f,15f,20f,18f,4f,18f);canvas.drawArc(9f,18f,15f,23f,0f,180f,false,pen)}
                 "pulse" -> {path(2f,12f,6f,12f,9f,5f,13f,20f,16f,10f,19f,12f,22f,12f)}
                 "steps" -> {canvas.drawOval(4f,3f,10f,12f,pen);canvas.drawOval(4.5f,14f,9.5f,18f,pen);canvas.drawOval(14f,7f,20f,16f,pen);canvas.drawOval(14.5f,18f,19.5f,22f,pen)}
-                "nutrition" -> {circle(16.5f,7.5f,3.5f);line(16.5f,11f,16.5f,22f);path(3f,3f,3f,10f,9f,10f,9f,3f);line(6f,3f,6f,22f)}
+                "nutrition" -> {path(3f,3f,3f,10f,9f,10f,9f,3f);line(6f,3f,6f,22f);path(17f,3f,14f,9f,14f,12f,18f,12f,18f,22f);line(18f,3f,18f,12f)}
                 "protein" -> {path(7f,8f,17f,8f,17f,16f,7f,16f,7f,8f);rect(3f,6f,7f,18f,1f);rect(17f,6f,21f,18f,1f)}
                 "sleep" -> {val p=Path();p.moveTo(18f,3f);p.cubicTo(5f,1f,1f,16f,10f,20f);p.cubicTo(15f,23f,21f,19f,22f,13f);p.cubicTo(12f,17f,8f,8f,18f,3f);canvas.drawPath(p,pen)}
                 "water" -> {val p=Path();p.moveTo(12f,3f);p.cubicTo(9f,8f,5f,11f,5f,15f);p.cubicTo(5f,24f,19f,24f,19f,15f);p.cubicTo(19f,11f,15f,8f,12f,3f);canvas.drawPath(p,pen)}
@@ -106,14 +149,14 @@ object FitTrackUi {
         override fun onAttachedToWindow() { super.onAttachedToWindow();motion?.cancel();if(score!=null && ValueAnimator.areAnimatorsEnabled())motion=ValueAnimator.ofFloat(fraction,(score/100f).coerceIn(0f,1f)).apply{duration=320;addUpdateListener{fraction=it.animatedValue as Float;invalidate()};start()} else fraction=((score?:0)/100f).coerceIn(0f,1f) }
         override fun onDetachedFromWindow(){motion?.cancel();motion=null;super.onDetachedFromWindow()}
         override fun onDraw(c:Canvas) {
-            val size=min(width,height).toFloat(); paint.strokeWidth=size*.062f
+            val size=min(width,height).toFloat(); paint.strokeWidth=size*.082f
             val pad=paint.strokeWidth*.8f+size*.045f
             val bounds=RectF((width-size)/2+pad,(height-size)/2+pad,(width+size)/2-pad,(height+size)/2-pad)
             paint.color=p.divider;c.drawOval(bounds,paint)
             if(score!=null && fraction>0f){
                 paint.color=p.accent
                 if(FitTrackTheme.isDark(context as Activity))paint.shader=android.graphics.LinearGradient(bounds.left,bounds.top,bounds.right,bounds.bottom,
-                    intArrayOf(p.accent,android.graphics.Color.rgb(185,170,239)),null,android.graphics.Shader.TileMode.CLAMP)
+                    intArrayOf(android.graphics.Color.rgb(111,204,248),p.accent),null,android.graphics.Shader.TileMode.CLAMP)
                 c.drawArc(bounds,-90f,360f*fraction.coerceIn(0f,1f),false,paint)
                 paint.shader=null
             }

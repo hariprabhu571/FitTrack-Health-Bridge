@@ -6,7 +6,6 @@ import android.app.Dialog
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -17,41 +16,34 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.min
 
-/** Modal launcher over the current page; the underlying Activity and its data stay untouched. */
+/** Reference-matched six floating pills. The actual current screen remains visible behind the scrim. */
 object FitTrackQuickActions {
     private data class Item(val name:String,val icon:String,val hint:String)
     private val openDialogs=WeakHashMap<Activity,WeakReference<Dialog>>()
     private val items=listOf(
-        Item("Measure","measure","Scale or manual weight"),
-        Item("Meal","nutrition","Food and nutrients"),
-        Item("Water","water","Log hydration"),
-        Item("Workout","steps","Record an activity"),
-        Item("Sleep","sleep","Log sleep duration"),
-        Item("Habit","check","Your daily habits")
+        Item("Measure","measure","Live or manual"),
+        Item("Meal","nutrition","Nutrition log"),
+        Item("Water","water","Hydration"),
+        Item("Workout","workout","Activity log"),
+        Item("Sleep","sleep","Sleep log"),
+        Item("Habit","check","Check in")
     )
-
-    fun show(activity:Activity,navigate:(String)->Unit){
-        if(activity.isFinishing || activity.isDestroyed)return
-        if(openDialogs[activity]?.get()?.isShowing==true)return
+    fun show(activity:Activity,current:String=FitTrackBottomNav.defaultCurrent(activity),navigate:(String)->Unit){
+        if(activity.isFinishing||activity.isDestroyed||openDialogs[activity]?.get()?.isShowing==true)return
         val p=FitTrackTheme.palette(activity)
         fun dp(n:Int)=FitTrackUi.dp(activity,n)
-        fun col()=LinearLayout(activity).apply{orientation=LinearLayout.VERTICAL}
-        fun row()=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        fun label(value:String,size:Float=14f,muted:Boolean=false,bold:Boolean=false)=FitTrackUi.label(activity,value,size,muted,bold)
-        fun add(parent:LinearLayout,child:View,top:Int=0){
-            parent.addView(child,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(top)})
-        }
+        val metrics=activity.resources.displayMetrics
+        val compact=metrics.widthPixels/metrics.density<350 || activity.resources.configuration.fontScale>1.15f
         val dialog=Dialog(activity)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setTitle("Quick add")
         dialog.setCancelable(true)
-        dialog.setCanceledOnTouchOutside(true)
-        val panel=col().apply{
-            setPadding(dp(16),dp(13),dp(16),dp(14))
-            background=FitTrackUi.round(activity,p.surface,26,p.divider)
+        val root=FrameLayout(activity).apply{
+            setBackgroundColor(Color.TRANSPARENT)
             if(android.os.Build.VERSION.SDK_INT>=28)accessibilityPaneTitle="Quick add"
         }
         var closing=false
+        val actionBlock=LinearLayout(activity).apply{orientation=LinearLayout.VERTICAL}
         fun close(action:String?=null){
             if(closing)return
             closing=true
@@ -60,106 +52,73 @@ object FitTrackQuickActions {
                 dialog.dismiss()
                 if(action!=null&&!activity.isFinishing&&!activity.isDestroyed)navigate(action)
             }
-            if(!ValueAnimator.areAnimatorsEnabled() || !panel.isLaidOut)finish()
-            else {
-                panel.animate().cancel()
-                panel.animate().translationY(dp(12).toFloat()).alpha(0f).setDuration(130)
-                    .withEndAction{finish()}.start()
+            if(!ValueAnimator.areAnimatorsEnabled()||!actionBlock.isLaidOut)finish()
+            else actionBlock.animate().alpha(0f).translationY(dp(8).toFloat()).setDuration(120).withEndAction{finish()}.start()
+        }
+        root.setOnClickListener{close()}
+        val rowHeight=dp(if(compact)48 else 39)
+        val title=FitTrackUi.label(activity,"Quick add",21f,false,false).apply{
+            typeface=FitTrackUi.editorialRegular(activity);gravity=Gravity.CENTER
+        }
+        actionBlock.addView(title,LinearLayout.LayoutParams(-1,dp(30)).apply{bottomMargin=dp(3)})
+        val menu=LinearLayout(activity).apply{
+            orientation=LinearLayout.VERTICAL
+            setPadding((metrics.widthPixels*.295f).toInt(),0,(metrics.widthPixels*.089f).toInt(),0)
+        }
+        items.forEachIndexed{i,item->
+            val row=LinearLayout(activity).apply{
+                orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+                isClickable=true;isFocusable=true;contentDescription=item.name
+                setOnClickListener{performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);close(item.name)}
             }
-        }
-
-        val heading=row()
-        val leading=col()
-        add(leading,label("QUICK ACTIONS",11f,true,true).apply{letterSpacing=.09f;setTextColor(p.accent)})
-        add(leading,label("Quick add",24f,false,true),4)
-        add(leading,label("Choose what to record",13f,true),5)
-        heading.addView(leading,LinearLayout.LayoutParams(0,-2,1f))
-        heading.addView(FrameLayout(activity).apply{
-            background=FitTrackUi.ripple(activity,p.elevated,24,p.divider)
-            contentDescription="Close quick add";isClickable=true;isFocusable=true
-            addView(label("×",27f,false,true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},FrameLayout.LayoutParams(-1,-1))
-            setOnClickListener{close()}
-        },LinearLayout.LayoutParams(dp(48),dp(48)))
-        add(panel,heading)
-
-        fun tile(item:Item):LinearLayout=col().apply{
-            setPadding(dp(13),dp(11),dp(11),dp(11))
-            minimumHeight=dp(96)
-            background=FitTrackUi.ripple(activity,p.elevated,17,p.divider)
-            isClickable=true;isFocusable=true;contentDescription=item.name
-            val iconRow=row()
-            val icon=FrameLayout(activity).apply{
-                background=FitTrackUi.round(activity,p.surface,11,p.divider)
-                addView(FitTrackUi.icon(activity,item.icon,p.accent),FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER))
+            val disc=FrameLayout(activity).apply{
+                background=FitTrackUi.round(activity,p.accent,100)
+                addView(FitTrackUi.icon(activity,item.icon,p.background),FrameLayout.LayoutParams(dp(25),dp(25),Gravity.CENTER))
             }
-            iconRow.addView(icon,LinearLayout.LayoutParams(dp(40),dp(40)))
-            iconRow.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
-            iconRow.addView(FitTrackUi.icon(activity,"chevron",p.secondaryText),LinearLayout.LayoutParams(dp(18),dp(24)))
-            addView(iconRow)
-            add(this,label(item.name,17f,false,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},8)
-            add(this,label(item.hint,12f,true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},3)
-            setOnClickListener{performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);close(item.name)}
-        }
-        val grid=col()
-        items.chunked(2).forEach{pair->
-            val r=row().apply{gravity=Gravity.TOP}
-            pair.forEachIndexed{i,item->
-                r.addView(tile(item),LinearLayout.LayoutParams(0,-1,1f).apply{if(i==0)marginEnd=dp(8)})
+            row.addView(disc,LinearLayout.LayoutParams(rowHeight,rowHeight).apply{marginEnd=dp(10)})
+            val pill=LinearLayout(activity).apply{
+                orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_VERTICAL
+                setPadding(dp(10),dp(3),dp(10),dp(3))
+                background=FitTrackUi.round(activity,p.elevated,30,p.divider)
+                addView(FitTrackUi.label(activity,item.name,11.5f,false,true).apply{
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
+                })
+                addView(FitTrackUi.label(activity,item.hint,9.5f,true).apply{
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
+                })
             }
-            add(grid,r,8)
+            row.addView(pill,LinearLayout.LayoutParams(0,rowHeight-dp(3),1f))
+            menu.addView(row,LinearLayout.LayoutParams(-1,rowHeight).apply{if(i>0)topMargin=dp(if(compact)5 else 11)})
         }
-        // Keep small screens / large fonts usable without clipping. The existing page remains behind the dialog.
-        val scroll=object:ScrollView(activity){
-            override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
-                val cap=(activity.resources.displayMetrics.heightPixels*.60f).toInt().coerceAtLeast(dp(96))
-                val available=View.MeasureSpec.getSize(heightMeasureSpec)
-                val limit=if(View.MeasureSpec.getMode(heightMeasureSpec)==View.MeasureSpec.UNSPECIFIED)cap else min(cap,available)
-                super.onMeasure(widthMeasureSpec,View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST))
-            }
-        }.apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(grid)}
-        add(panel,scroll,7)
-
-        val footer=row().apply{
-            setPadding(dp(12),dp(8),dp(12),dp(8));minimumHeight=dp(54)
-            background=FitTrackUi.ripple(activity,p.elevated,15,p.divider)
-            contentDescription="Manual entries";isClickable=true;isFocusable=true
-            setOnClickListener{performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);close("Manual entries")}
+        val scroll=ScrollView(activity).apply{
+            isFillViewport=false;isVerticalScrollBarEnabled=false;addView(menu)
         }
-        footer.addView(FitTrackUi.icon(activity,"timeline",p.accent),LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(10)})
-        val footerText=col().apply{
-            addView(label("Manual entries",15f,false,true))
-            add(this,label("Review your saved manual logs",12f,true),2)
-            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        val availableHeight=(metrics.heightPixels*.39f).toInt()
+        actionBlock.addView(scroll,LinearLayout.LayoutParams(-1,min(availableHeight,rowHeight*items.size+dp(if(compact)5 else 11)*(items.size-1))))
+        root.addView(actionBlock,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{
+            bottomMargin=dp(if(compact)94 else 140)
+        })
+        val dock=FitTrackBottomNav.overlayBar(activity,current){page->
+            if(page=="Close quick add")close() else close(page)
         }
-        footer.addView(footerText,LinearLayout.LayoutParams(0,-2,1f))
-        footer.addView(FitTrackUi.icon(activity,"chevron",p.secondaryText),LinearLayout.LayoutParams(dp(18),dp(24)))
-        add(panel,footer,12)
-        val gesture=View(activity).apply{
-            background=FitTrackUi.round(activity,p.divider,4)
-            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        panel.addView(gesture,LinearLayout.LayoutParams(dp(34),dp(4)).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(13)})
-
-        dialog.setContentView(panel)
+        root.addView(dock,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{marginStart=dp(9);marginEnd=dp(9)})
+        dialog.setContentView(root)
         dialog.window?.apply{
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(.42f)
-            setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-            attributes=attributes.apply{
-                y=dp(10)
-                windowAnimations=0
-            }
+            setDimAmount(.57f);setGravity(Gravity.BOTTOM)
+            attributes=attributes.apply{windowAnimations=0}
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         dialog.setOnDismissListener{if(openDialogs[activity]?.get()===dialog)openDialogs.remove(activity)}
         openDialogs[activity]=WeakReference(dialog)
         dialog.show()
-        val width=(activity.resources.displayMetrics.widthPixels-dp(20)).coerceAtLeast(dp(1))
-        dialog.window?.setLayout(min(width,dp(520)),WindowManager.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT,WindowManager.LayoutParams.MATCH_PARENT)
         if(ValueAnimator.areAnimatorsEnabled()){
-            panel.alpha=0f;panel.translationY=dp(18).toFloat()
-            panel.animate().alpha(1f).translationY(0f).setDuration(210).start()
+            actionBlock.alpha=0f;actionBlock.translationY=dp(12).toFloat()
+            actionBlock.animate().alpha(1f).translationY(0f).setDuration(200).start()
         }
     }
 }

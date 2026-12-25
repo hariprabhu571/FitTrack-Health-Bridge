@@ -1,0 +1,221 @@
+{
+  "reference_commit": "48916c8c817a3a963f8552e0753c55df7024b053",
+  "screens": [
+    {
+      "reference": "01-Dashboard-S24",
+      "actual": "home-dark.png",
+      "sha256": {
+        "png": "cae27e5bd77745824b99bb543e31177cb0f73130ce6e88bd8dbcee785fbf9525",
+        "webp": "ff5c1c5b9036b4b0a21b1bc5a76db5682615aebedeacb5ec686b834c8711bd83"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "02-Measure-S24",
+      "actual": "measure-dark.png",
+      "sha256": {
+        "png": "8f0393ee386c3524d116533b8283f7e6c9caf302c623c4035e7f66091f00b78e",
+        "webp": "94bb467bf86d52bd313a4736d4764b0e0cad6ecf088b2bc3a61f869b56798031"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "03-Trends-and-History-S24",
+      "actual": "measure-weight-7-days-dark.png",
+      "sha256": {
+        "png": "2a7f7e5d18ebb0f0408492e73ee9afbc64b1ad42fa33875053558791ef5d2aa2",
+        "webp": "f4ab7d5995744cc779bcdde9f9e102f139b4b5a2333db2669532aa467fd282d6"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "04-Timeline-S24",
+      "actual": "timeline-dark.png",
+      "sha256": {
+        "png": "ac64bcaf59e37ea7c84303e30d763d0ea8c94d8534077147ef205e3a8f56c385",
+        "webp": "836b95e9a506c1f47addb122f0374e32ebdf409431745f4b9673a4322d0e7b3a"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "05-Habits-S24",
+      "actual": "habits-dark.png",
+      "sha256": {
+        "png": "0a81dbe39adacd3b84fda6cdeca402c28107563555558009948228b14ca66793",
+        "webp": "f2a970c979e0ac058d0f6d9f1d65fc832ab5ad85a10f8520e9a59af0dca69383"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "06-Habit-detail-S24",
+      "actual": "habit-detail-reference-dark.png",
+      "sha256": {
+        "png": "caa1bf77e5a2f5cc87217051df488f5408628fe818a2016f8d7c894618d0bc74",
+        "webp": "9bb45e6f6e01183028ac535cbe336c3a62a7b27f8b07f1e9a0df4888620f8f9b"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "07-Quick-Add-S24",
+      "actual": "quick-dark.png",
+      "sha256": {
+        "png": "90e61ae72cc94eeafad08e995939033a2c98cdc956a418c6981c830c9641d742",
+        "webp": "a54b185d012cbd674917e117dcb821b7d7889c620c6097956f1d9728f31816b4"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "08-Water-S24",
+      "actual": "water-dark.png",
+      "sha256": {
+        "png": "a5b956b4440d7d8a023a052a1ab86306c33bf2efb76f87d93546a121805974af",
+        "webp": "69bf9fab77e7706d083cf7f704b19c87e9e79d4f3fd67830833e736679fd8381"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "09-Workout-S24",
+      "actual": "workout-dark.png",
+      "sha256": {
+        "png": "ce3590b7781a96ace1c0d734bf1a33bc127e3d421c91a2a6390d2acbbd6570b5",
+        "webp": "1c27162d5bfb7744d8c41f8c58da834573e5d80709553752bcd4cebb15c1d44d"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "10-Nutrition-daily-S24",
+      "actual": "nutrition-dark.png",
+      "sha256": {
+        "png": "e3ed347737ea7f88ab0d61d8f20eb0f5c011180a6078c5146b8d31c055e3da0e",
+        "webp": "32e5c71b99f037f78b09fbd37d3445faf27df1a6ef34f03263fec01d0a98022b"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "11-Nutrition-monthly-S24",
+      "actual": "nutrition-monthly-dark.png",
+      "sha256": {
+        "png": "be5dea6914e133516060d253bd49af01fbf4c202f0ed2e39d061d537b4bca905",
+        "webp": "9bb8d134844de7fc329bfcc7393db2dc2b761ae034adea1f619558185b39a031"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "12-Meal-detail-S24",
+      "actual": "nutrition-meal-detail-reference-dark.png",
+      "sha256": {
+        "png": "e958bfca6381282401078bc33fdc979c5afb22f89d1f813213372e69b7f2c129",
+        "webp": "411268aa805e0b64537e7abeb013d8d27bffe9ae7146fc76c2491f5fd3704198"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "13-Body-View-S24",
+      "actual": "body-dark.png",
+      "sha256": {
+        "png": "10b7047d35d817c579c5b95196c4bb61fc3db453b9812938c3f567768a0b51a3",
+        "webp": "aa5005d97528cd343e35c999d75887a9946db791702acea7e916e3609c84c068"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "14-Tape-Measurements-S24",
+      "actual": "tape-dark.png",
+      "sha256": {
+        "png": "3f956b8889ce796490bdb7ac23c5ce93e65132b26f18be7931853004f3b450f0",
+        "webp": "611d786165f4b28ecb3e1119a3764f462291d179e5b9b7445389a06fba0388ab"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "15-Sleep-S24",
+      "actual": "sleep-dark.png",
+      "sha256": {
+        "png": "aab6ebc31d60ca43a67c980719ff297fd995efd9c4fc294a352dfe1c99b85531",
+        "webp": "272ab0d22169bd1885e6c2c2b8482f431983672bd0664264ae42aaeaf9891d44"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "16-Goals-S24",
+      "actual": "goals-dark.png",
+      "sha256": {
+        "png": "7b3b7e2f86759524ee397ac9beff48f815eaefa596e70ad1fdd28dfe39b8cb1e",
+        "webp": "9e6ba4f883bad34d57746d27b28f839eb250bbacdf452f1fede7019032975c30"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "17-Reports-S24",
+      "actual": "weekly-dark.png",
+      "sha256": {
+        "png": "7d7f301fc2550d6fd07d0b03b032641579ba4f16be4509330c98c6f79fee94ca",
+        "webp": "01f70f3428a0d13a7a5e718959a9c4896def072fc8777ba2a936083a61a1cfbe"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "18-Insights-S24",
+      "actual": "insights-dark.png",
+      "sha256": {
+        "png": "fbb6615403d3dfb97760949cbfd0faa6424a0e382386588a1b3496b8068d282b",
+        "webp": "023c9cc4cc8c863e546c74f44f289303bcc16be24ba0adf4ba7aa2f39e06fb4e"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "19-My-Profile-S24",
+      "actual": "profile-dark.png",
+      "sha256": {
+        "png": "25a0781a5b500835f8e22a9c740962a06ed0fd07145fef9b2747b6d27425cb36",
+        "webp": "051f9394e558495bb76dbb8dad7458fda97cdbee626f895c28631b1ce3b397b0"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "20-Settings-S24",
+      "actual": "settings-dark.png",
+      "sha256": {
+        "png": "c4c3c9fb4be3afff780f8df375c648b255b426f627edab15b3d0e4a790b7ca84",
+        "webp": "a2547f233d0619f39238748b8d2a170a427277a3f281e3a9df2b4c72e5ca655b"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "21-Data-Sync-S24",
+      "actual": "sync-dark.png",
+      "sha256": {
+        "png": "32c4a4bd2fb78307bcdb92905c594db214dd8d8c365d35a9d1670ffe6e609b4c",
+        "webp": "74276c560c3bc1c84524af2a9c90b892334e83148723dda93c563ea2aa65f68e"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "22-Reminders-S24",
+      "actual": "reminders-dark.png",
+      "sha256": {
+        "png": "84ef0c4f42999451c5105efa40c6f11010dad6200643c0b09806ece7423fd33d",
+        "webp": "2a7518c75bafd670653c9b69efd558c9cc2b3e25c0d6c2af66a12f9a51abdaa7"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "23-Edit-Profile-Dialog-S24",
+      "actual": "display-name-dark.png",
+      "sha256": {
+        "png": "b41dcb1e234877793a521ec679ba285a819e41fd76b8894f41d749a87a527edf",
+        "webp": "c888262118ab15e316d040bbadfd4efa172e2dede4a052f253f005af660f8a67"
+      },
+      "dynamic_masks": []
+    },
+    {
+      "reference": "24-Manual-Weight-Entry-S24",
+      "actual": "manual-weight-dark.png",
+      "sha256": {
+        "png": "65680a4d2e40d8debce98c05892fa2a2002b8882e11efa4d5867ca5a32267a6f",
+        "webp": "97f1a9ad8a013a39ebaa1efe26d9b655f448553ff2c47f63f6f56f787cdbe3fd"
+      },
+      "dynamic_masks": []
+    }
+  ]
+}

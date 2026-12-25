@@ -51,7 +51,13 @@ class BodyModelActivity : Activity(), DemoSession {
     private lateinit var container: FrameLayout
     private lateinit var info: TextView
     private lateinit var status: TextView
-    private lateinit var compare: Button
+    private lateinit var comparisonTabs: List<Button>
+    private lateinit var keyMeasurements: LinearLayout
+    private lateinit var ratioCard: LinearLayout
+    private lateinit var datesCard: LinearLayout
+    private lateinit var zoomLabel: Button
+    private var angleButtons=mutableMapOf<Float,Button>()
+    private val ui by lazy{BodyPageUi(this)}
     private lateinit var detailCard: LinearLayout
     private lateinit var editRow: LinearLayout
     private lateinit var historyButton: Button
@@ -81,114 +87,53 @@ class BodyModelActivity : Activity(), DemoSession {
     override fun onCreate(savedInstanceState: Bundle?) {
         if(FitTrackTheme.isDark(this))setTheme(android.R.style.Theme_Material_NoActionBar)
         super.onCreate(savedInstanceState)
-        window.statusBarColor = palette.background
-        window.navigationBarColor = palette.background
-        window.decorView.systemUiVisibility = if (FitTrackTheme.isDark(this)) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(palette.background)
-            setPadding(dp(16),dp(10),dp(16),dp(8))
+        root=ui.col()
+        ui.editorialHeader(root,"Body View","Body measurements overview · Illustrative model, not body scan.")
+        val segment=ui.row().apply{
+            background=FitTrackUi.round(this@BodyModelActivity,palette.surface,14,palette.divider)
+            setPadding(dp(7),dp(5),dp(7),dp(5))
         }
-        val heading = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        heading.addView(FitTrackUi.iconButton(this,"back","Go back"){finish()},LinearLayout.LayoutParams(dp(48),dp(48)))
-        heading.addView(label("Body view",19f).apply { gravity=Gravity.CENTER;setPadding(0,0,dp(48),0); setTypeface(null,Typeface.BOLD) },
-            LinearLayout.LayoutParams(0,-2,1f))
-        root.addView(heading)
-        val tabs=LinearLayout(this).apply{gravity=Gravity.CENTER}
-        root.addView(tabs,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
-        container = FrameLayout(this).apply { background=FitTrackTheme.card(palette,18f,resources.displayMetrics.density) }
-        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER}
-        fun control(text:String,description:String=text,run:()->Unit){
-            val button=action(text,description,run)
-            renderControls.add(button)
-            controls.addView(button,LinearLayout.LayoutParams(dp(61),dp(48)).apply{bottomMargin=dp(4)})
+        val currentTab=action("Current","Your inputs"){applyComparison(false,false)}
+        val previousTab=action("Previous","Previous inputs"){if(hasPreviousInputs())applyComparison(true,false)}
+        val referenceTab=action("Reference","Reference form"){applyComparison(false,true)}
+        comparisonTabs=listOf(currentTab,previousTab,referenceTab)
+        comparisonTabs.forEach{segment.addView(it,weighted())}
+        ui.add(root,segment,12)
+
+        // The approved composition: full interactive mesh at left, compact live key data at right.
+        val composition=ui.row().apply{gravity=Gravity.TOP}
+        val modelColumn=ui.col().apply{gravity=Gravity.CENTER_HORIZONTAL}
+        container=FrameLayout(this)
+        val modelHeight=if(resources.configuration.screenWidthDp<350)320 else 352
+        modelColumn.addView(container,LinearLayout.LayoutParams(-1,dp(modelHeight)))
+        status=label("Preparing offline body model…",12f,true).apply{
+            gravity=Gravity.CENTER;setPadding(dp(5),dp(8),dp(5),dp(8))
         }
-        control("Front"){modelView?.setAngle(0f)}
-        control("Side"){modelView?.setAngle(90f)}
-        control("Back"){modelView?.setAngle(180f)}
-        control("Reset"){modelView?.reset()}
-        control("+","Zoom in"){modelView?.adjustZoom(1.18f)}
-        control("−","Zoom out"){modelView?.adjustZoom(.85f)}
-        val rail=android.widget.ScrollView(this).apply{addView(controls);isVerticalScrollBarEnabled=false}
-        val measures=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-        val list=android.widget.ScrollView(this).apply{addView(measures);visibility=View.GONE}
-        fun showMetrics(active:Boolean){
-            rail.visibility=if(active)View.GONE else View.VISIBLE
-            list.visibility=if(active)View.VISIBLE else View.GONE
-            if(active){
-                measures.removeAllViews()
-                measures.addView(action("Whole body data"){showWholeBodyData()},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})
-                HumanBodyMesh.Region.values().filter{it.key!=null}.forEach{region->
-                    val cm=(previewInputs?:currentInputs).circumferences[requireNotNull(region.key)]
-                    val reading=if(reference || cm==null)"—" else String.format(Locale.US,"%.1f cm",cm)
-                    measures.addView(action(region.label+"   "+reading){select(region)},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(3)})
-                }
-            }
-            val paneMargin=dp(if(active)145 else 62)
-            (modelView?.layoutParams as? FrameLayout.LayoutParams)?.let{
-                it.marginEnd=paneMargin;modelView?.layoutParams=it
-            }
-            if(::status.isInitialized) (status.layoutParams as? FrameLayout.LayoutParams)?.let{
-                it.marginEnd=paneMargin;status.layoutParams=it
-            }
-            for(i in 0..1){
-                val tab=tabs.getChildAt(i) as Button
-                val on=active==(i==1)
-                tab.isSelected=on
-                tab.setTextColor(if(on)palette.background else palette.text)
-                tab.background=FitTrackUi.ripple(this,if(on)palette.accent else palette.surface,16)
-            }
+        container.addView(status,FrameLayout.LayoutParams(-1,-1))
+        val caption=label("Illustrative model, not body scan.",10f,true).apply{
+            gravity=Gravity.CENTER;minHeight=dp(36)
+            contentDescription="Select region";isClickable=true;isFocusable=true;setOnClickListener{showRegions()}
         }
-        tabs.addView(action("Body"){showMetrics(false)},weighted())
-        tabs.addView(action("Metrics"){showMetrics(true)},weighted())
-        showMetrics(false)
-        refreshVisibleMetrics={ if(list.visibility==View.VISIBLE) showMetrics(true) }
-        container.addView(rail,FrameLayout.LayoutParams(dp(62),-2,Gravity.END or Gravity.CENTER_VERTICAL))
-        container.addView(list,FrameLayout.LayoutParams(dp(145),-2,Gravity.END or Gravity.CENTER_VERTICAL))
-        status = label("Preparing offline body model…",15f,true).apply { gravity = Gravity.CENTER; setPadding(dp(14),dp(12),dp(14),dp(12)) }
-        container.addView(status,FrameLayout.LayoutParams(-1,-1).apply{marginEnd=dp(62)})
-        root.addView(container,LinearLayout.LayoutParams(-1,0,1f))
-        val buttonRow=LinearLayout(this).apply{gravity=Gravity.CENTER}
-        buttonRow.addView(action("Measurements"){startActivity(Intent(this,BodyMeasurementsActivity::class.java))},weighted())
-        compare = action(nextComparisonLabel()) {
-            closeEditor()
-            previous=hasPreviousInputs() && !reference && !previous
-            reference=if(previous)false else !reference
-            updateComparisonButton()
-            refreshModel()
-            refreshVisibleMetrics?.invoke()
-        }
-        buttonRow.addView(compare,weighted())
-        root.addView(buttonRow)
-        detailCard=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            background=FitTrackTheme.card(palette,18f,resources.displayMetrics.density)
-            setPadding(dp(10),dp(7),dp(10),dp(7))
-        }
-        info = label("Drag to rotate · Pinch to zoom · Tap a region",14f).apply {
-            setTypeface(null,Typeface.BOLD)
-            gravity=Gravity.START
-            setPadding(0,dp(5),0,dp(4))
-            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        detailCard.addView(info)
-        val detail=LinearLayout(this).apply { gravity=Gravity.CENTER }
-        detail.addView(action("Select region") { showRegions() },weighted())
-        editButton=action("Edit tape value"){
-            if(editorOpen)closeEditor() else openEditor()
-        }.apply { visibility=View.GONE }
-        detail.addView(editButton,weighted())
-        historyButton=action("History"){showRegionHistory()}.apply { visibility=View.GONE }
-        detail.addView(historyButton,weighted())
-        detailCard.addView(detail)
-        editRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; visibility=View.GONE }
-        editor=EditText(this).apply {
+        modelColumn.addView(caption,LinearLayout.LayoutParams(-1,-2))
+        composition.addView(modelColumn,LinearLayout.LayoutParams(0,-2,.40f).apply{marginEnd=dp(7)})
+        val right=ui.col()
+        keyMeasurements=ui.card(12,10)
+        ui.add(right,keyMeasurements)
+        detailCard=ui.card(12,10).apply{visibility=View.GONE}
+        info=label("",14f).apply { setTypeface(null,Typeface.BOLD); accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        ui.add(detailCard,info)
+        editButton=action("Edit tape value"){if(editorOpen)closeEditor() else openEditor()}.apply{visibility=View.GONE}
+        historyButton=action("History"){showRegionHistory()}.apply{visibility=View.GONE}
+        val selectionActions=ui.row()
+        selectionActions.addView(editButton,weighted())
+        selectionActions.addView(historyButton,weighted())
+        ui.add(detailCard,selectionActions,6)
+        editRow=ui.col().apply{visibility=View.GONE}
+        editor=EditText(this).apply{
             inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint="cm"
-            setTextColor(palette.text);setHintTextColor(palette.secondaryText)
-            background=FitTrackUi.round(this@BodyModelActivity,palette.elevated,12,palette.divider)
-            minHeight=dp(48);textSize=17f;gravity=Gravity.CENTER
-            setSingleLine(true)
+            hint="cm";setTextColor(palette.text);setHintTextColor(palette.secondaryText)
+            background=FitTrackUi.round(this@BodyModelActivity,palette.elevated,10,palette.accent)
+            minHeight=dp(48);textSize=17f;gravity=Gravity.CENTER;setSingleLine(true)
             contentDescription="Selected region in centimeters"
             addTextChangedListener(object:TextWatcher {
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
@@ -198,19 +143,47 @@ class BodyModelActivity : Activity(), DemoSession {
                 override fun afterTextChanged(s:Editable?){}
             })
         }
-        editRow.addView(editor,LinearLayout.LayoutParams(0,-2,1f))
-        editRow.addView(label(" cm ",13f,true))
-        editRow.addView(action("Save"){saveEdit()},weighted())
-        editRow.addView(action("Cancel"){closeEditor()},weighted())
-        detailCard.addView(editRow)
-        detailCard.addView(label("Illustrative model · No regional fat measurement",12f,true).apply {
-            setPadding(0,dp(5),0,dp(2))
-        })
-        root.addView(detailCard,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(5);bottomMargin=dp(5)})
-        root.addView(FitTrackBottomNav.create(this))
-        FitScreen.insets(this,root)
-        setContentView(root)
-        FitTrackTheme.fadeIn(detailCard)
+        val inputRow=ui.row()
+        inputRow.addView(editor,LinearLayout.LayoutParams(0,-2,1f))
+        inputRow.addView(label(" cm",12f,true))
+        ui.add(editRow,inputRow,4)
+        val editActions=ui.row()
+        editActions.addView(action("Save"){saveEdit()},weighted())
+        editActions.addView(action("Cancel"){closeEditor()},weighted())
+        ui.add(editRow,editActions,4)
+        ui.add(detailCard,editRow)
+        ui.add(detailCard,label("No regional fat measurement",11f,true),8)
+        ui.add(detailCard,action("Done","Clear selection"){select(null)},5)
+        ui.add(right,detailCard)
+        ratioCard=ui.card(12,10)
+        ui.add(right,ratioCard,8)
+        composition.addView(right,LinearLayout.LayoutParams(0,-2,.60f).apply{topMargin=dp(4)})
+        ui.add(root,composition,10)
+
+        val orientation=ui.row().apply{
+            background=FitTrackUi.round(this@BodyModelActivity,palette.surface,14,palette.divider)
+            setPadding(dp(6),dp(6),dp(6),dp(6))
+        }
+        fun orientationButton(value:String,angle:Float){
+            val control=action(value){modelView?.setAngle(angle);showAngle(angle)}
+            angleButtons[angle]=control;renderControls.add(control);orientation.addView(control,weighted())
+        }
+        orientationButton("Front",0f);orientationButton("Side",90f);orientationButton("Back",180f)
+        orientation.addView(View(this).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(dp(1),dp(30)).apply{marginStart=dp(3);marginEnd=dp(3)})
+        val minus=action("−","Zoom out"){modelView?.adjustZoom(.85f)}
+        val plus=action("+","Zoom in"){modelView?.adjustZoom(1.18f)}
+        zoomLabel=action("100%","Reset"){modelView?.reset();showAngle(0f)}
+        listOf(minus,zoomLabel,plus).forEach{renderControls.add(it);orientation.addView(it,weighted())}
+        ui.add(root,orientation,12)
+        datesCard=ui.card(14,11).apply{
+            contentDescription="Measurements";isClickable=true;isFocusable=true
+            setOnClickListener{closeEditor();startActivity(Intent(this@BodyModelActivity,BodyMeasurementsActivity::class.java))}
+        }
+        ui.add(root,datesCard,11)
+        refreshVisibleMetrics={refreshTables()}
+        root.setPadding(0,0,0,dp(12))
+        ui.shell(root)
+        showAngle(0f)
 
         val manager=getSystemService(ACTIVITY_SERVICE) as ActivityManager
         if (manager.deviceConfigurationInfo.reqGlEsVersion < 0x20000) {
@@ -222,18 +195,16 @@ class BodyModelActivity : Activity(), DemoSession {
             renderer=scene
             val view=ModelView(scene,::select)
             modelView=view
-            container.addView(view,0,FrameLayout.LayoutParams(-1,-1).apply{marginEnd=dp(62)})
+            container.addView(view,0,FrameLayout.LayoutParams(-1,-1))
         } catch (_: RuntimeException) {
             showFallback("Interactive 3D is unavailable on this device.")
         }
     }
 
     private fun weighted()=LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(2); marginEnd=dp(2) }
-    private fun label(value: String,size: Float,muted: Boolean=false) = TextView(this).apply {
-        text=value; textSize=size; setTextColor(if(muted) palette.secondaryText else palette.text)
-    }
+    private fun label(value: String,size: Float,muted: Boolean=false) = FitTrackUi.label(this,value,size,muted)
     private fun action(value: String,description: String=value,click: () -> Unit)=Button(this).apply {
-        backgroundTintList=null;background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,14,palette.divider);text=value; contentDescription=description; textSize=12f; isAllCaps=false
+        backgroundTintList=null;stateListAnimator=null;elevation=0f;background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,14,palette.divider);text=value; contentDescription=description; textSize=12f; isAllCaps=false
         setTextColor(palette.text); minHeight=dp(48)
         minimumWidth=0; minWidth=0; setPadding(dp(6),0,dp(6),0)
         setOnClickListener { click() }
@@ -242,16 +213,98 @@ class BodyModelActivity : Activity(), DemoSession {
     private fun hasPreviousInputs() =
         tapePrefs.contains("previous_time")
 
-    private fun nextComparisonLabel() = when {
-        reference -> "Your inputs"
-        previous -> "Reference form"
-        hasPreviousInputs() -> "Previous inputs"
-        else -> "Reference form"
+    private fun applyComparison(showPrevious:Boolean,showReference:Boolean){
+        closeEditor()
+        previous=showPrevious
+        reference=showReference
+        updateComparisonButton()
+        refreshModel()
+        refreshTables()
     }
 
     private fun updateComparisonButton() {
-        compare.text=nextComparisonLabel()
-        compare.contentDescription=compare.text
+        comparisonTabs.forEachIndexed{index,tab->
+            val selectedTab=when{reference->index==2;previous->index==1;else->index==0}
+            tab.isSelected=selectedTab
+            tab.isEnabled=index!=1||hasPreviousInputs()
+            tab.setTextColor(if(selectedTab)palette.background else palette.text)
+            tab.background=FitTrackUi.ripple(this,if(selectedTab)palette.accent else palette.elevated,12,palette.divider)
+            tab.alpha=if(tab.isEnabled)1f else .55f
+        }
+    }
+
+    private fun showAngle(angle:Float?){
+        angleButtons.forEach{(value,tab)->
+            val on=value==angle
+            tab.isSelected=on
+            tab.setTextColor(if(on)palette.background else palette.text)
+            tab.background=FitTrackUi.ripple(this,if(on)palette.accent else palette.surface,10,palette.divider)
+        }
+    }
+
+    private fun previousSnapshotFor(snapshot:TapeSnapshot):TapeSnapshot? =
+        TapeHistory.read(tapePrefs).firstOrNull{it.timestamp<snapshot.timestamp}
+
+    private fun refreshTables(){
+        if(!::keyMeasurements.isInitialized)return
+        val selectedSnapshot=TapeHistory.current(tapePrefs,previous)
+        val shown=(previewInputs?:currentInputs).circumferences
+        val values=if(reference)emptyMap() else shown
+        val earlier=if(reference)null else previousSnapshotFor(selectedSnapshot)
+        val prior=earlier?.values.orEmpty()
+        keyMeasurements.removeAllViews()
+        val header=ui.row().apply{
+            minHeight=dp(44);contentDescription="Whole body data";isClickable=true;isFocusable=true
+            setOnClickListener{showWholeBodyData()}
+        }
+        header.addView(FitTrackUi.icon(this,"tape",palette.accent),LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(7)})
+        val heading=ui.col()
+        ui.add(heading,label("Key Measurements",14f).apply{setTypeface(null,Typeface.BOLD)})
+        ui.add(heading,label(when{reference->"Generic reference form";previous->"Previous measurements · vs. prior";else->"Circumference · Current vs. Previous"},10.5f,true),3)
+        header.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+        ui.add(keyMeasurements,header)
+        for(region in listOf(HumanBodyMesh.Region.CHEST,HumanBodyMesh.Region.WAIST,HumanBodyMesh.Region.HIP,HumanBodyMesh.Region.UPPER_ARM,HumanBodyMesh.Region.THIGH)){
+            val key=requireNotNull(region.key);val v=values[key]
+            ui.line(keyMeasurements)
+            val row=ui.row().apply{
+                minHeight=dp(43);isClickable=true;isFocusable=true
+                contentDescription=region.label+" "+(v?.let{formatCm(it)}?:"Not recorded")
+                background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,4)
+                setOnClickListener{select(region)}
+            }
+            row.addView(label(region.label,12f),LinearLayout.LayoutParams(0,-2,.92f))
+            row.addView(label(v?.let{formatCm(it)}?:"—",16f).apply{setTypeface(null,Typeface.BOLD);gravity=Gravity.END},LinearLayout.LayoutParams(0,-2,1.13f))
+            row.addView(label(ui.delta(v,prior[key]),10.5f,true).apply{gravity=Gravity.END;setPadding(dp(3),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
+            ui.add(keyMeasurements,row)
+        }
+        ratioCard.removeAllViews()
+        val ratio=ui.ratio(values);val earlierRatio=ui.ratio(prior)
+        val ratioRow=ui.row()
+        val leftRatio=ui.col()
+        ui.add(leftRatio,label("Waist-to-Hip Ratio",11f,true))
+        val score=ui.row()
+        score.addView(label(ui.number(ratio,2),22f).apply{setTypeface(null,Typeface.BOLD)})
+        score.addView(label(ui.delta(ratio,earlierRatio,"",2),11f,true).apply{setPadding(dp(5),0,0,0)})
+        ui.add(leftRatio,score,5)
+        ratioRow.addView(leftRatio,ui.weight())
+        ui.divider(ratioRow,36)
+        val priorRatio=ui.col()
+        ui.add(priorRatio,label(if(reference)"Reference form" else "Previous set",11f,true))
+        ui.add(priorRatio,label(ui.number(earlierRatio,2),17f).apply{setTypeface(null,Typeface.BOLD)},4)
+        ratioRow.addView(priorRatio,ui.weight(.82f));ui.add(ratioCard,ratioRow)
+        datesCard.removeAllViews()
+        val dateRow=ui.row()
+        fun dateCell(title:String,value:String,icon:String):LinearLayout=ui.row().apply{
+            addView(FitTrackUi.icon(this@BodyModelActivity,icon,palette.secondaryText),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(7)})
+            val col=ui.col()
+            ui.add(col,label(title,11f,true))
+            ui.add(col,label(value,13.5f).apply{setTypeface(null,Typeface.BOLD)},4)
+            addView(col,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        dateRow.addView(dateCell("Measurement Set",if(reference)"Generic form" else ui.date(selectedSnapshot.timestamp),"timeline"),ui.weight())
+        ui.divider(dateRow,38)
+        dateRow.addView(dateCell("vs. Previous",earlier?.let{ui.date(it.timestamp)}?:"Not recorded","sync"),ui.weight())
+        ui.add(datesCard,dateRow)
     }
 
     private fun readInputs(): HumanBodyMesh.Inputs {
@@ -324,6 +377,8 @@ class BodyModelActivity : Activity(), DemoSession {
         editButton.text=if(editorOpen) "Close editor" else "Edit tape value"
         editButton.contentDescription=editButton.text
         historyButton.visibility=if(region?.key!=null) View.VISIBLE else View.GONE
+        keyMeasurements.visibility=if(region==null&&!unavailable)View.VISIBLE else View.GONE
+        detailCard.visibility=if(region!=null||unavailable)View.VISIBLE else View.GONE
         if(region==null) {
             val hint=if(unavailable)"Select a region for saved measurements" else "Drag to rotate · Pinch to zoom · Tap a region"
             info.text="$heading\n$hint"
@@ -395,7 +450,7 @@ class BodyModelActivity : Activity(), DemoSession {
     }
 
     private fun editValue():Float? {
-        val raw=editor.text.toString().trim()
+        val raw=editor.text.toString().trim().replace(',','.')
         if(raw.isEmpty())return 0f
         return raw.toFloatOrNull()?.takeIf{it.isFinite() && it>0f && it<=300f}
     }
@@ -466,8 +521,15 @@ class BodyModelActivity : Activity(), DemoSession {
         val waist=tape.values["waist"]; val hip=tape.values["hip"]
         val ratio=if(waist!=null && hip!=null)listOf(
             String.format(Locale.US,"Waist-to-hip ratio   %.2f",waist/hip)+"\n"+dateText(tape.timestamp)) else emptyList()
+        val tapeRows=HumanBodyMesh.Region.values().mapNotNull{region->
+            val key=region.key?:return@mapNotNull null
+            val v=tape.values[key]?:return@mapNotNull null
+            val readings=TapeHistory.regionReadings(TapeHistory.read(tapePrefs),key)
+            val previous=readings.getOrNull(1)?.values?.get(key)
+            region.label+"   "+formatCm(v)+" · "+ui.delta(v,previous)+"\n"+dateText(readings.firstOrNull()?.timestamp?:tape.timestamp)
+        }
         showDataDialog("Whole body data",
-            "Latest scale values are whole-body estimates, not regional measurements. The model shape follows your tape inputs.",rows+ratio)
+            "Tape values recorded locally. Latest scale composition values are whole-body estimates, not regional measurements.",tapeRows+ratio+rows)
     }
 
     private fun showDataDialog(title:String,description:String,entries:List<String>) {
@@ -533,7 +595,7 @@ class BodyModelActivity : Activity(), DemoSession {
             setPreserveEGLContextOnPause(true)
             setRenderer(scene)
             renderMode=RENDERMODE_WHEN_DIRTY
-            contentDescription="Interactive body model. Rotate by dragging; use Select region for accessible labels."
+            contentDescription="Interactive body model. Rotate by dragging. Drag to rotate · Pinch to zoom · Tap a region. Use Select region for accessible labels."
             isClickable=true
         }
         private fun refresh() {
@@ -551,8 +613,8 @@ class BodyModelActivity : Activity(), DemoSession {
                 duration=240;addUpdateListener{yaw=it.animatedValue as Float;refresh()};start()
             }
         }
-        fun reset() { rotationAnim?.cancel();yaw=0f; pitch=0f; zoom=1f; refresh() }
-        fun adjustZoom(factor: Float) { zoom=(zoom*factor).coerceIn(.7f,2.4f); refresh() }
+        fun reset() { rotationAnim?.cancel();yaw=0f; pitch=0f; zoom=1f; refresh();zoomLabel.text="100%";showAngle(0f) }
+        fun adjustZoom(factor: Float) { zoom=(zoom*factor).coerceIn(.7f,2.4f); refresh();zoomLabel.text="${(zoom*100f).toInt()}%" }
         fun updateMesh(mesh: HumanBodyMesh.Mesh) { queueEvent { scene.updateMesh(mesh) }; requestRender() }
         fun selectRegion(region: HumanBodyMesh.Region?) {
             queueEvent { scene.selected=region?.ordinal?.toFloat() ?: -100f }
@@ -563,6 +625,7 @@ class BodyModelActivity : Activity(), DemoSession {
             scale.onTouchEvent(event)
             when(event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
                     rotationAnim?.cancel();downX=event.x; downY=event.y; previousX=event.x; previousY=event.y; moved=false
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> moved=true
@@ -571,7 +634,7 @@ class BodyModelActivity : Activity(), DemoSession {
                     if(event.pointerCount==1 && !scale.isInProgress && moved) {
                         yaw=(yaw+(event.x-previousX)*.32f)%360f
                         pitch=(pitch+(event.y-previousY)*.20f).coerceIn(-32f,32f)
-                        refresh()
+                        showAngle(null);refresh()
                     }
                     previousX=event.x; previousY=event.y
                 }
@@ -580,8 +643,10 @@ class BodyModelActivity : Activity(), DemoSession {
                     previousX=event.getX(remaining); previousY=event.getY(remaining)
                 }
                 MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
                     if(!moved) { performClick(); choose(scene.pick(event.x,event.y,width,height)) }
                 }
+                MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
             }
             return true
         }

@@ -40,13 +40,14 @@ object FitScreen {
     fun show(a:Activity,title:String,body:LinearLayout){
         val p=FitTrackTheme.palette(a)
         fun dp(x:Int)=FitTrackUi.dp(a,x)
-        val root=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(p.background);setPadding(dp(10),dp(4),dp(10),dp(6))}
+        val root=LinearLayout(a).apply{orientation=LinearLayout.VERTICAL;background=FitTrackTheme.pageBackground(p);setPadding(dp(9),0,dp(9),0)}
         insets(a,root)
-        val header=LinearLayout(a).apply{gravity=Gravity.CENTER_VERTICAL}
-        header.addView(FitTrackUi.iconButton(a,"back","Back"){a.finish()},LinearLayout.LayoutParams(dp(48),dp(48)))
-        header.addView(FitTrackUi.label(a,title,22f,false,true).apply{typeface=android.graphics.Typeface.create("serif",0);gravity=Gravity.CENTER;setPadding(0,0,dp(48),0)},LinearLayout.LayoutParams(0,-2,1f))
+        root.addView(FitTrackUi.brandHeader(a))
+        val header=LinearLayout(a).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(6),0,dp(6),dp(4))}
+        header.addView(FitTrackUi.iconButton(a,"back","Back"){a.finish()},LinearLayout.LayoutParams(dp(36),dp(36)))
+        header.addView(FitTrackUi.label(a,title,26f,false,true).apply{typeface=FitTrackUi.editorial(a)},LinearLayout.LayoutParams(0,-2,1f))
         root.addView(header)
-        body.setPadding(dp(5),dp(6),dp(5),dp(14))
+        body.setPadding(dp(6),0,dp(6),dp(12))
         root.addView(ScrollView(a).apply{isVerticalScrollBarEnabled=false;addView(body)},LinearLayout.LayoutParams(-1,0,1f))
         root.addView(FitTrackBottomNav.create(a))
         a.setContentView(root)

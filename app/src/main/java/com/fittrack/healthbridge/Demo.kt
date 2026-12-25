@@ -41,8 +41,10 @@ object Demo {
         a.startActivity(Intent(a,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
     }
 
+    private val branded=java.util.WeakHashMap<Activity,Boolean>()
+    fun markHeader(a:Activity){branded[a]=true}
     fun wrap(a:Activity,bar:LinearLayout):LinearLayout {
-        if(!enabled(a))return bar
+        if(!enabled(a) || branded[a]==true)return bar
         val p=FitTrackTheme.palette(a)
         val banner=FitTrackUi.label(a,"Demo  ·  Sample data      Exit demo  ×",13f,false,true).apply{
             setTextColor(p.accent)

@@ -46,10 +46,10 @@ class FitTrackData(context: Context) {
         cached=raw
         return entries
     }
-    fun saveLog(kind: String, title: String, values: Map<String, Double>, date: LocalDate = LocalDate.now()):String {
-        require(title.isNotBlank() && values.isNotEmpty() && values.values.all { it.isFinite() && it >= 0 })
+    fun saveLog(kind: String, title: String, values: Map<String, Double>, date: LocalDate = LocalDate.now(), timestamp:Long=System.currentTimeMillis()):String {
+        require(title.isNotBlank() && values.isNotEmpty() && values.values.all { it.isFinite() && it >= 0 } && timestamp>0)
         val id=UUID.randomUUID().toString()
-        write(logs() + LocalLog(id, date.toString(), System.currentTimeMillis(), kind, title, values))
+        write(logs() + LocalLog(id, date.toString(), timestamp, kind, title, values))
         return id
     }
     fun removeLog(id:String) = write(logs().filterNot { it.id == id })

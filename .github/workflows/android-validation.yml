@@ -63,12 +63,12 @@ jobs:
           assert expected > 0 and count >= expected and not failed and not skipped, (expected, count, failed, skipped)
           print(f"Release variant ran {count} tests; required {expected}; failures={failed}; skipped={skipped}")
           PYTEST
-      # Pinned signed build 47 is the compatibility baseline until its artifact expires.
+      # Pinned signed build 49 is the compatibility baseline until its artifact expires.
       # Rotate this reference only to a verified release and update the checksum together.
       - uses: actions/download-artifact@v4
         with:
           name: fittrack-hb411-debug
-          run-id: 51748607762
+          run-id: 51760717985
           github-token: ${{ github.token }}
           path: baseline-for-signing
       - name: Verify release identity and upgrade compatibility
@@ -78,7 +78,7 @@ jobs:
           previous=baseline-for-signing/release/app-release.apk
           release=app/build/outputs/apk/release/app-release.apk
           test -s "$previous"
-          printf '%s  %s\n' '13c83213ce29345e49cd680a41c121236db470c183ead411b2bd09d4a346eb91' "$previous" | sha256sum --check
+          printf '%s  %s\n' '9e7b02dab998fed795fe8b6399ad3ed6af6c3618c26c96a259094f722689db4e' "$previous" | sha256sum --check
           tools="$ANDROID_HOME/build-tools/36.0.0"
           # Both signatures must verify, and every signer must match exactly.
           certs() {
@@ -98,7 +98,7 @@ jobs:
           read -r release_package release_version <<< "$(details "$release")"
           test "$previous_package" = com.fittrack.healthbridge
           test "$release_package" = "$previous_package"
-          test "$previous_version" = 47
+          test "$previous_version" = 49
           [[ "$release_version" =~ ^[0-9]+$ ]]
           (( release_version > previous_version ))
           # Task output caching must never allow delivery of an older APK.
@@ -108,7 +108,7 @@ jobs:
             echo "Version code: $release_version (upgrade baseline: $previous_version)"
             echo "SHA256: $(sha256sum "$release" | awk '{print $1}')"
             printf 'Signer certificate SHA-256: %s\n' "$release_certs"
-            echo "Release signatures verified; compatibility confirmed against signed build 47."
+            echo "Release signatures verified; compatibility confirmed against signed build 49."
           } | tee app/build/outputs/apk/release/verification.txt
       - name: Stage verified release
         run: |
@@ -223,13 +223,13 @@ jobs:
         if: matrix.suite == 'upgrade-history'
         with:
           name: fittrack-hb411-debug
-          run-id: 51748607762
+          run-id: 51760717985
           github-token: ${{ github.token }}
           path: baseline-for-ui
       - name: Verify exact upgrade input
         if: matrix.suite == 'upgrade-history'
         run: |
-          printf '%s  %s\n' '13c83213ce29345e49cd680a41c121236db470c183ead411b2bd09d4a346eb91' baseline-for-ui/release/app-release.apk | sha256sum --check
+          printf '%s  %s\n' '9e7b02dab998fed795fe8b6399ad3ed6af6c3618c26c96a259094f722689db4e' baseline-for-ui/release/app-release.apk | sha256sum --check
       # Restore only. A cache miss (or optional prewarm failure) falls back
       # to the same disposable cold boot, never to skipping signed verification.
       - uses: actions/cache/restore@v4
@@ -289,4 +289,45 @@ jobs:
         with:
           name: fittrack-ui-screenshots-${{ matrix.suite }}-${{ matrix.section }}
           path: ui-screenshots/
+          if-no-files-found: warn
+
+  # Visual acceptance is separate from functional/signed APK checks. It never
+  # substitutes design-board images for actual emulator evidence.
+  visual-acceptance:
+    needs: [test-and-build, ui-screenshots]
+    if: always() && needs.test-and-build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 48916c8c817a3a963f8552e0753c55df7024b053
+          path: approved-reference
+          sparse-checkout: docs/design/premium-v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fittrack-ui-screenshots-dark-*
+          path: actual-dark-screens
+          merge-multiple: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare actual signed release screenshots to all approved boards
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==11.3.0 numpy==2.2.6
+          python -m unittest discover -s scripts -p test_compare_approved_screens.py
+          python scripts/compare_approved_screens.py \
+            --reference-dir approved-reference/docs/design/premium-v4 \
+            --reference-format webp \
+            --actual-dir actual-dark-screens \
+            --output visual-acceptance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fittrack-approved-visual-diff
+          path: visual-acceptance/
           if-no-files-found: warn
