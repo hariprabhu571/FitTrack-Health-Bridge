@@ -61,7 +61,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         val overview=ui.card(13,11)
         val dates=ui.row()
         fun dateColumn(icon:String,title:String):Pair<LinearLayout,Pair<TextView,TextView>> {
-            val cell=ui.row().apply{minHeight=dp(48)}
+            val cell=ui.row().apply{minimumHeight=dp(48)}
             cell.addView(FitTrackUi.icon(this,icon,palette.accent),LinearLayout.LayoutParams(dp(27),dp(27)).apply{marginEnd=dp(8)})
             val content=ui.col()
             ui.add(content,ui.text(title,12f,true,true))
@@ -79,7 +79,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.add(root,overview,12)
 
         val table=ui.card(12,8)
-        val header=ui.row().apply{minHeight=dp(36)}
+        val header=ui.row().apply{minimumHeight=dp(36)}
         header.addView(ui.text("Measurement",12f,true,true),LinearLayout.LayoutParams(0,-2,1.20f))
         val prevHead=ui.col().apply{gravity=Gravity.CENTER}
         prevHead.addView(ui.text("Previous",12f,false,true))
@@ -95,7 +95,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
         ui.add(table,header)
         items.forEach{(key,title)->
             ui.line(table)
-            val line=ui.row().apply{minHeight=dp(48)}
+            val line=ui.row().apply{minimumHeight=dp(48)}
             line.addView(ui.text(title,13f,false,true),LinearLayout.LayoutParams(0,-2,1.20f))
             val previousText=ui.text("",15f).apply{gravity=Gravity.CENTER}
             line.addView(previousText,LinearLayout.LayoutParams(0,-2,.92f))
@@ -212,7 +212,7 @@ class BodyMeasurementsActivity : Activity(), DemoSession {
     }
 
     private fun historyRow(item:TapeSnapshot)=ui.row().apply{
-        minHeight=dp(50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
+        minimumHeight=dp(50);isClickable=true;isFocusable=true;contentDescription="Tape measurement set "+ui.date(item.timestamp)
         setOnClickListener{showSnapshot(item)}
         val date=ui.col()
         ui.add(date,ui.text(ui.date(item.timestamp),12f,false,true));ui.add(date,ui.text(ui.time(item.timestamp),11f,true),3)

@@ -254,7 +254,7 @@ class BodyModelActivity : Activity(), DemoSession {
         val prior=earlier?.values.orEmpty()
         keyMeasurements.removeAllViews()
         val header=ui.row().apply{
-            minHeight=dp(44);contentDescription="Whole body data";isClickable=true;isFocusable=true
+            minimumHeight=dp(44);contentDescription="Whole body data";isClickable=true;isFocusable=true
             setOnClickListener{showWholeBodyData()}
         }
         header.addView(FitTrackUi.icon(this,"tape",palette.accent),LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(7)})
@@ -267,7 +267,7 @@ class BodyModelActivity : Activity(), DemoSession {
             val key=requireNotNull(region.key);val v=values[key]
             ui.line(keyMeasurements)
             val row=ui.row().apply{
-                minHeight=dp(43);isClickable=true;isFocusable=true
+                minimumHeight=dp(43);isClickable=true;isFocusable=true
                 contentDescription=region.label+" "+(v?.let{formatCm(it)}?:"Not recorded")
                 background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,4)
                 setOnClickListener{select(region)}
