@@ -4873,6 +4873,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         }
         s24Place(content,overview,topPx=18,insetPx=2)
+        if(!demoSession)s24Place(content,s24Action("Cloud sync","Cloud sync",icon="cloud_upload",compact=true){FitTrackCloudSettings.show(this@MainActivity)},topPx=12,insetPx=2)
         s24Place(content,uiText("Data sources",17f,bold=true),topPx=22,insetPx=4)
         s24Place(content,uiText(if(demoSession)"These are sample records, not connected devices." else "Sources below reflect saved readings and last-read access results.",12.5f,true),topPx=4,insetPx=4)
 
@@ -5381,7 +5382,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun dataManagementMenu(){
         val dialog=AlertDialog.Builder(this).setTitle("Data export & backup").setNegativeButton("Close",null).create()
         val body=col().apply{setPadding(dp(16),dp(8),dp(16),dp(12))}
-        add(body,uiText(if(demoSession)"Demo cannot export or restore your private records." else "Your records stay on this phone unless you choose to export them.",14f,true),0)
+        add(body,uiText(if(demoSession)"Demo cannot export or restore your private records." else "Your records stay on this phone by default. Optional cloud sync and exports let you keep supported records elsewhere.",14f,true),0)
         fun item(title:String,description:String,icon:String,contentDesc:String,onTap:()->Unit){
             val action=uiCard(12).apply{
                 setPadding(dp(12),dp(10),dp(10),dp(10));background=FitTrackUi.ripple(this@MainActivity,palette.elevated,12,palette.divider)
@@ -5530,13 +5531,13 @@ class MainActivity : ComponentActivity(), DemoSession {
             profileDivider(this);referenceProfileFootRow(this,"Sync permissions","Review access  ›"){open("Data sync")}
         }
         add(content,uiText("Motion follows Android's system animator settings.",13f,true),5)
-        add(content,uiText("Stored on this phone. Export files include personal data. Keep them private. Health Connect access is read-only.",13f,true),5)
+        add(content,uiText("Records are local by default. Optional cloud sync is private and limited to supported records. Export files include personal data; keep them private. Health Connect access is read-only.",13f,true),5)
     }
     private fun quickAdd() {
         chooseDay()
         val logs=data.logs().filter{it.date==day.toString()}.sortedByDescending{it.timestamp}
         heading("Manual entries")
-        add(content,uiText("Saved only on this phone. Filter by date; imported data is not edited here.",14f,true),4)
+        add(content,uiText("Saved on this phone; supported records may also sync if enabled. Filter by date; imported data is not edited here.",14f,true),4)
         if(logs.isEmpty())card{addView(uiText("No manual entries recorded for this day.",15f,true))}
         logs.forEach{log->card{
             addView(label(log.title,18f,bold=true))

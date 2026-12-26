@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.health.READ_WEIGHT"/>
  <uses-permission android:name="android.permission.health.READ_STEPS"/>
  <uses-permission android:name="android.permission.health.READ_DISTANCE"/>
@@ -18,7 +19,7 @@
  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
  <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
  <queries><package android:name="com.google.android.apps.healthdata"/></queries>
- <application android:label="FitTrack" android:icon="@mipmap/fittrack_launcher" android:roundIcon="@mipmap/fittrack_launcher" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+ <application android:label="FitTrack" android:icon="@mipmap/fittrack_launcher" android:roundIcon="@mipmap/fittrack_launcher" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false">
   <activity android:name=".PermissionsRationaleActivity" android:exported="true">
    <intent-filter><action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"/></intent-filter>
   </activity>
@@ -33,6 +34,7 @@
     <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
    </intent-filter>
   </receiver>
+  <service android:name=".FitTrackCloudJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
   <activity android:name=".WorkoutPlannerActivity" android:exported="false"/>
   <activity android:name=".HabitsActivity" android:exported="false"/>
   <activity android:name=".BodyModelActivity" android:exported="false"/>

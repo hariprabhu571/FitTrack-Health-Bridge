@@ -30,7 +30,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Workout planner uses only packaged catalog and private local records. */
+/** Offline catalog and private local records; public exercise animations downloaded on demand. */
 class WorkoutPlannerActivity:Activity(),DemoSession {
     override val demoSession by lazy{Demo.current(baseContext)}
     override fun getSharedPreferences(name:String?,mode:Int):SharedPreferences=super.getSharedPreferences(Demo.file(name,demoSession),mode)
@@ -51,6 +51,10 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private val timerHandler=Handler(Looper.getMainLooper())
     private var resumed=false
     private var guide:AnimatedImageDrawable?=null
+    private val mediaManager by lazy{WorkoutMediaManager.get(this)}
+    private var guideLease:WorkoutMediaCache.Lease?=null
+    private var guideGeneration=0L
+    private fun releaseGuide(){guideGeneration++;guide?.stop();guide=null;guideLease?.let{mediaManager.release(it)};guideLease=null}
     private var zoomGuide:AnimatedImageDrawable?=null
     private var zoomDialog:android.app.Dialog?=null
     private var guideWanted=false
@@ -110,7 +114,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     }
     override fun onResume(){super.onResume();resumed=true;if(guideWanted)(zoomGuide?:guide)?.start();startTicker()}
     override fun onPause(){resumed=false;guide?.stop();zoomGuide?.stop();timerHandler.removeCallbacks(timerTick);super.onPause()}
-    override fun onDestroy(){resumed=false;zoomGuide?.stop();zoomDialog?.dismiss();guide?.stop();timerHandler.removeCallbacks(timerTick);thumbs.evictAll();super.onDestroy()}
+    override fun onDestroy(){resumed=false;zoomGuide?.stop();zoomDialog?.dismiss();releaseGuide();timerHandler.removeCallbacks(timerTick);thumbs.evictAll();super.onDestroy()}
     @Deprecated("Activity system callback") override fun onBackPressed(){back()}
     private fun startTicker(){timerHandler.removeCallbacks(timerTick);if(resumed&&page=="active")timerHandler.post(timerTick)}
     private fun back(){
@@ -173,7 +177,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private fun saved(ok:Boolean,onSuccess:()->Unit){if(ok){setResult(RESULT_OK);onSuccess()}else toast("Could not save. Your existing records were not replaced.")}
     private fun clock(seconds:Int):String=String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60)
     private fun show(){
-        guide?.stop();guide=null;guideWanted=false;elapsedText=null;timerText=null;timerHandler.removeCallbacks(timerTick)
+        releaseGuide();guideWanted=false;elapsedText=null;timerText=null;timerHandler.removeCallbacks(timerTick)
         runCatching{
             when(page){
                 "home"->home()
@@ -215,14 +219,16 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         root.addView(FitTrackBottomNav.create(this),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
         setContentView(root)
     }
+    private fun thumbnailBitmap(id:String):Bitmap?=thumbs.get(id)?:runCatching{
+        require(WorkoutMediaProtocol.exerciseRegex.matches(id))
+        assets.open("workout/thumbs/$id.webp").use{BitmapFactory.decodeStream(it)}
+    }.getOrNull()?.also{thumbs.put(id,it)}
     private fun thumb(id:String):View{
         val frame=FrameLayout(this).apply{
             background=FitTrackUi.round(this@WorkoutPlannerActivity,palette.elevated,10,palette.divider)
             clipToOutline=true
         }
-        val bmp=thumbs.get(id)?:runCatching{
-            assets.open("workout/media/$id.webp").use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=4})}
-        }.getOrNull()?.also{thumbs.put(id,it)}
+        val bmp=thumbnailBitmap(id)
         if(bmp!=null)frame.addView(ImageView(this).apply{setImageBitmap(bmp);scaleType=ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},FrameLayout.LayoutParams(-1,-1))
         else frame.addView(FitTrackUi.icon(this,"workout",palette.accent),FrameLayout.LayoutParams(dp(26),dp(26),Gravity.CENTER))
         return frame
@@ -232,32 +238,69 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         header.addView(accent("Exercise guide"),LinearLayout.LayoutParams(0,-2,1f))
         addView(header)
         val frame=FrameLayout(this@WorkoutPlannerActivity).apply{setBackgroundColor(palette.elevated)}
-        val image=ImageView(this@WorkoutPlannerActivity).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Exercise illustration: "+ex.name;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES}
-        frame.addView(image,FrameLayout.LayoutParams(-1,-1))
-        val drawable=runCatching{ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets,ex.webp)){decoder,info,_->
-            val size=info.size;val longest=maxOf(size.width,size.height)
-            if(longest>900)decoder.setTargetSize((size.width.toDouble()*900/longest).toInt(),(size.height.toDouble()*900/longest).toInt())
-        }}.getOrNull()
-        if(drawable!=null)image.setImageDrawable(drawable)
-        else frame.addView(label("Exercise illustration unavailable",14f,true).apply{gravity=Gravity.CENTER},FrameLayout.LayoutParams(-1,-1))
-        addView(frame,LinearLayout.LayoutParams(-1,dp(216)).apply{topMargin=dp(3)})
-        if(drawable is AnimatedImageDrawable){
-            image.contentDescription="Exercise animation · "+ex.id
-            guide=drawable;drawable.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE
-            guideWanted=true
-            if(resumed)drawable.start()
-            val control=playbackIcon{
-                guideWanted=!guideWanted
-                if(guideWanted&&resumed)drawable.start()else drawable.stop()
-            }
-            header.addView(control,LinearLayout.LayoutParams(dp(48),dp(48)))
-            image.isClickable=true;image.isFocusable=true;image.setOnClickListener{openGuideZoom(ex,control)}
+        val image=ImageView(this@WorkoutPlannerActivity).apply{
+            scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Exercise thumbnail · "+ex.id
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            thumbnailBitmap(ex.id)?.let{setImageBitmap(it)}
         }
+        frame.addView(image,FrameLayout.LayoutParams(-1,-1))
+        addView(frame,LinearLayout.LayoutParams(-1,dp(216)).apply{topMargin=dp(3)})
+        val status=label("Loading exercise animation…",12f,true)
+        status.contentDescription="Animation loading"
+        add(this,status,3)
+        val owner=this
+        val epoch=guideGeneration
+        lateinit var retry:View
+        fun load(){
+            if(epoch!=guideGeneration||isDestroyed)return
+            retry.visibility=View.GONE
+            status.visibility=View.VISIBLE;status.text="Loading exercise animation…";status.contentDescription="Animation loading"
+            mediaManager.request(ex.id){result->
+                // A different screen/session may have opened while the public
+                // request was pending; never attach that result to its views.
+                if(epoch!=guideGeneration||isDestroyed||isFinishing){
+                    result.getOrNull()?.let{mediaManager.release(it)}
+                    return@request
+                }
+                val lease=result.getOrNull()
+                val drawable=lease?.let{runCatching{
+                    ImageDecoder.decodeDrawable(ImageDecoder.createSource(it.file)){decoder,info,_->
+                        val size=info.size;val longest=maxOf(size.width,size.height)
+                        if(longest>900)decoder.setTargetSize((size.width.toDouble()*900/longest).toInt(),(size.height.toDouble()*900/longest).toInt())
+                    }
+                }.getOrNull()} as? AnimatedImageDrawable
+                if(lease==null||drawable==null){
+                    lease?.let{mediaManager.release(it)}
+                    status.text="Animation unavailable. The illustration and workout logging are available offline; connect to download."
+                    status.contentDescription="Animation unavailable offline"
+                    retry.visibility=View.VISIBLE
+                }else{
+                    guideLease?.let{mediaManager.release(it)};guideLease=lease
+                    image.setImageDrawable(drawable);image.contentDescription="Exercise animation · "+ex.id
+                    guide=drawable;drawable.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE
+                    guideWanted=true
+                    if(resumed)drawable.start()
+                    status.visibility=View.GONE
+                    val control=playbackIcon{
+                        guideWanted=!guideWanted
+                        if(guideWanted&&resumed)drawable.start()else drawable.stop()
+                    }
+                    header.addView(control,LinearLayout.LayoutParams(dp(48),dp(48)))
+                    image.isClickable=true;image.isFocusable=true;image.setOnClickListener{openGuideZoom(ex,control)}
+                }
+            }
+        }
+        retry=action("Retry animation",small=true){load()}
+        retry.visibility=View.GONE
+        add(owner,retry,3)
         add(this,label("Illustration by Laurent Wu · CC BY 4.0",10.5f,true).apply{
             gravity=Gravity.CENTER_VERTICAL;minHeight=dp(40)
             contentDescription="Illustration by Laurent Wu · CC BY 4.0 · View license and source"
             isFocusable=true;isClickable=true;setOnClickListener{credits()}
         },2)
+        // No network requests from lists, thumbnails or completed records.
+        // Only the currently opened exercise guide may request public artwork.
+        load()
     }
     private fun refreshPlaybackIcon(control:FrameLayout){
         control.contentDescription=if(guideWanted)"Pause animation" else "Play animation"
@@ -289,7 +332,8 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private fun openGuideZoom(ex:WorkoutDomain.Exercise,mainControl:FrameLayout){
         if(zoomDialog!=null)return
         guide?.stop()
-        val decoded=runCatching{ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets,ex.webp)){decoder,info,_->
+        val source=guideLease?.file?:run{toast("Download animation first");return}
+        val decoded=runCatching{ImageDecoder.decodeDrawable(ImageDecoder.createSource(source)){decoder,info,_->
             val size=info.size;val maxSide=maxOf(size.width,size.height)
             if(maxSide>1600)decoder.setTargetSize((size.width.toDouble()*1600/maxSide).toInt(),(size.height.toDouble()*1600/maxSide).toInt())
         }}.getOrNull() as? AnimatedImageDrawable
@@ -575,6 +619,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             }.setNegativeButton("Cancel",null).show().also{FitScreen.tint(this,it)}
         }
         add(body,search,3)
+        add(body,action("Animation cache",small=true){mediaCacheSettings()},4)
         val muscleButton=action(muscleText.text.toString(),small=true){choose("Filter by muscle",catalog.flatMap{it.muscles}.distinct().sorted(),muscle){muscle=it;muscleText.text=it?.let(WorkoutDomain::label)?:"All muscles";show()}}
         val gearButton=action(gearText.text.toString(),small=true){choose("Filter by equipment",(catalog.flatMap{it.equipment}+"bodyweight").distinct().sorted(),equipment){equipment=it;gearText.text=it?.let(WorkoutDomain::label)?:"All equipment";show()}}
         add(body,two(muscleButton,gearButton),7)
@@ -584,7 +629,27 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s?.toString().orEmpty();limit=20;populate()}
             override fun afterTextChanged(s:Editable?){}
         })
-        chrome("Exercise library",body,subtitle="1,157 exercises · Stored on this phone")
+        chrome("Exercise library",body,subtitle="1,157 exercises · Offline catalog")
+    }
+    private fun mediaCacheSettings(){
+        val content=col().apply{setPadding(dp(18),dp(12),dp(18),dp(10))}
+        val usage=label("Checking animation cache…",15f)
+        add(content,usage)
+        add(content,label("Only public downloaded exercise animations use this cache. Your workout logs and routines are never deleted by these controls.",13f,true),8)
+        lateinit var dialog:AlertDialog
+        fun display(result:Result<WorkoutMediaManager.Usage>){
+            if(isDestroyed||!dialog.isShowing)return
+            val value=result.getOrNull()
+            usage.text=if(value!=null)String.format(Locale.US,"%.1f MB used · %d MB limit",value.bytes/1_000_000.0,value.limit/1_000_000)else "Could not read animation cache"
+        }
+        for(mb in listOf(100L,150L,200L))add(content,action("Set limit: $mb MB"){mediaManager.setLimit(mb*1_000_000L){display(it)}},6)
+        add(content,action("Clear downloaded animations"){
+            confirm("Clear downloaded animations?","Exercise thumbnails and workout logs are kept. The animation currently playing is retained until you close it.","Clear"){mediaManager.clear{display(it)}}
+        },9)
+        dialog=AlertDialog.Builder(this).setTitle("Animation cache").setView(ScrollView(this).apply{addView(content)})
+            .setPositiveButton("Done",null).show()
+        FitScreen.tint(this,dialog)
+        mediaManager.usage{display(it)}
     }
     private fun credits(){
         val attribution=assets.open("workout/attribution.txt").bufferedReader().use{it.readText()}

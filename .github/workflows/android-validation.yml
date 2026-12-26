@@ -42,12 +42,19 @@ jobs:
         run: python3 -m unittest discover -s scripts -p test_workout_render_oracle.py
       - uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/fittrack-workout-derivatives
-          key: workout-derivatives-02e4fd1a-${{ hashFiles('scripts/theme_workout_assets.py', 'scripts/workout_theme_requirements.txt', 'scripts/workout_media_manifest.json') }}
-      - uses: actions/cache@v4
+          path: ${{ runner.temp }}/fittrack-workout-bootstrap
+          key: workout-bootstrap-v1-${{ hashFiles('scripts/workout_release_lock.json') }}
+      - uses: actions/setup-node@v4
         with:
-          path: ${{ runner.temp }}/fittrack-workout-source
-          key: workout-source-02e4fd1a-v1-${{ hashFiles('scripts/workout_media_manifest.json') }}
+          node-version: "22"
+      - name: Validate synthetic PostgreSQL migration and account isolation
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false @electric-sql/pglite@0.3.14
+          node scripts/test_cloud_sync.mjs
+      - name: Test fail-closed published release verification
+        run: python3 -m unittest discover -s scripts -p test_verify_published_workout_release.py
+      - name: Verify every actual immutable public release pack before signing
+        run: python3 scripts/verify_published_workout_release.py
       - name: Restore release signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.FITTRACK_KEYSTORE_BASE64 }}
@@ -62,8 +69,9 @@ jobs:
           test -s "$RUNNER_TEMP/fittrack-release.jks"
       - name: Unit tests and APK builds
         env:
-          FITTRACK_EXERCISE_CACHE_ROOT: ${{ runner.temp }}/fittrack-workout-source
-          FITTRACK_EXERCISE_DERIVATIVE_CACHE_ROOT: ${{ runner.temp }}/fittrack-workout-derivatives
+          FITTRACK_WORKOUT_BOOTSTRAP_CACHE_ROOT: ${{ runner.temp }}/fittrack-workout-bootstrap
+          FITTRACK_CLOUD_URL: ${{ secrets.FITTRACK_CLOUD_URL }}
+          FITTRACK_CLOUD_PUBLISHABLE_KEY: ${{ secrets.FITTRACK_CLOUD_PUBLISHABLE_KEY }}
           FITTRACK_KEYSTORE_PATH: ${{ runner.temp }}/fittrack-release.jks
           FITTRACK_KEYSTORE_PASSWORD: ${{ secrets.FITTRACK_KEYSTORE_PASSWORD }}
           FITTRACK_KEY_ALIAS: ${{ secrets.FITTRACK_KEY_ALIAS }}
@@ -72,6 +80,10 @@ jobs:
           test -n "$FITTRACK_KEYSTORE_PASSWORD"
           test -n "$FITTRACK_KEY_ALIAS"
           test -n "$FITTRACK_KEY_PASSWORD"
+          if [ -z "$FITTRACK_CLOUD_URL" ] || [ -z "$FITTRACK_CLOUD_PUBLISHABLE_KEY" ]; then
+            echo "::error::Cloud client configuration is missing; no signed cloud release can be built."
+            exit 1
+          fi
           # Both variants use src/main and the shared src/test suite. Test the actual
           # release variant; never skip fresh test execution when task outputs are cached.
           gradle --build-cache :app:testReleaseUnitTest --rerun :app:assembleRelease
@@ -88,8 +100,8 @@ jobs:
           assert expected > 0 and count >= expected and not failed and not skipped, (expected, count, failed, skipped)
           print(f"Release variant ran {count} tests; required {expected}; failures={failed}; skipped={skipped}")
           PYTEST
-      - name: Verify complete offline workout catalog in release APK
-        run: python3 scripts/verify_workout_apk.py app/build/outputs/apk/release/app-release.apk --derivative-manifest app/build/generated/workoutAssets/workout/derivative-manifest.json
+      - name: Verify compact offline workout catalog in release APK
+        run: python3 scripts/verify_cloud_workout_apk.py app/build/outputs/apk/release/app-release.apk --cache-root "${{ runner.temp }}/fittrack-workout-bootstrap"
       # Pinned signed build 49 is the compatibility baseline until its artifact expires.
       # Rotate this reference only to a verified release and update the checksum together.
       - uses: actions/download-artifact@v4
@@ -290,7 +302,11 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             touch "$RUNNER_TEMP/fittrack-signed-check-started"
-            python3 scripts/capture_ui.py --suite ${{ matrix.suite }} --section ${{ matrix.section }}
+            case "${{ matrix.section }}" in
+              workout-library|workout-session|workout-persistence)
+                python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.suite }}" --mode "legacy-${{ matrix.section }}" --allow-published-media ;;
+              *) python3 scripts/capture_ui.py --suite "${{ matrix.suite }}" --section "${{ matrix.section }}" ;;
+            esac
       - name: Do not retry an actual app/test failure
         if: steps.warm-ui.outcome == 'failure'
         run: |
@@ -310,11 +326,75 @@ jobs:
           disable-animations: true
           force-avd-creation: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 scripts/capture_ui.py --suite ${{ matrix.suite }} --section ${{ matrix.section }}
+          script: |
+            case "${{ matrix.section }}" in
+              workout-library|workout-session|workout-persistence)
+                python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.suite }}" --mode "legacy-${{ matrix.section }}" --allow-published-media ;;
+              *) python3 scripts/capture_ui.py --suite "${{ matrix.suite }}" --section "${{ matrix.section }}" ;;
+            esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: fittrack-ui-screenshots-${{ matrix.suite }}-${{ matrix.section }}
+          path: ui-screenshots/
+          if-no-files-found: warn
+
+  # Cloud-specific signed evidence adds four mandatory checks. The full
+  # original UI, upgrade, reference and readability matrix remains in place.
+  cloud-validation:
+    needs: [test-and-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        theme: [dark, light]
+        mode: [offline, published]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fittrack-hb411-debug
+          path: apk-for-ui
+      - name: Verify exact signed cloud candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=apk-for-ui/release/app-release.apk
+          report=apk-for-ui/release/verification.txt
+          test -s "$candidate"
+          grep -Fx 'Package: com.fittrack.healthbridge' "$report"
+          grep -Fx 'Signer certificate SHA-256: 2ec54489ec93e5ee8cfdd9b9d86b8b2c5a6b0c9129b5708a418cfa01ecc258c3' "$report"
+          hash=$(sed -n 's/^SHA256: //p' "$report")
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$hash" "$candidate" | sha256sum --check
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify offline or published cloud media and no-auth settings
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            published=""
+            if [ "${{ matrix.mode }}" = "published" ]; then published="--allow-published-media"; fi
+            python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.theme }}" --mode "${{ matrix.mode }}" --configured $published
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fittrack-cloud-ui-${{ matrix.theme }}-${{ matrix.mode }}
           path: ui-screenshots/
           if-no-files-found: warn
 

@@ -1,19 +1,26 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
-// The pinned, attributed exercise catalog is packaged in every APK; no runtime download.
+// Optional public client configuration supplied by the developer's local Gradle properties
+// or environment. Never commit a service key, dashboard credentials or actual account data.
+val cloudUrl = providers.gradleProperty("FITTRACK_CLOUD_URL").orElse(providers.environmentVariable("FITTRACK_CLOUD_URL")).orElse("").get().trim()
+val cloudPublishableKey = providers.gradleProperty("FITTRACK_CLOUD_PUBLISHABLE_KEY").orElse(providers.environmentVariable("FITTRACK_CLOUD_PUBLISHABLE_KEY")).orElse("").get().trim()
+require((cloudUrl.isEmpty() && cloudPublishableKey.isEmpty()) ||
+    (Regex("https://[a-z0-9]{20}\\.supabase\\.co/?").matches(cloudUrl) && Regex("sb_publishable_[A-Za-z0-9_-]{10,285}").matches(cloudPublishableKey))) {
+    "Configure the project HTTPS URL and publishable client key together; never use a service-role key."
+}
+// The signed APK contains a verified compact bootstrap, not full animations.
 val workoutAssetDir = layout.buildDirectory.dir("generated/workoutAssets")
-val workoutSource = providers.environmentVariable("FITTRACK_EXERCISE_CHECKOUT")
-val workoutCache = providers.environmentVariable("FITTRACK_EXERCISE_CACHE_ROOT")
-val workoutDerivativeCache = providers.environmentVariable("FITTRACK_EXERCISE_DERIVATIVE_CACHE_ROOT")
+val workoutBootstrap = providers.environmentVariable("FITTRACK_WORKOUT_BOOTSTRAP")
+val workoutBootstrapCache = providers.environmentVariable("FITTRACK_WORKOUT_BOOTSTRAP_CACHE_ROOT")
 val prepareWorkoutAssets by tasks.registering(Exec::class) {
   workingDir(rootProject.projectDir)
-  inputs.files(rootProject.file("scripts/prepare_workout_assets.py"), rootProject.file("scripts/verify_workout_apk.py"), rootProject.file("scripts/workout_media_manifest.json"), rootProject.file("scripts/theme_workout_assets.py"), rootProject.file("scripts/workout_theme_requirements.txt"))
-  inputs.property("optionalSourceCheckout", workoutSource.orElse(""))
+  inputs.files(rootProject.file("scripts/prepare_cloud_workout_assets.py"), rootProject.file("scripts/verify_workout_apk.py"), rootProject.file("scripts/workout_media_manifest.json"), rootProject.file("scripts/workout_release_lock.json"))
+  inputs.property("optionalLocalBootstrap", workoutBootstrap.orElse(""))
+  workoutBootstrap.orNull?.let { inputs.file(it) }
   outputs.dir(workoutAssetDir)
-  commandLine("python3", rootProject.file("scripts/prepare_workout_assets.py").absolutePath,
+  commandLine("python3", rootProject.file("scripts/prepare_cloud_workout_assets.py").absolutePath,
     "--output", workoutAssetDir.get().dir("workout").asFile.absolutePath)
-  workoutSource.orNull?.let { args("--source", it) }
-  workoutCache.orNull?.let { args("--cache-root", it) }
-  workoutDerivativeCache.orNull?.let { args("--derivative-cache-root", it) }
+  workoutBootstrap.orNull?.let { args("--bundle", it) }
+  workoutBootstrapCache.orNull?.let { args("--cache-root", it) }
 }
 tasks.named("preBuild").configure { dependsOn(prepareWorkoutAssets) }
 android { 
@@ -21,7 +28,12 @@ android {
  androidResources { noCompress += "webp" }
  namespace = "com.fittrack.healthbridge"
  compileSdk = 36
- defaultConfig { applicationId = "com.fittrack.healthbridge"; minSdk = 28; targetSdk = 35; versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1).coerceAtLeast(1); versionName = "0.2" }
+ buildFeatures { buildConfig = true }
+ defaultConfig {
+  applicationId = "com.fittrack.healthbridge"; minSdk = 28; targetSdk = 35; versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1).coerceAtLeast(1); versionName = "0.2"
+  buildConfigField("String", "FITTRACK_CLOUD_URL", "\"$cloudUrl\"")
+  buildConfigField("String", "FITTRACK_CLOUD_PUBLISHABLE_KEY", "\"$cloudPublishableKey\"")
+ }
  val signingPath = System.getenv("FITTRACK_KEYSTORE_PATH")
  val signingPassword = System.getenv("FITTRACK_KEYSTORE_PASSWORD")
  val signingAlias = System.getenv("FITTRACK_KEY_ALIAS")
