@@ -479,7 +479,7 @@ def import_synthetic_body_model(root):
     tap_node(file_node)
     for _ in range(12):
         root=wait_ui()
-        if visible_match(root,"Private sculpt. Drag to rotate") is not None:break
+        if visible_match(root,"Private sculpt. Drag horizontally to rotate") is not None:break
     require(root,"Private sculpt. Drag horizontally to rotate")
     shell("rm -f /sdcard/Download/"+name)
     return root
@@ -747,18 +747,27 @@ def assert_fullscreen_zoom(root,exercise_id,theme,context,from_below=False):
     root,bounds=fullscreen_image(root,exercise_id,100)
     assert_guide_motion(bounds,exercise_id,False)
     fit_pixels=animation_pixels(bounds)
+    shot("workout-guide-fullscreen-fit-"+context+"-"+theme,root)
     root=choose(root,"Zoom in")
     root,zoomed=fullscreen_image(root,exercise_id,125)
     assert zoomed==bounds,"Zoom should transform the image, not resize the screen viewport"
+    exact_control(root,"Play animation",require_clickable=True)
+    assert_guide_motion(zoomed,exercise_id,False)
     zoom_pixels=animation_pixels(zoomed)
     changed=sum(a!=b for a,b in zip(fit_pixels,zoom_pixels))
+    print("Fullscreen zoom paused fit-to-125% raw changed channel bytes:",changed,"of",len(fit_pixels),flush=True)
     assert changed>=len(fit_pixels)*.005,"Zoom control changed its label but not the paused rendered image"
     shot("workout-guide-fullscreen-"+context+"-"+theme,root)
     root=choose(root,"Reset zoom")
     root,reset=fullscreen_image(root,exercise_id,100)
     assert reset==bounds,"Reset fit changed the full-screen viewport"
+    exact_control(root,"Play animation",require_clickable=True)
+    assert_guide_motion(reset,exercise_id,False)
     restored=animation_pixels(reset)
-    assert sum(a!=b for a,b in zip(fit_pixels,restored))<len(fit_pixels)*.002,"Reset fit did not restore the paused guide composition"
+    shot("workout-guide-fullscreen-reset-"+context+"-"+theme,root)
+    reset_changed=sum(a!=b for a,b in zip(fit_pixels,restored))
+    print("Fullscreen paused fit-to-reset raw changed channel bytes:",reset_changed,"of",len(fit_pixels),"bounds",bounds,flush=True)
+    assert reset_changed<len(fit_pixels)*.002,"Reset fit did not restore the paused guide composition: "+str(reset_changed)+" of "+str(len(fit_pixels))
     root=choose(root,"Play animation")
     exact_control(root,"Pause animation",require_clickable=True)
     root,bounds=fullscreen_image(root,exercise_id,100)
@@ -2071,7 +2080,7 @@ def tour(root,theme,section="full"):
             root=wait_ui()
             go("Profile");go("3D body view")
             root,_=wait_body_model(root)
-            require(root,"Private sculpt. Drag to rotate")
+            require(root,"Private sculpt. Drag horizontally to rotate")
             root=select_body_area(root,"Waist")
             require(root,"Waist selected measurement · 116.0 cm")
             root=scroll_until(root,"History")
@@ -3124,8 +3133,8 @@ SCREENSHOT_GROUPS={
     "home": ("home","profile","sleep","sleep-goal-editor","sleep-monthly","sleep-history","sleep-log-entry","timeline","timeline-all-records","timeline-day-summary","timeline-metric-dropdown","timeline-previous-day-summary"),
     "workout-library": ("workout-planner-home","workout-planner-library",
                 *("workout-guide-"+item[1] for item in WORKOUT_DEMOS),
-                "workout-guide-fullscreen-library"),
-    "workout-session": ("workout-guide-fullscreen-active",
+                "workout-guide-fullscreen-library","workout-guide-fullscreen-fit-library","workout-guide-fullscreen-reset-library"),
+    "workout-session": ("workout-guide-fullscreen-active","workout-guide-fullscreen-fit-active","workout-guide-fullscreen-reset-active",
                 "workout-planner-builder","workout-planner-active","workout-planner-session",
                 "workout-planner-history","workout-planner-history-empty-date","workout-planner-selected-routine","workout-planner-exercise-timer"),
     "workout-persistence": ("workout-planner-after-routine-delete","workout-planner-reindexed-sets","workout-planner-previous","workout-planner-resumed"),

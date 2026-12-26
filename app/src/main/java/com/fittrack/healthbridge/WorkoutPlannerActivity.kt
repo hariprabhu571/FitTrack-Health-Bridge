@@ -302,12 +302,17 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         val header=row()
         header.addView(FitTrackUi.iconButton(this,"back","Close zoom"){modal.dismiss()},LinearLayout.LayoutParams(dp(48),dp(48)))
         header.addView(label(ex.name,19f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(playbackIcon{guideWanted=!guideWanted;if(resumed&&guideWanted)decoded.start()else decoded.stop()},LinearLayout.LayoutParams(dp(48),dp(48)))
-        layout.addView(header)
         val viewer=GuideZoomView(this).apply{
             setBackgroundColor(palette.elevated);setImageDrawable(decoded);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;isFocusable=true
             contentDescription="Fullscreen exercise animation · ${ex.id} · Zoom 100%"
         }
+        header.addView(playbackIcon{
+            guideWanted=!guideWanted
+            if(guideWanted){viewer.showLiveFrame(decoded);if(resumed)decoded.start()}
+            else viewer.freezeFrame(decoded)
+        },LinearLayout.LayoutParams(dp(48),dp(48)))
+        layout.addView(header)
+        if(!guideWanted)viewer.freezeFrame(decoded)
         layout.addView(viewer,LinearLayout.LayoutParams(-1,0,1f))
         val percent=label("Zoom 100%",12f,true,true).apply{gravity=Gravity.CENTER}
         viewer.onZoomChanged={value->
@@ -355,6 +360,37 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             x=if(center||dw<=width)(width-dw)/2f else x.coerceIn(width-dw,0f)
             y=if(center||dh<=height)(height-dh)/2f else y.coerceIn(height-dh,0f)
             pictureMatrix.setScale(scale,scale);pictureMatrix.postTranslate(x,y);imageMatrix=pictureMatrix
+        }
+        /** Keep a real decoded pose independent of the animation renderer while
+         * paused. Matrix changes may rebuild hardware display lists, so zoom
+         * and reset operate on this immutable full-size frame until Play. */
+        fun freezeFrame(animated:AnimatedImageDrawable){
+            animated.stop()
+            val snapshot=runCatching{
+                val w=animated.intrinsicWidth;val h=animated.intrinsicHeight
+                require(w>0&&h>0)
+                Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply{
+                    density=Bitmap.DENSITY_NONE
+                    val old=android.graphics.Rect(animated.bounds)
+                    try{
+                        animated.setBounds(0,0,w,h)
+                        animated.draw(android.graphics.Canvas(this))
+                    }finally{animated.bounds=old}
+                }
+            }.getOrNull()
+            if(snapshot!=null){
+                setImageBitmap(snapshot)
+                renderMatrix()
+            }else{
+                // Keep the original stopped decoder if frame capture is unavailable.
+                setLayerType(View.LAYER_TYPE_SOFTWARE,null)
+                renderMatrix()
+            }
+        }
+        fun showLiveFrame(animated:AnimatedImageDrawable){
+            setLayerType(View.LAYER_TYPE_NONE,null)
+            if(drawable!==animated)setImageDrawable(animated)
+            renderMatrix()
         }
         fun resetZoom(){zoom=1f;renderMatrix(true);onZoomChanged(100)}
         fun zoomBy(factor:Float,focusX:Float=width/2f,focusY:Float=height/2f){
