@@ -413,6 +413,25 @@ def assert_compact_dialog_actions(root,positive):
     assert 7.5<=gap<=12.5, "Dialog action gap outside 8–12dp: "+str(gap)
 
 def page_swipe(root,up=False):
+    # The active planner header can wrap for long routine names. Its real
+    # scroll viewport starts lower than our general fixed y=530 gesture.
+    # Swipe only inside the measured body, never the pinned title/footer.
+    if all(visible_match(root,label) is not None for label in ("Discard workout","Finish workout")):
+        regions=[]
+        for n in root.iter("node"):
+            if n.get("class")!="android.widget.ScrollView" or n.get("scrollable")!="true":continue
+            match=re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]",n.get("bounds") or "")
+            if match is None:continue
+            x1,y1,x2,y2=map(int,match.groups())
+            if 0<=x1<x2 and 0<=y1<y2 and y2-y1>=100:
+                regions.append((x1,y1,x2,y2))
+        if regions:
+            x1,y1,x2,y2=max(regions,key=lambda b:(b[2]-b[0])*(b[3]-b[1]))
+            x=(x1+x2)//2
+            inset=round((y2-y1)*.12)
+            top,bottom=y1+inset,y2-inset
+            shell(f"input swipe {x} {top if up else bottom} {x} {bottom if up else top} 390")
+            return
     model=visible_match(root,"Interactive body model. Rotate by dragging")
     x=510
     if model is not None:
@@ -3150,9 +3169,23 @@ def assert_candidate_empty(root):
     shell("input keyevent BACK")
     return wait_ui()
 
+def settle_demo_home(root):
+    # Start demo recreates MainActivity. Require two consecutive fresh actual
+    # demo Home hierarchies before sending another navigation tap.
+    for _ in range(8):
+        if visible_match(root,"Exit demo") is not None and visible_match(root,"Daily habit consistency") is not None:
+            settled=wait_ui()
+            if visible_match(settled,"Exit demo") is not None and visible_match(settled,"Daily habit consistency") is not None:
+                return settled
+            root=settled
+        else:
+            root=wait_ui()
+    raise AssertionError("Demo task restart did not settle on Home")
+
+
 def enter_demo(root):
     root=choose(choose(root,"Profile"),"Settings")
-    return choose(root,"Start demo")
+    return settle_demo_home(choose(root,"Start demo"))
 
 def assert_demo_home_profile(root,theme):
     shot("home-"+theme,root);require(root,"Daily habit consistency")
@@ -3217,10 +3250,11 @@ def theme_suite(apk,version,theme,section):
         if section in ("full","measure"):
             root=assert_candidate_empty(root)
         root=choose(choose(root,"Profile"),"Settings")
-        root=choose(root,"Dark");root=choose(root,"Start demo")
+        root=choose(root,"Dark");root=settle_demo_home(choose(root,"Start demo"))
     else:
         root=enter_demo(root)
-        root=choose(choose(root,"Profile"),"Settings")
+        root=choose(root,"Profile");require(root,"My Profile")
+        root=choose(root,"Settings")
         root=choose(root,"Light")
         if section in ("full","profile"):
             shot("settings-light-before-reinstall",root)

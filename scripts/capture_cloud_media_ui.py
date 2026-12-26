@@ -104,8 +104,24 @@ def library(root):
     return root
 
 
+def search_exercise(root, name):
+    # Android's input text shell accepts safe ASCII only. Search by a
+    # distinctive ASCII phrase for titles with punctuation, but still select
+    # and check the complete, exact accessible catalog title.
+    aliases = {"45° Side Bend": "Side Bend", "90/90 Hip Switch": "Hip Switch"}
+    if name not in aliases:
+        return ui.workout_search(root, name)
+    root = ui.replace_field(root, "Search exercises", aliases[name])
+    root = ui.close_input()
+    root = ui.scroll_until(root, "Exercise details: " + name)
+    ui.exact_control(root, "Exercise details: " + name, require_clickable=True)
+    assert not any(n.get("text") == "Catalog credits" or n.get("content-desc") == "Catalog credits"
+                   for n in root.iter("node"))
+    return root
+
+
 def open_exercise(root, name):
-    root = ui.workout_search(root, name)
+    root = search_exercise(root, name)
     return ui.choose(root, "Exercise details: " + name)
 
 
@@ -372,7 +388,7 @@ def blueprint_pixels(bounds, exercise, context):
 
 def blueprint_thumbnail(root,exercise,theme):
     name=exercise[0]
-    root=ui.workout_search(root,name)
+    root=search_exercise(root,name)
     n=ui.exact_control(root,"Exercise details: "+name,require_clickable=True)
     x1,y1,x2,y2=tuple(map(int,re.findall(r"\d+",n.get("bounds"))))
     density=int(re.findall(r"\d+",ui.read_shell("wm density"))[-1])/160
