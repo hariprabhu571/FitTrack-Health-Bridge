@@ -38,6 +38,8 @@ android {
 }
 dependencies {
  testImplementation("junit:junit:4.13.2")
+ // Local JVM tests exercise real JSON serialization rather than Android SDK stubs.
+ testImplementation("org.json:json:20240303")
  implementation("com.github.elinkthings:AILinkSecretAndroid:2.0.0")
  implementation("androidx.activity:activity-ktx:1.9.3")
  implementation("androidx.health.connect:connect-client:1.1.0")
