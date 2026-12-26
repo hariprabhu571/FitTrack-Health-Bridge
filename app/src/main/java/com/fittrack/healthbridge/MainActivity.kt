@@ -1711,7 +1711,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         actions.addView(measureCommand("Trends & history","Trends & History","trend"){if(inlineMeasureActive)cancelInlineMeasure();measurementMetric="Weight";measurementDays=7;measurementHistoryLimit=4;open("Trends & History")},LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(7)})
         actions.addView(measureCommand(if(active)"Cancel" else "Measure",if(active)"Cancel measurement" else "Start measurement","measure",true){if(inlineMeasureActive)cancelInlineMeasure() else startInlineMeasure()},LinearLayout.LayoutParams(0,-1,1f).apply{marginStart=dp(7)})
         s24Place(content,actions,topPx=25,insetPx=16)
-        measureCompositionGrid(records,c?.latest?.timestamp,connecting=active&&inlineMeasureEntry==null,live=active,muscleValuesAreMass=!active&&demoSession)
+        measureCompositionGrid(records,c?.latest,connecting=active&&inlineMeasureEntry==null,live=active,muscleValuesAreMass=!active&&demoSession)
     }
 
     /** Render numeric measurement and unit together; preserve readable wrap at extreme width. */
@@ -1769,20 +1769,23 @@ class MainActivity : ComponentActivity(), DemoSession {
         val comparison:SavedComparison?=null,val record:ScaleEntry?=null,val screeningStatus:String?=null
     )
 
-    private fun measureCompositionGrid(records:List<ScaleEntry>,weightTimestamp:String?,connecting:Boolean=false,live:Boolean=false,muscleValuesAreMass:Boolean=demoSession){
+    private fun measureCompositionGrid(records:List<ScaleEntry>,weightRecord:ScaleEntry?,connecting:Boolean=false,live:Boolean=false,muscleValuesAreMass:Boolean=demoSession){
         val age=getSharedPreferences("hb411_profile",MODE_PRIVATE).getInt("age",0)
         val adult=age>=18
+        // The real Measure screen is the current observation, not a collage of
+        // older values. Historical metrics remain available in Trends & history.
+        val currentOnly=!demoSession
         fun field(title:String,key:String,icon:String=key):MeasureGridItem{
-            val c=s24Comparison(records,key)
+            val c=s24Comparison(records,key)?.takeIf{!currentOnly||it.latest==weightRecord}
             val unit=measurementUnit(key)
             val rendered=c?.let{if(!live&&demoSession)s24SavedValue(it) else measurementValue(key,it.value)}
             return MeasureGridItem(title,icon,rendered?.let{if(unit.isNotEmpty())it.removeSuffix(" "+unit) else it},unit,
                 comparison=if(live)null else c,record=c?.latest,screeningStatus=if(key=="BMI")adultBmiScreeningLabel(c?.value,age) else null)
         }
-        // Keep all calculations tied to one actual observation, never combine a
-        // newer weight with an older body-composition rate. The timestamps below
-        // also disclose when a direct metric is from an earlier reading.
-        val derived=records.sortedByDescending{it.timestamp}.map{it to deriveMeasureComposition(it,adult,muscleValuesAreMass)}
+        // Do not calculate anything from a previous load after a new weight-only
+        // reading. Demo fixtures remain isolated and unchanged.
+        val derived=records.filter{!currentOnly||it==weightRecord}.sortedByDescending{it.timestamp}
+            .map{it to deriveMeasureComposition(it,adult,muscleValuesAreMass)}
         fun estimate(title:String,icon:String,unit:String,detail:String,take:(MeasureCompositionData)->Double?):MeasureGridItem{
             val pair=derived.firstOrNull{take(it.second)!=null}
             val value=pair?.let{take(it.second)}
@@ -1815,6 +1818,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             val caption=when{
                 connecting->"Temporary placeholders • not saved"
                 live->"Live reading • only available measurements shown"
+                !demoSession&&weightRecord?.metrics?.keys==setOf("Weight")->"Weight saved · body composition unavailable"
                 else->"Scale/profile estimates; calculated fields are labelled"
             }
             addView(s24Text(caption,12.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
@@ -1872,7 +1876,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                         }
                         addView(s24Text(concise,11.4f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
                     }
-                    val stale=if(!live&&item.record!=null&&weightTimestamp!=null&&item.record.timestamp!=weightTimestamp)FitTrackDisplayFormat.scaleTimestamp(this@MainActivity,item.record.timestamp) else null
+                    val stale=if(!live&&item.record!=null&&weightRecord!=null&&item.record!=weightRecord)FitTrackDisplayFormat.scaleTimestamp(this@MainActivity,item.record.timestamp) else null
                     if(stale!=null)addView(s24Text(stale,11f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
                     val description=if(current=="—")"not recorded" else current+(if(unit.isNotEmpty())" $unit" else "")
                     contentDescription=item.title+", "+description+

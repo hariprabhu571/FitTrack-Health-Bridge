@@ -110,7 +110,11 @@ class HabitsActivity : Activity(), DemoSession {
         shell.addView(FitTrackUi.brandHeader(this))
         content = col().apply { clipToPadding=false;setPadding(dp(if(detailId==null)19 else 15), dp(2), dp(if(detailId==null)16 else 19), dp(10)) }
         selectedDayPanel=null
-        val scroll=ScrollView(this).apply { isFillViewport=false;clipChildren=true;clipToPadding=true;addView(content) }
+        // Keep the raised Quick Add dock outside the shell's clipping, but keep
+        // both habit pages' scrolling content strictly inside its own viewport.
+        val scroll=ScrollView(this).apply {
+            isFillViewport=false;addView(content);FitScreen.clipScrollViewport(this)
+        }
         shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val h = FitTrackHabits.list(this).firstOrNull { it.id == detailId }
         if (h == null) { detailId = null; overview() } else detail(h)

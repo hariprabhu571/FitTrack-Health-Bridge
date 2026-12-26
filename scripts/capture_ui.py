@@ -10,6 +10,7 @@ import pathlib
 import tempfile
 import re
 import subprocess
+import struct
 
 import time
 import xml.etree.ElementTree as ET
@@ -167,6 +168,71 @@ def assert_shared_profile_header(root,required=False):
     if required:
         density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
         assert ab[2]-ab[0]>=round(48*density)-1 and ab[3]-ab[1]>=round(48*density)-1, "Avatar must be a 48dp touch target"
+
+def raw_header_strip(top, bottom):
+    """Read actual framebuffer pixels, not accessibility clipping alone."""
+    pixels=adb("exec-out","screencap",stdout=subprocess.PIPE).stdout
+    assert len(pixels)>=12,"Missing raw screen capture"
+    width,height,fmt=struct.unpack_from("<3I",pixels)
+    assert width>0 and 0<=top<bottom<=height,(width,height,top,bottom)
+    # Android raw screencap carries a 12-byte header (older versions) or
+    # a 16-byte header including color space (API 35). RGBA/RGBX are 4Bpp.
+    assert fmt in (1,2,5),f"Unexpected screen capture format {fmt}"
+    offset=len(pixels)-width*height*4
+    assert offset in (12,16),f"Unexpected raw screencap header size {offset}"
+    return pixels[offset+top*width*4:offset+bottom*width*4]
+
+def assert_habit_scroll_header(root,title,anchor,evidence):
+    """Exercise actual partial scroll in each habit page; the sticky header's
+    entire visual band must remain pixel-identical, and hit bounds must not overlap.
+    Return the page at its original top for the remaining navigation checks.
+    """
+    def rect(node):
+        bounds=re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds",""))
+        assert bounds is not None, f"Invalid bounds: {node.get('bounds')}"
+        return tuple(map(int,bounds.groups()))
+    def layout(view):
+        assert_shared_profile_header(view,True)
+        profile=next(n for n in view.iter("node") if n.get("content-desc")=="Open profile" and n.get("clickable")=="true")
+        scroll=next(n for n in view.iter("node") if n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true")
+        b=rect(profile);viewport=rect(scroll)
+        assert b[3]<=viewport[1],f"{title}: header and scroll viewport overlap"
+        for n in scroll.iter("node"):
+            if not (n.get("text") or n.get("content-desc") or n.get("clickable")=="true"):continue
+            x1,y1,x2,y2=rect(n)
+            if x1<x2 and y1<y2:
+                assert y1>=viewport[1],f"{title}: scrolling node over header: {n.attrib}"
+        return b,viewport,scroll
+    header,viewport,scroll=layout(root)
+    heading=next(n for n in scroll.iter("node") if n.get("text")==title)
+    marker=next(n for n in scroll.iter("node") if n.get("text")==anchor)
+    before_heading=rect(heading);before_marker=rect(marker)
+    assert before_heading[1]>=viewport[1] and before_marker[1]>before_heading[3]
+    reference=raw_header_strip(header[1],header[3])
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    # Slow partial swipe deliberately moves the heading through the viewport
+    # boundary. Starting in the padding gutter avoids toggling habit controls.
+    x=viewport[0]+round(5*density)
+    y=(viewport[1]+viewport[3])//2
+    delta=round(46*density)
+    shell(f"input swipe {x} {y} {x} {y-delta} 420")
+    root=wait_ui()
+    after_header,after_viewport,after_scroll=layout(root)
+    moved=next(n for n in after_scroll.iter("node") if n.get("text")==anchor)
+    after_marker=rect(moved)
+    assert before_marker[1]-after_marker[1]>=round(15*density),f"{title}: regression swipe did not actually scroll"
+    assert before_heading[1]-(before_marker[1]-after_marker[1])<viewport[1],f"{title}: heading never crossed the clip boundary"
+    assert header==after_header and viewport==after_viewport,f"{title}: fixed header/viewport moved on scroll"
+    assert reference==raw_header_strip(header[1],header[3]),f"{title}: scrolling content painted over the global header"
+    print(f"{title}: verified stationary header pixels and non-overlapping accessible bounds during real scroll",flush=True)
+    # Save the scrolled state as a matching PNG/XML evidence pair.
+    shot(evidence,root)
+    page_swipe(root,up=True)
+    restored=wait_ui()
+    _,_,restored_scroll=layout(restored)
+    restored_heading=next(n for n in restored_scroll.iter("node") if n.get("text")==title)
+    assert rect(restored_heading)==before_heading,f"{title}: could not restore initial scroll position"
+    return restored
 
 def shot(name, root):
     if not name.startswith("baseline-49-"):assert_shared_profile_header(root)
@@ -356,7 +422,7 @@ def import_history_fixture(root):
     today=datetime.date.today()
     lines=[
         f"{today-datetime.timedelta(days=1)} 06:30:00 | 83.25 kg",
-        f"{today-datetime.timedelta(days=2)} 06:30:00 | 83.75 kg"
+        f"{today-datetime.timedelta(days=2)} 06:30:00 | 83.75 kg | BMI 25.0 | Fat 24.0% | Water 54.0%"
     ]
     expected="\n".join(lines)
     with tempfile.TemporaryDirectory() as d:
@@ -912,6 +978,7 @@ def tour(root,theme,section="full"):
         back()
     if contains_section("habits"):
         go("Home");go("Habits");capture("habits","Daily Completion");require(root,"4/5");require(root,"80% complete")
+        root=assert_habit_scroll_header(root,"Habits","Daily Completion","habits-header-scrolled-"+theme)
         root=scroll_until(root,"Weekly Completion Trend");require(root,"Weekly Completion Trend")
         # When all three are visible, their vertical placement must be ring, chart, tabs.
         ordered=[next((n for n in root.iter("node") if n.get("text")==text),None) for text in ("Daily Completion","Weekly Completion Trend","Daily")]
@@ -978,6 +1045,7 @@ def tour(root,theme,section="full"):
             assert n.get("text")==f"{percent}%" and result.group(2)==expected,(n.get("text"),n.get("content-desc"))
         root=scroll_to_control(root,"Daily",up=True);go("Daily")
         go("Details Move 8,000+ steps");capture("habit-detail","Habit Detail")
+        root=assert_habit_scroll_header(root,"Habit Detail","Progress (Today)","habit-detail-header-scrolled-"+theme)
         month_label=DEMO_DATE.strftime("%B %Y")
         go("Change habit date range · "+month_label);go("Custom");capture("habit-range","Custom date range");go("Cancel")
         go("Change habit date range · "+month_label);go("30 days")
@@ -1660,6 +1728,15 @@ def upgrade_history_suite(apk,version):
     require(root,"0.75 L")
     assert sum(n.get("text")=="0.75 L" for n in root.iter("node"))==1,"Upgrade duplicated the baseline water record"
     shot("personal-before",root)
+    # A newly saved weight-only observation must not silently promote values
+    # from the older full composition fixture into the current Measure grid.
+    root=choose(root,"Measure");root=scroll_until(root,"Saved measurement · 83.25 kg",up=True)
+    require(root,"Saved measurement · 83.25 kg")
+    root=scroll_until(root,"Weight saved · body composition unavailable")
+    require(root,"Weight saved · body composition unavailable")
+    for unavailable in ("BMI, not recorded","BFR, not recorded","Body Water, not recorded"):
+        root=scroll_until(root,unavailable)
+        require(root,unavailable)
     root=open_history(root);require(root,"83.25 kg");shot("history-real-before-demo",root)
     print("Signed upgrade preserved original water and scale history",flush=True)
 
@@ -1698,7 +1775,7 @@ SCREENSHOT_GROUPS={
     "body": ("body","body-dragged","body-hit","body-edit-preview","body-tape-history",
              "body-metrics","body-muscle-atlas","zoom","side","rear","reference","regions","selected","tape"),
     "quick": ("quick","meal-import","writers","meal","meal-saved","water","water-monthly","water-entries","water-entry","workout","workout-goal","workout-past","workout-monthly","workout-entry","sleep-entry","manual-weight","manual-weight-saved"),
-    "habits": ("habits","habits-list","habit-new","habit-icon-preset","habits-week","habits-month","habit-detail","habit-range",
+    "habits": ("habits","habits-header-scrolled","habits-list","habit-new","habit-icon-preset","habits-week","habits-month","habit-detail","habit-detail-header-scrolled","habit-range",
                "habit-selected-day","habit-colors","habit-edit","habit-water-past","habit-detail-reference","habit-quantitative-sync","habit-report-quantity"),
     "analytics": ("analytics","manual-chart","steps-history","steps-metric-toggle","steps-history-calendar","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
                   "goals","goals-targets","target","goals-workout-target","goals-workout-shared"),

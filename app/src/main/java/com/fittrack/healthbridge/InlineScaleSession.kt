@@ -33,7 +33,8 @@ internal class InlineScaleCompletionGate {
     private var sawActive = false
     private var activeWeight: Double? = null
     private var activeAt = -1L
-    private var lastHardwareStable = false
+    private var stableAt = -1L
+    private var lastStatus = -1
     private var completionAdc = 0
     private var completionFirst = 0L
     private var completionSamples = 0
@@ -41,9 +42,35 @@ internal class InlineScaleCompletionGate {
     var canDisplay = false
         private set
     val weightFallbackReady:Boolean get() = sawActive&&samples>=5&&last-first>=10000L
+    // A shorter software-settled window is sufficient ONLY at a real load
+    // boundary or after advertisements cease. A hardware stable flag still
+    // needs multiple time-distinct, matching readings from this active load.
+    private val hardwareSettled:Boolean get()=sawActive&&samples>=3&&last-first>=2000L&&stableAt>=first&&last-stableAt<=3000L
+    private val softwareSettledAtBoundary:Boolean get()=sawActive&&samples>=5&&last-first>=5000L
+    private val terminalSettled:Boolean get()=sawActive&&lastStatus==255&&samples>=3&&last-first>=2000L
+    val canFinalizeAtBoundary:Boolean get()=!completed&&candidate!=null&&
+        (hardwareSettled||softwareSettledAtBoundary||terminalSettled)
+    private fun boundaryDecision():Decision=if(lastStatus==255&&completionAdc in 1..1000)Decision.FULL else Decision.WEIGHT_ONLY
+
+    /** A verified unload terminates the current load, rather than discarding it.
+     * Return only a recent, continuously consistent candidate. */
+    fun finalizeUnloaded(now:Long):Decision =
+        if(canFinalizeAtBoundary&&now-last in 1L..5500L)boundaryDecision() else Decision.WAIT
+
+    /** A rapid weight drop can be the first visible step-off frame. Require
+     * explicit hardware or completion evidence here; a software-only plateau
+     * is not sufficient until an actual unload/silence boundary. */
+    fun finalizeRelease(weight:Double,now:Long):Decision =
+        if(canFinalizeAtBoundary&&(hardwareSettled||terminalSettled)&&
+            now-last in 1L..3000L&&weight.isFinite()&&weight>=5.0&&
+            candidate?.let{weight<it*0.5}==true)boundaryDecision() else Decision.WAIT
+
+    /** Quiet power-off path: still requires this load's repeated, settled evidence. */
+    fun finalizeSilent(now:Long):Decision =
+        if(canFinalizeAtBoundary&&now-last in 3500L..5500L)boundaryDecision() else Decision.WAIT
 
     fun resetLoad() {
-        candidate=null; samples=0; sawActive=false; lastHardwareStable=false
+        candidate=null; samples=0; sawActive=false; stableAt=-1L; lastStatus=-1
         activeWeight=null;activeAt=-1L
         completionAdc=0; completionSamples=0; canDisplay=false
     }
@@ -68,7 +95,7 @@ internal class InlineScaleCompletionGate {
         }
         if(status in 0..3){sawActive=true;activeWeight=weight;activeAt=now}
         if(!sawActive)return Decision.WAIT
-        samples++;lastHardwareStable=hardwareStable;canDisplay=true
+        samples++;if(hardwareStable)stableAt=now;lastStatus=status;canDisplay=true
         val span=now-first
         if(status==255&&adc in 1..1000){
             if(adc!=completionAdc){completionAdc=adc;completionFirst=now;completionSamples=1}
@@ -82,7 +109,7 @@ internal class InlineScaleCompletionGate {
         if(weightFallbackReady)return Decision.WEIGHT_ONLY
         return Decision.WAIT
     }
-    fun mayFinalizeSilent(now:Long):Boolean = !completed&&sawActive&&candidate!=null&&lastHardwareStable&&samples>=3&&last-first>=2000L&&now-last in 3500L..5500L
+    fun mayFinalizeSilent(now:Long):Boolean = finalizeSilent(now)!=Decision.WAIT
     fun markSaved(){completed=true;canDisplay=false}
 }
 
@@ -123,6 +150,7 @@ internal class InlineScaleSession(
     private var lastDecodedNanos = 0L
     private var silenceFinalize: Runnable? = null
     private var gate = InlineScaleCompletionGate()
+    private var lastEligibleReading: Hb411BroadcastDecoder.Reading? = null
     private var profile: Profile? = null
     private var compositionKey: Pair<Double, Int>? = null
     private var compositionValue: BodyComposition? = null
@@ -143,6 +171,7 @@ internal class InlineScaleSession(
     fun start() {
         if (active || activity.isFinishing || activity.isDestroyed) return
         gate = InlineScaleCompletionGate()
+        lastEligibleReading = null
         entry = null
         lastRender = 0L
         lastRenderedMetrics = null
@@ -256,34 +285,61 @@ internal class InlineScaleSession(
         if(decoded.reading==null&&!decoded.unloaded)return
         if(!isFreshInlineScalePacket(packetNanos,scanStartedNanos,lastDecodedNanos,SystemClock.elapsedRealtimeNanos()))return
         lastDecodedNanos=packetNanos
-        if(decoded.unloaded){gate.resetLoad();cancelSilenceFinalize();entry=null;lastRenderedMetrics=null;lastRender=0L;phase=Phase.CONNECTING;message="Step on the scale";onChange();return}
-        val reading=decoded.reading?:return
         val now=packetNanos/1_000_000L
+        if(decoded.unloaded){
+            val end=gate.finalizeUnloaded(now)
+            // A short final/weight-only load can end before the 10s ADC
+            // grace period. Save this load before clearing its evidence.
+            if(end!=InlineScaleCompletionGate.Decision.WAIT&&complete(owner,lastEligibleReading,end))return
+            gate.resetLoad();cancelSilenceFinalize();lastEligibleReading=null
+            entry=null;lastRenderedMetrics=null;lastRender=0L;phase=Phase.CONNECTING
+            message="Step on the scale";onChange();return
+        }
+        val reading=decoded.reading?:return
+        val release=gate.finalizeRelease(reading.weightKg,now)
+        if(release!=InlineScaleCompletionGate.Decision.WAIT&&complete(owner,lastEligibleReading,release))return
         val decision=gate.observe(reading.weightKg,reading.status,reading.adc,now,reading.stable)
-        if(!gate.canDisplay)return
+        // Invalidate a previously scheduled finalizer whenever this frame
+        // invalidates its candidate, even if it cannot be displayed.
         cancelSilenceFinalize()
-        val observed=observation(reading,decision==InlineScaleCompletionGate.Decision.FULL)
-        if(decision==InlineScaleCompletionGate.Decision.FULL&&observed.line!=null){
-            persist(owner,observed);return
+        if(!gate.canDisplay){lastEligibleReading=null;return}
+        lastEligibleReading=reading
+        if(decision!=InlineScaleCompletionGate.Decision.WAIT){
+            complete(owner,reading,decision);return
         }
-        if(decision==InlineScaleCompletionGate.Decision.WEIGHT_ONLY||gate.weightFallbackReady){
-            persist(owner,weightObservation(reading));return
-        }
-        if(reading.stable){
+        // Show only weight while waiting: transient ADC is not yet a final
+        // composition result. The same load is calculated once it is accepted.
+        val observed=weightObservation(reading)
+        if(gate.canFinalizeAtBoundary){
             val guarded=Runnable{
-                if(owns(owner)&&gate.mayFinalizeSilent(SystemClock.elapsedRealtime()))persist(owner,weightObservation(reading))
+                if(owns(owner)&&lastDecodedNanos==packetNanos&&lastEligibleReading===reading){
+                    val end=gate.finalizeSilent(SystemClock.elapsedRealtime())
+                    if(end!=InlineScaleCompletionGate.Decision.WAIT)complete(owner,reading,end)
+                }
             }
             silenceFinalize=guarded
             handler.postDelayed(guarded,4000L)
         }
         val wasConnecting=phase==Phase.CONNECTING
         val changed=lastRenderedMetrics!=observed.entry.metrics
+        val oldMessage=message
         phase=Phase.MEASURING;entry=observed.entry
-        message=if(observed.entry.metrics.size<=1)"Scale detected · stand still for composition" else "Scale detected · stand still"
-        if(wasConnecting||(changed&&now-lastRender>=200L)){
+        message=if(gate.canFinalizeAtBoundary)"Weight settled · waiting for composition" else "Scale detected · stand still for composition"
+        if(wasConnecting||message!=oldMessage||(changed&&now-lastRender>=200L)){
             lastRender=now;lastRenderedMetrics=observed.entry.metrics;onChange()
         }
     }
+    /** Keep the accepted weight even when the current load has no usable
+     * impedance. Never borrow an older load's composition or save twice. */
+    private fun complete(owner:ScanCallback,reading:Hb411BroadcastDecoder.Reading?,decision:InlineScaleCompletionGate.Decision):Boolean{
+        if(!owns(owner)||reading==null||decision==InlineScaleCompletionGate.Decision.WAIT)return false
+        val observed=if(decision==InlineScaleCompletionGate.Decision.FULL)
+            observation(reading,true).takeIf{it.line!=null}?:weightObservation(reading)
+            else weightObservation(reading)
+        persist(owner,observed)
+        return true
+    }
+
     private fun weightObservation(reading:Hb411BroadcastDecoder.Reading):Observation{
         val at=timestamp()
         return Observation(ScaleEntry(at,mapOf("Weight" to reading.weightKg)),"$at | %.2f kg".format(Locale.US,reading.weightKg))
@@ -291,11 +347,17 @@ internal class InlineScaleSession(
     private fun persist(owner:ScanCallback,observed:Observation){
         if(!owns(owner))return
         val line=observed.line?:return
-        val parsed=ScaleHistory.parse(line).singleOrNull()?.takeIf{it.metrics.keys==observed.entry.metrics.keys}?:return
+        // If composition failed validation but weight is valid, do not lose the
+        // reading. Persist exactly one weight-only row instead.
+        val accepted=ScaleHistory.parse(line).singleOrNull()?.takeIf{it.metrics.keys==observed.entry.metrics.keys}
+        val weight=observed.entry.metrics["Weight"]
+        val effectiveLine=if(accepted!=null)line else if(weight!=null&&weight.isFinite()&&weight in 5.0..250.0)
+            "${observed.entry.timestamp} | %.2f kg".format(Locale.US,weight) else {fail("Measurement could not be validated. Try again.");return}
+        val parsed=accepted?:ScaleHistory.parse(effectiveLine).singleOrNull()?:run{fail("Measurement could not be validated. Try again.");return}
         val saved=runCatching{
             val prefs=activity.getSharedPreferences("hb411_history",Context.MODE_PRIVATE)
             val old=prefs.getString("records","").orEmpty()
-            prefs.edit().putString("records",line+"\n"+old).commit()
+            prefs.edit().putString("records",effectiveLine+"\n"+old).commit()
         }.getOrDefault(false)
         if(!saved){fail("Measurement could not be saved. Try again.");return}
         gate.markSaved();cancelSilenceFinalize();stopPlatformScan();handler.removeCallbacksAndMessages(null)
@@ -368,6 +430,7 @@ internal class InlineScaleSession(
         handler.removeCallbacksAndMessages(null)
         phase = Phase.IDLE
         entry = null
+        lastEligibleReading = null
         profile = null
         compositionKey = null
         compositionValue = null

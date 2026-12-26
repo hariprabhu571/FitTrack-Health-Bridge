@@ -83,6 +83,85 @@ class InlineScaleCompletionGateTest {
         assertEquals(wait,chained.observe(72.5,255,450,500L));assertTrue(chained.canDisplay)
         repeat(20){assertEquals(wait,chained.observe(72.7,255,450,1000L+it*500L));assertFalse(chained.canDisplay)}
     }
+    @Test fun unloadedFrameFinalizesRecentHardwareStableLoadBeforeAdcGrace(){
+        val gate=InlineScaleCompletionGate()
+        assertEquals(wait,gate.observe(72.5,1,0,0L))
+        assertEquals(wait,gate.observe(72.5,1,0,1000L))
+        assertEquals(wait,gate.observe(72.5,1,0,2000L,true))
+        assertEquals(weightOnly,gate.finalizeUnloaded(2400L))
+        gate.markSaved()
+        assertEquals(wait,gate.finalizeUnloaded(2500L))
+        assertEquals(wait,gate.finalizeSilent(6000L))
+        assertEquals(wait,gate.observe(72.5,255,450,2600L))
+    }
+    @Test fun quietPowerOffFinalizesSoftwareSettledLoadWithoutHardwareFlag(){
+        val gate=InlineScaleCompletionGate()
+        repeat(6){assertEquals(wait,gate.observe(72.5,1,0,it*1000L))}
+        assertTrue(gate.canFinalizeAtBoundary)
+        assertFalse(gate.weightFallbackReady) // ongoing ADC grace was NOT shortened
+        assertEquals(wait,gate.finalizeSilent(8000L))
+        assertEquals(weightOnly,gate.finalizeSilent(9000L))
+        assertEquals(wait,gate.finalizeSilent(11000L))
+    }
+    @Test fun explicitUnloadCanFinalizeSoftwareSettledWeightBeforeTenSeconds(){
+        val gate=InlineScaleCompletionGate()
+        repeat(6){assertEquals(wait,gate.observe(72.5,1,0,it*1000L))}
+        assertEquals(weightOnly,gate.finalizeUnloaded(5250L))
+    }
+    @Test fun shortOrChangingLoadCannotSaveOnUnloadOrSilence(){
+        val short=InlineScaleCompletionGate()
+        repeat(3){short.observe(72.5,1,0,it*1000L)}
+        assertEquals(wait,short.finalizeUnloaded(2500L))
+        assertEquals(wait,short.finalizeSilent(6000L))
+        val moving=InlineScaleCompletionGate()
+        repeat(8){moving.observe(if(it%2==0)72.5 else 73.0,1,0,it*1000L)}
+        assertEquals(wait,moving.finalizeUnloaded(7400L))
+        assertEquals(wait,moving.finalizeSilent(11000L))
+    }
+    @Test fun finalCompositionAdvertisementCanCompleteAtUnloadWithSettledActiveLoad(){
+        val gate=InlineScaleCompletionGate()
+        assertEquals(wait,gate.observe(72.5,1,0,0L))
+        assertEquals(wait,gate.observe(72.5,1,0,1000L))
+        assertEquals(wait,gate.observe(72.5,255,450,2000L))
+        assertEquals(full,gate.finalizeUnloaded(2400L))
+        assertEquals(full,gate.finalizeSilent(6000L))
+        val noAdc=InlineScaleCompletionGate()
+        repeat(2){noAdc.observe(72.5,1,0,it*1000L)}
+        noAdc.observe(72.5,255,65535,2000L)
+        assertEquals(weightOnly,noAdc.finalizeUnloaded(2400L))
+    }
+    @Test fun activeAdcCannotBeSavedAsCompletedCompositionAtBoundary(){
+        val gate=InlineScaleCompletionGate()
+        repeat(6){gate.observe(72.5,1,450,it*1000L)}
+        assertEquals(weightOnly,gate.finalizeUnloaded(5250L))
+        assertEquals(weightOnly,gate.finalizeSilent(9000L))
+    }
+    @Test fun releaseFrameSavesPriorConfirmedWeightNotTheFallingWeight(){
+        val gate=InlineScaleCompletionGate()
+        repeat(3){gate.observe(72.5,1,0,it*1000L,it==2)}
+        assertEquals(wait,gate.finalizeRelease(66.0,2500L))
+        assertEquals(wait,gate.finalizeRelease(25.0,7000L))
+        assertEquals(weightOnly,gate.finalizeRelease(25.0,2500L))
+        val unconfirmed=InlineScaleCompletionGate()
+        repeat(3){unconfirmed.observe(72.5,1,0,it*1000L)}
+        assertEquals(wait,unconfirmed.finalizeRelease(25.0,2500L))
+    }
+    @Test fun newLoadAndStaleCompletionCannotReuseEndedCandidate(){
+        val gate=InlineScaleCompletionGate()
+        repeat(3){gate.observe(72.5,1,0,it*1000L,it==2)}
+        assertEquals(wait,gate.finalizeUnloaded(7600L))
+        gate.resetLoad()
+        assertEquals(wait,gate.finalizeSilent(6000L))
+        repeat(10){gate.observe(72.5,255,450,3000L+it*500L)}
+        assertEquals(wait,gate.finalizeUnloaded(8000L))
+    }
+    @Test fun weightOnlyNewRecordNeverAcquiresHistoricalComposition(){
+        val history=ScaleHistory.parse("2025-01-23 08:00:00 | 72.50 kg\n2025-01-22 08:00:00 | 73.40 kg | Fat 24.0% | Water 54.0%")
+        assertEquals(2,history.size)
+        assertEquals(72.5,history.first().metrics.getValue("Weight"),0.0)
+        assertEquals(setOf("Weight"),history.first().metrics.keys)
+        assertEquals(24.0,history.last().metrics.getValue("Body fat"),0.0)
+    }
     @Test fun staleQueuedDecodedPacketCannotReachGate(){
         val start=1_000_000_000L
         val packet=2_000_000_000L
