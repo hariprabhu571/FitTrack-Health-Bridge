@@ -378,14 +378,16 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
                     }finally{animated.bounds=old}
                 }
             }.getOrNull()
+            // Rasterize the frozen pose in software at both fit and zoom.
+            // Hardware texture sampling can round identical fit transforms
+            // differently after zooming; pin the paused renderer to one path.
+            // Play immediately restores the regular hardware/default layer.
+            setLayerType(View.LAYER_TYPE_SOFTWARE,null)
             if(snapshot!=null){
-                setImageBitmap(snapshot)
-                renderMatrix()
-            }else{
-                // Keep the original stopped decoder if frame capture is unavailable.
-                setLayerType(View.LAYER_TYPE_SOFTWARE,null)
-                renderMatrix()
+                setImageDrawable(android.graphics.drawable.BitmapDrawable(resources,snapshot).apply{setFilterBitmap(true)})
             }
+            // If capture failed, keep the stopped decoder on that same layer.
+            renderMatrix()
         }
         fun showLiveFrame(animated:AnimatedImageDrawable){
             setLayerType(View.LAYER_TYPE_NONE,null)

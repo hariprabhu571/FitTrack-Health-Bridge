@@ -170,17 +170,31 @@ def assert_shared_profile_header(root,required=False):
         density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
         assert ab[2]-ab[0]>=round(48*density)-1 and ab[3]-ab[1]>=round(48*density)-1, "Avatar must be a 48dp touch target"
 
+def validated_raw_screencap():
+    """Retry only unusable/truncated read-only framebuffer transport data.
+
+    Never replay UI actions, mask pixels, or retry a valid frame whose
+    comparison failed. Every accepted capture has the actual full payload.
+    """
+    reason="No raw screencap payload"
+    for attempt in range(3):
+        pixels=adb("exec-out","screencap",stdout=subprocess.PIPE).stdout
+        if len(pixels)>=12:
+            width,height,fmt=struct.unpack_from("<3I",pixels)
+            offset=len(pixels)-width*height*4
+            if width>0 and height>0 and fmt in (1,2,5) and offset in (12,16):
+                return pixels,width,height,offset
+            reason=f"Invalid raw screencap: {width}x{height} fmt={fmt}, bytes={len(pixels)}, header={offset}"
+        else:
+            reason=f"Missing/truncated raw screencap: {len(pixels)} bytes"
+        print(f"{reason}; read-only capture attempt {attempt+1}/3",flush=True)
+        if attempt<2:time.sleep(.15)
+    raise AssertionError(reason)
+
 def raw_header_strip(top, bottom):
     """Read actual framebuffer pixels, not accessibility clipping alone."""
-    pixels=adb("exec-out","screencap",stdout=subprocess.PIPE).stdout
-    assert len(pixels)>=12,"Missing raw screen capture"
-    width,height,fmt=struct.unpack_from("<3I",pixels)
-    assert width>0 and 0<=top<bottom<=height,(width,height,top,bottom)
-    # Android raw screencap carries a 12-byte header (older versions) or
-    # a 16-byte header including color space (API 35). RGBA/RGBX are 4Bpp.
-    assert fmt in (1,2,5),f"Unexpected screen capture format {fmt}"
-    offset=len(pixels)-width*height*4
-    assert offset in (12,16),f"Unexpected raw screencap header size {offset}"
+    pixels,width,height,offset=validated_raw_screencap()
+    assert 0<=top<bottom<=height,(width,height,top,bottom)
     return pixels[offset+top*width*4:offset+bottom*width*4]
 
 def assert_habit_scroll_header(root,title,anchor,evidence):
@@ -613,12 +627,7 @@ def airplane_mode(enabled):
 def animation_pixels(bounds):
     """Read only the animated ImageView's actual framebuffer region."""
     x1,y1,x2,y2=bounds
-    pixels=adb("exec-out","screencap",stdout=subprocess.PIPE).stdout
-    assert len(pixels)>=12
-    width,height,fmt=struct.unpack_from("<3I",pixels)
-    assert fmt in (1,2,5),fmt
-    offset=len(pixels)-width*height*4
-    assert offset in (12,16),f"Unexpected raw screencap header size {offset}"
+    pixels,width,height,offset=validated_raw_screencap()
     assert 0<=x1<x2<=width and 0<=y1<y2<=height,(bounds,width,height)
     return b"".join(pixels[offset+(y*width+x1)*4:offset+(y*width+x2)*4]
                     for y in range(y1,y2))
