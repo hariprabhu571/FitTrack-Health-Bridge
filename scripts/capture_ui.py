@@ -1045,13 +1045,20 @@ def tour(root,theme,section="full"):
             assert n.get("text")==f"{percent}%" and result.group(2)==expected,(n.get("text"),n.get("content-desc"))
         root=scroll_to_control(root,"Daily",up=True);go("Daily")
         go("Details Move 8,000+ steps");capture("habit-detail","Habit Detail")
-        root=assert_habit_scroll_header(root,"Habit Detail","Progress (Today)","habit-detail-header-scrolled-"+theme)
         month_label=DEMO_DATE.strftime("%B %Y")
         go("Change habit date range · "+month_label);go("Custom");capture("habit-range","Custom date range");go("Cancel")
         go("Change habit date range · "+month_label);go("30 days")
         chosen=DEMO_DATE-datetime.timedelta(days=1)
         day_label=f"{chosen.day} {chosen.strftime('%b %Y')}"
         go(day_label+" · Missed")
+        # The unexpanded detail can fit a tall viewport without any scrolling.
+        # Opening a real calendar day adds its record panel and recreates the
+        # user's reported long-content scroll scenario. Return to the top before
+        # exercising the same strict partial-scroll/pixel/accessible-bounds checks.
+        root=scroll_until(root,"Selected day")
+        require(root,day_label)
+        page_swipe(root,up=True);root=wait_ui()
+        root=assert_habit_scroll_header(root,"Habit Detail","Progress (Today)","habit-detail-header-scrolled-"+theme)
         root=scroll_until(root,"Selected day")
         capture("habit-selected-day","Selected day");require(root,day_label)
         for detail in ("Recorded","Target","Source"):
