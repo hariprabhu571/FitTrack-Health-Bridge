@@ -15,6 +15,7 @@ import struct
 
 import time
 import xml.etree.ElementTree as ET
+from workout_render_oracle import assert_same_paused_fit, meaningful_channel_changes
 
 PACKAGE = "com.fittrack.healthbridge"
 OUT = pathlib.Path("ui-screenshots")
@@ -677,14 +678,14 @@ def assert_guide_motion(bounds,exercise_id,playing):
     for _ in range(5 if playing else 3):
         time.sleep(.31)
         frame=animation_pixels(bounds)
-        changed=max(changed,sum(a!=b for a,b in zip(first,frame)))
+        changed=max(changed,meaningful_channel_changes(first,frame) if playing else sum(a!=b for a,b in zip(first,frame)))
         if playing and changed>=len(first)*.005:break
     if playing:
         assert changed>=len(first)*.005,"Static or frozen exercise illustration: "+exercise_id
     else:
         assert changed<len(first)*.0005,"Paused exercise animation is still moving: "+exercise_id
     assert focused(),"Unexpected overlay during exercise playback"
-    print("Verified actual offline animation motion:" if playing else "Verified paused animation:",exercise_id,changed,"changed channel bytes",flush=True)
+    print("Verified actual offline animation motion:" if playing else "Verified paused animation:",exercise_id,changed,"channel bytes above 4/255" if playing else "raw changed channel bytes",flush=True)
 
 
 def assert_animation(root,exercise_id,pause_resume=False,verify_license=False):
@@ -764,8 +765,9 @@ def assert_fullscreen_zoom(root,exercise_id,theme,context,from_below=False):
     assert_guide_motion(zoomed,exercise_id,False)
     zoom_pixels=animation_pixels(zoomed)
     changed=sum(a!=b for a,b in zip(fit_pixels,zoom_pixels))
-    print("Fullscreen zoom paused fit-to-125% raw changed channel bytes:",changed,"of",len(fit_pixels),flush=True)
-    assert changed>=len(fit_pixels)*.005,"Zoom control changed its label but not the paused rendered image"
+    significant=meaningful_channel_changes(fit_pixels,zoom_pixels)
+    print("Fullscreen zoom paused fit-to-125% raw changed channel bytes:",changed,"of",len(fit_pixels),"above 4/255:",significant,flush=True)
+    assert significant>=len(fit_pixels)*.005,"Zoom control changed its label but not the paused rendered image"
     shot("workout-guide-fullscreen-"+context+"-"+theme,root)
     root=choose(root,"Reset zoom")
     root,reset=fullscreen_image(root,exercise_id,100)
@@ -774,9 +776,7 @@ def assert_fullscreen_zoom(root,exercise_id,theme,context,from_below=False):
     assert_guide_motion(reset,exercise_id,False)
     restored=animation_pixels(reset)
     shot("workout-guide-fullscreen-reset-"+context+"-"+theme,root)
-    reset_changed=sum(a!=b for a,b in zip(fit_pixels,restored))
-    print("Fullscreen paused fit-to-reset raw changed channel bytes:",reset_changed,"of",len(fit_pixels),"bounds",bounds,flush=True)
-    assert reset_changed<len(fit_pixels)*.002,"Reset fit did not restore the paused guide composition: "+str(reset_changed)+" of "+str(len(fit_pixels))
+    assert_same_paused_fit(fit_pixels,restored,bounds[2]-bounds[0],bounds[3]-bounds[1])
     root=choose(root,"Play animation")
     exact_control(root,"Pause animation",require_clickable=True)
     root,bounds=fullscreen_image(root,exercise_id,100)
