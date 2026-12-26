@@ -684,6 +684,44 @@ def workout_search(root,name):
     return scroll_until(root,"Exercise details: "+name)
 
 
+def workout_filter(root,current,title,option,cleared):
+    """Select an exact choice inside the actual native filter list.
+
+    Reopening a selected single-choice list scrolls to its checked entry.
+    Clearing it must search upward for the first option, not keep scrolling
+    farther down from a late-alphabet equipment choice.
+    """
+    root=choose(root,current)
+    require(root,title)
+    for attempt in range(10):
+        lists=[n for n in root.iter("node") if n.get("class")=="android.widget.ListView"]
+        assert len(lists)==1,"Expected filter's native choice list: "+title
+        picker=lists[0]
+        matches=[]
+        for n in picker.iter("node"):
+            if n.get("text")!=option or n.get("enabled")=="false":continue
+            bounds=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",n.get("bounds") or "")
+            if not bounds:continue
+            a,b,c,d=map(int,bounds.groups())
+            if c-a>30 and d-b>30:matches.append(n)
+        if matches:
+            assert len(matches)==1,"Duplicate filter option: "+option
+            tap_node(matches[0])
+            root=wait_ui()
+            exact_control(root,cleared if option=="All" else option,require_clickable=True)
+            return root
+        if attempt==9:break
+        assert picker.get("scrollable")=="true","Filter choice not present: "+option
+        x1,y1,x2,y2=map(int,re.findall(r"\d+",picker.get("bounds")))
+        assert x2>x1 and y2-y1>100,"Filter list has invalid bounds"
+        x=(x1+x2)//2
+        low=y1+int((y2-y1)*.2);high=y1+int((y2-y1)*.8)
+        start,end=(low,high) if option=="All" else (high,low)
+        shell(f"input swipe {x} {start} {x} {end} 350")
+        root=wait_ui()
+    raise AssertionError("Filter choice not reachable: "+title+" / "+option)
+
+
 def workout_value(root,label,value):
     """Edit fields that can initially be below a dialog's visible viewport."""
     for _ in range(5):
@@ -771,13 +809,14 @@ def workout_demo_flow(root,theme):
         shot("workout-planner-library-"+theme,root)
         # Search plus equipment and muscle controls must filter real catalog.
         root=workout_search(root,"Barbell Bench Press")
-        root=choose(root,"All equipment");root=choose(root,"Smith machine")
+        root=workout_filter(root,"All equipment","Filter by equipment","Smith machine","All equipment")
         require(root,"No matching exercises")
-        root=choose(root,"Smith machine");root=choose(root,"All")
+        root=workout_filter(root,"Smith machine","Filter by equipment","All","All equipment")
         require(root,"Exercise details: Barbell Bench Press")
-        root=choose(root,"All muscles");root=choose(root,"Chest")
+        root=workout_filter(root,"All muscles","Filter by muscle","Chest","All muscles")
         require(root,"Exercise details: Barbell Bench Press")
-        root=choose(root,"Chest");root=choose(root,"All")
+        root=workout_filter(root,"Chest","Filter by muscle","All","All muscles")
+        require(root,"Exercise details: Barbell Bench Press")
         for name,exercise_id,gear in WORKOUT_DEMOS:
             root=workout_search(root,name)
             root=choose(root,"Exercise details: "+name)
