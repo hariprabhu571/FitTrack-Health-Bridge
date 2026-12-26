@@ -351,7 +351,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         header.addView(FitTrackUi.iconButton(this,"back","Close zoom"){modal.dismiss()},LinearLayout.LayoutParams(dp(48),dp(48)))
         header.addView(label(ex.name,19f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
         val darkBlueprint=FitTrackTheme.isDark(this)&&WorkoutBlueprintTone.supported()
-        val viewer=GuideZoomView(this,darkBlueprint).apply{
+        val viewer=GuideZoomView(this,darkBlueprint,palette.elevated).apply{
             setImageDrawable(decoded);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;isFocusable=true
             contentDescription="Fullscreen exercise animation · ${ex.id} · Zoom 100%"
             WorkoutBlueprintTone.apply(this,FitTrackTheme.isDark(this@WorkoutPlannerActivity),palette.elevated)
@@ -401,7 +401,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     }
     /** Matrix-based fit, bounded pinch zoom and pan. Reset always restores the
      * full un-cropped frame; the original animated drawable remains live. */
-    private class GuideZoomView(context:android.content.Context,private val blueprintEnabled:Boolean):ImageView(context){
+    private class GuideZoomView(context:android.content.Context,private val blueprintEnabled:Boolean,private val stageColor:Int):ImageView(context){
         private val pictureMatrix=android.graphics.Matrix()
         private var zoom=1f;private var x=0f;private var y=0f
         private var frozenSource:android.graphics.drawable.BitmapDrawable?=null
@@ -460,18 +460,26 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
                     }finally{animated.bounds=old}
                 }
             }.getOrNull()
-            // Blueprint RenderEffect needs hardware/default compositing;
-            // canonical fit pixels already have the correct 1:1 geometry.
-            setLayerType(if(blueprintEnabled)View.LAYER_TYPE_NONE else View.LAYER_TYPE_SOFTWARE,null)
+            // The live shader is GPU accelerated. For a paused frame, the same
+            // tone math is applied once to the actual decoded snapshot. Fit and
+            // Reset then reuse canonical pixels without hardware re-quantization.
+            val pausedBitmap=if(snapshot!=null&&blueprintEnabled)
+                runCatching{WorkoutBlueprintTone.applyToPausedFrame(snapshot,stageColor);snapshot}.getOrNull()
+                else snapshot
+            val useNativeBlueprint=blueprintEnabled&&pausedBitmap==null
+            WorkoutBlueprintTone.apply(this,useNativeBlueprint,stageColor)
+            setLayerType(if(useNativeBlueprint)View.LAYER_TYPE_NONE else View.LAYER_TYPE_SOFTWARE,null)
             canonicalFit=null;canonicalWidth=0;canonicalHeight=0
-            frozenSource=snapshot?.let{android.graphics.drawable.BitmapDrawable(resources,it).apply{setFilterBitmap(true)}}
-            // If capture failed, keep the stopped decoder on the same layer.
+            frozenSource=pausedBitmap?.let{android.graphics.drawable.BitmapDrawable(resources,it).apply{setFilterBitmap(true)}}
+            // If capture/tone failed, keep the stopped original decoder with
+            // the live blueprint effect rather than showing partial treatment.
             if(frozenSource==null&&drawable!==animated)setImageDrawable(animated)
             renderMatrix()
         }
         fun showLiveFrame(animated:AnimatedImageDrawable){
             canonicalFit=null;canonicalWidth=0;canonicalHeight=0;frozenSource=null
             setLayerType(View.LAYER_TYPE_NONE,null)
+            WorkoutBlueprintTone.apply(this,blueprintEnabled,stageColor)
             if(drawable!==animated)setImageDrawable(animated)
             renderMatrix()
         }
