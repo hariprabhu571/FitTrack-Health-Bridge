@@ -20,7 +20,7 @@ class AnatomyReferenceMeshTest {
             assertTrue(length in .97f..1.03f)
             regions.add(points[i+6].toInt())
         }
-        assertEquals(HumanBodyMesh.Region.values().indices.toSet(),regions)
+        assertEquals((0..11).toSet(),regions)
         assertTrue(mesh.clothing.all{it==0f})
         val anchors=HumanBodyMesh.hotspotAnchors(points)
         assertTrue(anchors.keys.containsAll(HumanBodyMesh.Region.values().filter{it.key!=null}))

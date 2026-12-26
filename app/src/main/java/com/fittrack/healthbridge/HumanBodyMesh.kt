@@ -18,12 +18,21 @@ object HumanBodyMesh {
         HAND("Hand", null, 0f),
         THIGH("Thigh", "thigh", 55f),
         LOWER_LEG("Calf", "calf", 37f),
-        FOOT("Foot", null, 0f)
+        FOOT("Foot", null, 0f),
+        // Private artist packs append IDs; the existing CC0 shapes/atlas retain
+        // their original 0..11 mapping and all tape keys stay exactly the same.
+        SHOULDERS("Shoulders", null, 0f),
+        BACK("Back", null, 0f)
     }
 
     /** Interleaved x/y/z, smooth normal x/y/z, and anatomical region id. */
-    data class Mesh(val vertices: FloatArray, val clothing: FloatArray,val atlasColors:FloatArray?=null) {
-        init { require(vertices.size % 7 == 0 && clothing.size == vertices.size / 7 && (atlasColors==null||atlasColors.size==vertices.size/7*3)) }
+    data class Mesh(val vertices: FloatArray, val clothing: FloatArray,val atlasColors:FloatArray?=null,
+                    val subgroups:FloatArray?=null) {
+        init {
+            require(vertices.size % 7 == 0 && clothing.size == vertices.size / 7 &&
+                (atlasColors==null||atlasColors.size==vertices.size/7*3) &&
+                (subgroups==null||subgroups.size==vertices.size/7))
+        }
         val vertexCount: Int get() = vertices.size / 7
     }
 
@@ -115,14 +124,15 @@ object HumanBodyMesh {
 
     /** Landmark anchors derive from deformed reference mesh vertices, not
      * fabricated numerical composition readings or fixed screen coordinates. */
-    internal fun hotspotAnchors(vertices:FloatArray):Map<Region,FloatArray>{
+    internal fun hotspotAnchors(vertices:FloatArray,includeUnmeasured:Boolean=false):Map<Region,FloatArray>{
         if(vertices.size%7!=0)return emptyMap()
         val regions=Region.values()
         val sums=mutableMapOf<Region,FloatArray>()
-        val bilateral=setOf(Region.UPPER_ARM,Region.WRIST,Region.THIGH,Region.LOWER_LEG)
+        val bilateral=setOf(Region.UPPER_ARM,Region.WRIST,Region.THIGH,Region.LOWER_LEG,
+            Region.SHOULDERS,Region.FOREARM,Region.HAND,Region.FOOT)
         for(i in vertices.indices step 7){
             val region=regions.getOrNull(vertices[i+6].toInt())?:continue
-            if(region.key==null)continue
+            if(region.key==null&&!includeUnmeasured)continue
             val x=vertices[i];val y=vertices[i+1];val z=vertices[i+2]
             if(!x.isFinite()||!y.isFinite()||!z.isFinite())continue
             // Bilateral limbs get one valid side, not an artificial central point.

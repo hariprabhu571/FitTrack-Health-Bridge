@@ -5,6 +5,7 @@
 import argparse
 import datetime
 import hashlib
+import gzip
 import math
 import pathlib
 import tempfile
@@ -446,6 +447,43 @@ def import_history_fixture(root):
     shot("baseline-49-history-before-upgrade",root)
     return root,expected
 
+def import_synthetic_body_model(root):
+    """Generate a tiny abstract FTAB fixture; never access licensed artist assets."""
+    name="fittrack-test-model.ftab.gz"
+    # 14 colored-region triangles with distinct y locations; the dimensions
+    # and values are synthetic and do not describe any real person's anatomy.
+    with tempfile.TemporaryDirectory() as d:
+        fixture=pathlib.Path(d)/name
+        with gzip.open(fixture,"wb") as output:
+            output.write(struct.pack(">5i",0x46544142,1,42,14,3))
+            for variant in range(3):
+                output.write(struct.pack(">8f",40,100,80+10*variant,105,35,17,60,40))
+                for region in range(14):
+                    cy=24000-region*3400
+                    for x,y,z in ((1500,cy-600,3000),(5500,cy-600,3000),(3500,cy+600,3000)):
+                        output.write(struct.pack(">3h3b",x,y,z,0,0,127))
+            for region in range(14):
+                output.write(struct.pack(">3i2B",3*region,3*region+1,3*region+2,region,2 if region==3 else 0))
+        shell("mkdir -p /sdcard/Download")
+        adb("push",str(fixture),"/sdcard/Download/"+name)
+    root=scroll_until(root,"Select region",up=True)
+    root=choose(root,"Select region")
+    # Document picker is a separate package; do not use choose/wait_ui for this transition.
+    tap_node(require(root,"Import body model"))
+    picker=wait_document_ui()
+    file_node=doc_node(picker,name)
+    if file_node is None:
+        picker=picker_downloads(picker)
+        file_node=doc_node(picker,name)
+    assert file_node is not None,"Synthetic FTAB not visible in Android file picker"
+    tap_node(file_node)
+    for _ in range(12):
+        root=wait_ui()
+        if visible_match(root,"Private sculpt. Drag to rotate"):break
+    require(root,"Private sculpt. Drag to rotate")
+    shell("rm -f /sdcard/Download/"+name)
+    return root
+
 def export_history_fixture(root,expected):
     """Verify the upgraded, undisturbed actual history through Android's document picker."""
     output="fittrack-hb411-history.txt"
@@ -802,6 +840,36 @@ def tour(root,theme,section="full"):
             assert old_row is not None,"Older tape record not accessible from bounded history"
             tap_node(old_row);root=wait_ui();require(root,"Waist   88.0 cm");go("Close")
         back()
+        if theme=="dark":
+            # After all original body/history assertions: exercise the actual
+            # picker and installed model without changing prior evidence or tape.
+            go("Profile");go("3D body view")
+            root,_=wait_body_model(root)
+            root=import_synthetic_body_model(root)
+            root=scroll_until(root,"Select region",up=True)
+            go("Select region");go("Waist")
+            require(root,"Waist selected measurement · 116.0 cm")
+            root=scroll_until(root,"Upper abs")
+            require(root,"Lower abs");require(root,"Obliques")
+            root=scroll_until(root,"Reference form",up=True)
+            go("Reference form");root,_=wait_body_model(root)
+            require(root,"Waist selected measurement · 80.0 cm · Reference estimate")
+            root=scroll_until(root,"Reference weight",up=True)
+            require(root,"69.7 kg")
+            back()
+            # Leave/relaunch the process to verify app-private persisted import.
+            shell("am force-stop "+PACKAGE)
+            shell("am start -W -n "+PACKAGE+"/.MainActivity")
+            root=wait_ui()
+            go("Profile");go("3D body view")
+            root,_=wait_body_model(root)
+            require(root,"Private sculpt. Drag to rotate")
+            go("Select region");go("Waist")
+            require(root,"Waist selected measurement · 116.0 cm")
+            root=scroll_until(root,"History")
+            go("History");require(root,"116.0");require(root,"88.0");back()
+            print("Private FTAB picker, reference estimate, restart persistence and unchanged tape history passed.",flush=True)
+            back()
     if contains_section("quick"):
         go("Home")
         go("Quick add");capture("quick","Close quick add");assert_quick_actions(root)
