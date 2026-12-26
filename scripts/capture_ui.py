@@ -17,6 +17,7 @@ import time
 import xml.etree.ElementTree as ET
 from workout_render_oracle import assert_same_paused_fit, meaningful_channel_changes
 from framebuffer_png import decode_png_rgba, PNGTransportError
+import body_render_fixture as body_fixture
 
 PACKAGE = "com.fittrack.healthbridge"
 OUT = pathlib.Path("ui-screenshots")
@@ -563,23 +564,26 @@ def import_history_fixture(root):
     shot("baseline-49-history-before-upgrade",root)
     return root,expected
 
-def import_synthetic_body_model(root):
+def import_synthetic_body_model(root,continuous=False):
     """Generate a tiny abstract FTAB fixture; never access licensed artist assets."""
-    name="fittrack-test-model.ftab.gz"
+    name="fittrack-test-seams-v3.ftab.gz" if continuous else "fittrack-test-model.ftab.gz"
     # 14 colored-region triangles with distinct y locations; the dimensions
     # and values are synthetic and do not describe any real person's anatomy.
     with tempfile.TemporaryDirectory() as d:
         fixture=pathlib.Path(d)/name
-        with gzip.open(fixture,"wb") as output:
-            output.write(struct.pack(">5i",0x46544142,1,42,14,3))
-            for variant in range(3):
-                output.write(struct.pack(">8f",40,100,80+10*variant,105,35,17,60,40))
+        if continuous:
+            body_fixture.write_v3(fixture)
+        else:
+            with gzip.open(fixture,"wb") as output:
+                output.write(struct.pack(">5i",0x46544142,1,42,14,3))
+                for variant in range(3):
+                    output.write(struct.pack(">8f",40,100,80+10*variant,105,35,17,60,40))
+                    for region in range(14):
+                        cy=24000-region*3400
+                        for x,y,z in ((1500,cy-600,3000),(5500,cy-600,3000),(3500,cy+600,3000)):
+                            output.write(struct.pack(">3h3b",x,y,z,0,0,127))
                 for region in range(14):
-                    cy=24000-region*3400
-                    for x,y,z in ((1500,cy-600,3000),(5500,cy-600,3000),(3500,cy+600,3000)):
-                        output.write(struct.pack(">3h3b",x,y,z,0,0,127))
-            for region in range(14):
-                output.write(struct.pack(">3i2B",3*region,3*region+1,3*region+2,region,2 if region==3 else 0))
+                    output.write(struct.pack(">3i2B",3*region,3*region+1,3*region+2,region,2 if region==3 else 0))
         shell("mkdir -p /sdcard/Download")
         adb("push",str(fixture),"/sdcard/Download/"+name)
     root=scroll_to_control(root,"Select areas")
@@ -1861,6 +1865,135 @@ def assert_close_body_focus(root):
     assert re.fullmatch(r"[0-9]+%",zoom) and int(zoom[:-1])>=300, "Selected area must zoom closely: "+zoom
     return scroll_until(root,"Body View",up=True)
 
+def body_fixture_frame(root,region,orientation):
+    """Get actual full viewport pixels and project known synthetic geometry.
+
+    In Reference selection the app uses its 178cm source template (no
+    measurement morph), exact auto-focus zoom, and the reported orientation.
+    Sample inside the visible GL viewport away from the overlaid callout.
+    """
+    assert_body_callouts(root,region,reference=True)
+    root=scroll_to_control(root,"Reset")
+    zoom_label=next(n.get("text","") for n in root.iter("node") if n.get("content-desc")=="Reset")
+    expected_zoom=300 if region in ("Chest","Back","Shoulders") else 330
+    assert zoom_label==f"{expected_zoom}%","Unexpected actual selected-region zoom: "+zoom_label
+    root=scroll_until(root,"Body View",up=True,attempts=12)
+    root,bounds=wait_body_model(root)
+    x1,y1,x2,y2=bounds
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    screen_width=int(re.findall(r"(\d+)x\d+",read_shell("wm size"))[-1])
+    model_height=max(y2-y1,round((540 if screen_width/density<350 else 585)*density))
+    aspect=(x2-x1)/model_height
+    scale=model_height/(2*max(.995,.40/aspect)/(expected_zoom/100))
+    pixels=animation_pixels(bounds)
+    width=x2-x1
+    def point(dx,dy):
+        return round(width/2+dx*scale*(1 if orientation=="Front" else -1)),round(model_height/2-dy*scale)
+    callout=visible_match(root,region+" selected measurement")
+    assert callout is not None,"Selected region callout not rendered"
+    cx1,cy1,cx2,cy2=map(int,re.findall(r"\d+",callout.get("bounds")))
+    def sample(dx,dy,radius=2):
+        x,y=point(dx,dy)
+        assert 3<=x<width-3 and 3<=y<y2-y1-3,"Synthetic color sample outside visible GL viewport"
+        assert x1+x+radius<cx1 or x1+x-radius>cx2 or y1+y+radius<cy1 or y1+y-radius>cy2, "Sample overlaps selected callout"
+        # Median 5x5 endpoint regions tolerate actual clay grain; the dense
+        # seam probe below instead checks every single foreground pixel.
+        offsets=[4*(yy*width+xx) for yy in range(y-radius,y+radius+1) for xx in range(x-radius,x+radius+1)]
+        return tuple(sorted(pixels[j+c] for j in offsets)[len(offsets)//2] for c in range(3))
+    def screen_point(dx,dy):
+        x,y=point(dx,dy);return x1+x,y1+y
+    return root,sample,screen_point,scale
+
+
+def rgb_distance(a,b):
+    return sum(abs(x-y) for x,y in zip(a,b))
+
+
+def assert_body_fixture_panel(root,region,orientation):
+    root,sample,screen_point,scale=body_fixture_frame(root,region,orientation)
+    _,_,col,neighbor=body_fixture.panel_for(region)
+    direction=1 if col==0 else -1
+    # Shared boundary is midway between neighboring subgroup centers. The
+    # positive vertical offset avoids the selected callout and its arrow.
+    dy=.060
+    neutral=sample(direction*.13,dy)
+    neighbor2=sample(direction*.15,dy)
+    assert min(neutral)>30 and max(neutral)-min(neutral)<=25, (region,orientation,"unselected region tinted",neutral)
+    assert rgb_distance(neutral,neighbor2)<=16,(region,orientation,"unselected area changed",neutral,neighbor2)
+    # Track every measured point across the true shared subgroup seam, which
+    # has zero legacy authored alpha in the synthetic V3 mesh. A gray gap,
+    # missing tint, or sharp subgroup break must fail.
+    path=[sample(dx,dy) for dx in (-.055,-.040,-.025,-.015,-.010,-.005,0,.005,.010,.015,.025,.040,.055)]
+    assert rgb_distance(path[0],path[-1])>=35,(region,orientation,"subgroups indistinguishable",path)
+    assert min(rgb_distance(c,neutral) for c in path)>=30,(region,orientation,"artificial neutral interior stripe",neutral,path)
+    dense=[sample(i/scale,dy,radius=0) for i in range(-round(.015*scale),round(.015*scale)+1)]
+    assert min(rgb_distance(c,neutral) for c in dense)>=30,(region,orientation,"actual gray pixel inside contiguous subgroup seam",neutral,dense)
+    assert max(rgb_distance(a,b) for a,b in zip(path,path[1:]))<=75,(region,orientation,"hard interior subgroup break",path)
+    # At the true selected/unselected union perimeter the last 0.0105 model
+    # units fade toward neutral. Interior seams above do not fade.
+    edge=sample(direction*(body_fixture.PANEL_WIDTH/2-.004),dy)
+    inner=sample(direction*(body_fixture.PANEL_WIDTH/2-.035),dy)
+    assert rgb_distance(edge,neutral)<.75*rgb_distance(inner,neutral),(region,orientation,"selected edge failed soft fade",edge,inner,neutral)
+    print("Synthetic selected region actual framebuffer",region,orientation,
+          "neutral",neutral,"subgroup endpoints",path[0],path[-1],
+          "smallest interior contrast",min(rgb_distance(c,neutral) for c in path),
+          "edge/interior contrast",rgb_distance(edge,neutral),rgb_distance(inner,neutral),flush=True)
+    shot("body-seam-"+region.lower().replace(" ","-")+"-"+orientation.lower()+"-dark",root)
+    return root,screen_point(direction*.13,dy),neighbor
+
+
+def assert_body_fixture_waist(root):
+    root,sample,_,_=body_fixture_frame(root,"Waist","Front")
+    # The specialized waist guide uses immutable source-space y=.05–.41,
+    # centered at .23 on this abstract plane. No anatomy/person data exists.
+    center=.23
+    upper=sample(.04,.31-center);lower=sample(.04,.15-center);oblique=sample(.14,.27-center)
+    neutral=sample(.16,.08-center)
+    assert min(neutral)>30 and max(neutral)-min(neutral)<=25,("waist exterior bleed",neutral)
+    assert upper[0]>upper[1]+10 and upper[0]>upper[2]+8,("upper rectus rose missing",upper)
+    assert lower[2]>lower[0]+10 and lower[2]>lower[1]+8,("lower rectus blue missing",lower)
+    assert oblique[0]>oblique[2]+15 and oblique[1]>oblique[2]+10,("oblique amber missing",oblique)
+    groove=[sample(.04,y-center) for y in (.205,.21,.215,.22,.225,.23,.235,.24,.245)]
+    assert min(rgb_distance(c,neutral) for c in groove)>=25,("waist interior gray gap",neutral,groove)
+    shot("body-seam-waist-front-dark",root)
+    return root
+
+
+def validate_private_region_gradients(root):
+    """Real Android shader/picking test using only synthetic private V3 geometry."""
+    root=import_synthetic_body_model(root,continuous=True)
+    root=scroll_until(root,"Reference form",up=True)
+    root=choose(root,"Reference form")
+    root,_=wait_body_model(root)
+    root=scroll_to_control(root,"Front");root=choose(root,"Front")
+    assert any(n.get("content-desc")=="Front" and n.get("selected")=="true" for n in root.iter("node"))
+    root=select_body_area(root,"Chest")
+    # Prove an actual tap on the adjacent neutral panel picks its own region;
+    # this is not a second accessible-dialog selection.
+    root,point,neighbor=assert_body_fixture_panel(root,"Chest","Front")
+    assert neighbor==12,"Synthetic chest touches Shoulders"
+    shell(f"input tap {point[0]} {point[1]}")
+    root,_=wait_body_model(wait_ui())
+    require(root,"Shoulders selected measurement")
+    root,_,_=assert_body_fixture_panel(root,"Shoulders","Front")
+    for region in ("Upper arm","Thigh","Calf"):
+        root=select_body_area(root,region)
+        root,_,_=assert_body_fixture_panel(root,region,"Front")
+    root=select_body_area(root,"Waist")
+    root=assert_body_fixture_waist(root)
+    # Native orientation controls genuinely rotate the imported geometry.
+    root=scroll_to_control(root,"Back");root=choose(root,"Back")
+    assert any(n.get("content-desc")=="Back" and n.get("selected")=="true" for n in root.iter("node"))
+    for region in ("Back","Shoulders","Upper arm","Thigh","Calf"):
+        root=select_body_area(root,region)
+        root,_,_=assert_body_fixture_panel(root,region,"Back")
+    root=scroll_to_control(root,"Reset");root=choose(root,"Reset")
+    root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
+    assert_body_callouts(root,reference=True)
+    print("Actual V3 private-model compatibility, selected adjacent seams, soft exterior, exact picking and front/rear colors passed.",flush=True)
+    return root
+
+
 def tap_demo_weight_point(root,index):
     """Tap a real plotted sample point on the 7-day scale chart.
 
@@ -2330,6 +2463,7 @@ def tour(root,theme,section="full"):
             assert visible_match(root,"88.0 cm") is not None,"Original waist tape missing after private import"
             back()
             print("Private FTAB picker, reference estimate, restart persistence and unchanged tape history passed.",flush=True)
+            root=validate_private_region_gradients(root)
             back()
     if contains_section("quick"):
         go("Home")
@@ -3405,6 +3539,10 @@ def expected_screenshots(suite,section):
             names.update(("home-empty-dark","measure-empty-dark","measure-empty-grid-dark","nutrition-real","sources-real"))
         if "body" in sections:
             names.update(("body-current-after-tape-dark","body-previous-dark","body-private-waist-legend-dark"))
+            names.update("body-seam-"+region+"-"+orientation+"-dark"
+                         for orientation,regions in (("front",("chest","shoulders","upper-arm","thigh","calf","waist")),
+                                                     ("back",("back","shoulders","upper-arm","thigh","calf")))
+                         for region in regions)
         if "home" in sections:
             names.update(("quick-small","quick-motion-dark"))
     if suite=="light" and "profile" in sections:

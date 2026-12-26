@@ -1242,6 +1242,7 @@ class BodyModelActivity : Activity(), DemoSession {
         private var subgroupBuffer:FloatBuffer?=null
         private var sculptTintBuffer:ByteBuffer?=null
         private var waistTintBuffer:ByteBuffer?=null
+        private var seamlessContour=false
         private var mesh: HumanBodyMesh.Mesh?=null
         var yaw=0f; var pitch=0f; var zoom=1f; var selected=-100f
         private val projection=FloatArray(16); private val model=FloatArray(16); private val mvp=FloatArray(16)
@@ -1288,11 +1289,12 @@ class BodyModelActivity : Activity(), DemoSession {
             clothingBuffer=fillBuffer(clothingBuffer,value.clothing)
             atlasColorBuffer=value.atlasColors?.let{fillBuffer(atlasColorBuffer,it)}
             subgroupBuffer=value.subgroups?.let{fillBuffer(subgroupBuffer,it)}
-            sculptTintBuffer=value.sculptTints?.let{rgba->
+            seamlessContour=value.seamlessTints!=null
+            sculptTintBuffer=(value.seamlessTints?:value.sculptTints)?.let{rgba->
                 val tint=sculptTintBuffer?.takeIf{it.capacity()>=rgba.size}?:ByteBuffer.allocateDirect(rgba.size)
                 tint.clear();tint.put(rgba);tint.flip();tint
             }
-            waistTintBuffer=value.waistTints?.let{rgba->
+            waistTintBuffer=(if(seamlessContour)null else value.waistTints)?.let{rgba->
                 val tint=waistTintBuffer?.takeIf{it.capacity()>=rgba.size}?:ByteBuffer.allocateDirect(rgba.size)
                 tint.clear();tint.put(rgba);tint.flip();tint
             }
@@ -1331,9 +1333,10 @@ class BodyModelActivity : Activity(), DemoSession {
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSelected"),selected)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uAtlas"),if(atlasColorBuffer!=null)1f else 0f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSculpt"),if(subgroupBuffer!=null)1f else 0f)
-            val waistContour=selected==HumanBodyMesh.Region.WAIST.ordinal.toFloat()&&waistTintBuffer!=null
+            val waistContour=!seamlessContour&&selected==HumanBodyMesh.Region.WAIST.ordinal.toFloat()&&waistTintBuffer!=null
             val activeTint=if(waistContour)waistTintBuffer else sculptTintBuffer
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uWaistContour"),if(waistContour)1f else 0f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSeamlessContour"),if(seamlessContour)1f else 0f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSmoothContour"),if(activeTint!=null)1f else 0f)
             GLES20.glUniform3f(GLES20.glGetUniformLocation(program,"uAccent"),Color.red(colors.accent)/255f,Color.green(colors.accent)/255f,Color.blue(colors.accent)/255f)
             val position=GLES20.glGetAttribLocation(program,"aPosition")
@@ -1433,6 +1436,7 @@ class BodyModelActivity : Activity(), DemoSession {
                 uniform float uSculpt;
                 uniform float uSmoothContour;
                 uniform float uWaistContour;
+                uniform float uSeamlessContour;
                 uniform float uSelected;
                 uniform vec3 uAccent;
                 float area(vec2 p,vec2 center,vec2 radii) {
@@ -1481,7 +1485,11 @@ class BodyModelActivity : Activity(), DemoSession {
                         shade=.145+.78*sculptKey+.14*sculptFill+.065*sculptSpec+.095*sculptRim;
                         shade*=1.0+.012*grain;
                         material=vec3(.72,.73,.76);
-                        if(uWaistContour>0.5){
+                        if(uSeamlessContour>0.5){
+                            // Mesh-space adjacent colors share full interior coverage.
+                            // Only the selected region exterior is feathered to neutral.
+                            if(abs(vRegion-uSelected)<0.25)material=mix(material,vSculptTint.rgb,.82*vSculptTint.a);
+                        }else if(uWaistContour>0.5){
                             // Adjacent triangles share the same reference vertex
                             // value. This avoids hard face-ID boundaries and the
                             // opaque rectangular fill of the previous waist.

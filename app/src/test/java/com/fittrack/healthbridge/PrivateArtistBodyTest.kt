@@ -9,7 +9,7 @@ import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 
 class PrivateArtistBodyTest {
-    private fun fixture(invalidRegion:Boolean=false, trailing:Boolean=false,version:Int=1,invalidGroup:Boolean=false):ByteArray {
+    private fun fixture(invalidRegion:Boolean=false, trailing:Boolean=false,version:Int=1,invalidGroup:Boolean=false,invalidDisplay:Boolean=false,emptyGuide:Boolean=false):ByteArray {
         val bytes=ByteArrayOutputStream()
         DataOutputStream(GZIPOutputStream(bytes)).use { out ->
             out.writeInt(PrivateArtistBody.MAGIC);out.writeInt(version)
@@ -37,6 +37,11 @@ class PrivateArtistBodyTest {
                 repeat(3){out.writeInt(27+it)};out.writeByte(10);out.writeByte(1)
             }
             if(version>=3)repeat(42){vertex->out.writeByte(if(vertex==27)0 else if(vertex==28)128 else 255)}
+            if(version>=4){
+                repeat(42){vertex->out.writeByte(186);out.writeByte(117);out.writeByte(122);out.writeByte(if(emptyGuide)0 else if(vertex in 9..11)255 else 0)}
+                repeat(14){out.writeByte(if(invalidDisplay&&it==0)2 else it)}
+                out.writeByte(9);out.writeByte(10)
+            }
             if(trailing)out.writeByte(7)
         }
         return bytes.toByteArray()
@@ -155,5 +160,41 @@ class PrivateArtistBodyTest {
         assertEquals(mesh.vertexCount*4,requireNotNull(mesh.waistTints).size)
         assertArrayEquals(mesh.waistTints!!,artist.build(HumanBodyMesh.Inputs(165f,mapOf("waist" to 78f))).waistTints!!)
     }
+    @Test fun versionFourPreservesGuideAndExplicitPickMapAndRejectsCorruption(){
+        val v3=read(fixture(version=3)).build(HumanBodyMesh.Inputs())
+        val model=read(fixture(version=4));assertEquals(4,model.formatVersion)
+        val mesh=model.build(HumanBodyMesh.Inputs())
+        assertArrayEquals(v3.vertices,mesh.vertices,0f)
+        assertArrayEquals(v3.subgroups!!,mesh.subgroups!!,0f)
+        val guide=requireNotNull(mesh.waistTints);assertEquals(186,guide[9*4].toInt() and 255)
+        val gradient=requireNotNull(mesh.seamlessTints);assertEquals(mesh.vertexCount*4,gradient.size)
+        assertArrayEquals(gradient,model.build(HumanBodyMesh.Inputs(165f,mapOf("waist" to 93f),referenceForm=true)).seamlessTints!!)
+        assertTrue(runCatching{read(fixture(version=4,invalidDisplay=true))}.isFailure)
+        assertTrue(runCatching{read(fixture(version=4,emptyGuide=true))}.isFailure)
+        assertTrue(runCatching{read(fixture(version=4,trailing=true))}.isFailure)
+        assertNull(read().build(HumanBodyMesh.Inputs()).seamlessTints)
+    }
+
+    @Test fun selectedSubgroupsBlendWithoutGrayGapAtSharedInteriorEdge(){
+        // Closed neighborhood around a selected 4x4 grid; outer shared edge is
+        // another region. The internal subgroup join is NOT a neutral boundary.
+        val size=7; val points=FloatArray(size*size*3)
+        for(y in 0 until size)for(x in 0 until size){val i=(y*size+x)*3;points[i]=x*.015f;points[i+1]=y*.015f}
+        val indices=ArrayList<Int>();val regions=ArrayList<Int>();val groups=ArrayList<Int>()
+        val chest=HumanBodyMesh.Region.CHEST.ordinal;val arm=HumanBodyMesh.Region.UPPER_ARM.ordinal
+        for(y in 0 until size-1)for(x in 0 until size-1){
+            val a=y*size+x;val b=a+1;val c=a+size;val d=c+1
+            indices.addAll(listOf(a,b,d,a,d,c));val r=if(x in 1..4&&y in 1..4)chest else arm
+            val g=if(r==chest&&x>=3)2 else 1;repeat(2){regions.add(r);groups.add(g)}
+        }
+        val t=PrivateMuscleGradientStyle.build(points,indices.toIntArray(),regions.toIntArray(),groups.toIntArray(),ByteArray(size*size*4))
+        fun selectedCorner(x:Int,y:Int):Int=indices.indices.first{indices[it]==y*size+x&&regions[it/3]==chest}
+        val seam=selectedCorner(3,3)*4;val edge=selectedCorner(1,3)*4;val inner=selectedCorner(2,3)*4
+        assertEquals(255,t[seam+3].toInt() and 255);assertEquals(0,t[edge+3].toInt() and 255);assertEquals(255,t[inner+3].toInt() and 255)
+        val red=t[seam].toInt() and 255;val blue=t[seam+2].toInt() and 255
+        assertTrue(red in 105..175);assertTrue(blue in 100..185)
+        assertArrayEquals(t,PrivateMuscleGradientStyle.build(points,indices.toIntArray(),regions.toIntArray(),groups.toIntArray(),ByteArray(size*size*4)))
+    }
+
 }
 

@@ -7,7 +7,7 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Offline user-imported FTAB sculpt (v1–v3; no bundled proprietary geometry). The application does not ship or fetch
+ * Offline user-imported FTAB sculpt (v1–v4; no bundled proprietary geometry). The application does not ship or fetch
  * the proprietary geometry. 3 templates (reference, sample-current, sample-previous)
  * share topology and source-face region/subgroup IDs. Measurements remain solely
  * in TapeHistory; these perimeters describe illustrative geometry, not body scans.
@@ -15,13 +15,16 @@ import kotlin.math.sqrt
 internal class PrivateArtistBody private constructor(
     private val templates:Array<Template>,private val triangles:IntArray,
     private val regionIds:IntArray,private val groups:IntArray,internal val formatVersion:Int,
-    private val contourCoverage:ByteArray?
+    private val contourCoverage:ByteArray?,
+    private val suppliedWaistGuide:ByteArray?=null,
+    private val suppliedDisplayRegions:IntArray?=null
 ) {
     private data class Template(val baseline:FloatArray,val points:FloatArray,val normals:FloatArray)
 
     companion object {
         const val MAGIC=0x46544142
-        const val FORMAT_VERSION=3
+        const val FORMAT_VERSION=4
+        const val COVERAGE_FORMAT_VERSION=3
         const val CONTOUR_FORMAT_VERSION=2
         const val LEGACY_FORMAT_VERSION=1
         const val BASE_HEIGHT_CM=178f
@@ -108,12 +111,23 @@ internal class PrivateArtistBody private constructor(
                 // v3 appends authored mesh-space contour coverage. Preserve the
                 // original positions, indexed topology, region and muscle IDs;
                 // one unsigned byte per source vertex cannot expand the mesh.
-                val coverage=if(version>=FORMAT_VERSION)ByteArray(count).also{
+                val coverage=if(version>=COVERAGE_FORMAT_VERSION)ByteArray(count).also{
                     input.readFully(it);require(it.any{value->value.toInt()!=0}){"Empty contour coverage"}
                 }else null
+                // v4 retains the original indexed waist guide and existing display-region pick map
+                // across privately sculpted template geometry. Source topology/groups remain intact.
+                val guide=if(version>=FORMAT_VERSION)ByteArray(count*4).also{input.readFully(it);require(it.indices.any{i->i%4==3&&(it[i].toInt() and 255)>0}){"Empty waist guide"}}else null
+                val display=if(version>=FORMAT_VERSION)IntArray(faces){face->
+                    input.readUnsignedByte().also{r->
+                        val original=regionIds[face]; val hip=HumanBodyMesh.Region.HIP.ordinal;val waist=HumanBodyMesh.Region.WAIST.ordinal
+                        require(r==original||(original==hip&&groups[face]==1&&r==waist&&guide!=null&&
+                            (0..2).sumOf{k->guide[tris[face*3+k]*4+3].toInt() and 255}>=3*135)){"Invalid display region"}
+                    }
+                }else null
+                require(display==null||display.toSet()==HumanBodyMesh.Region.values().indices.toSet()){"Incomplete display regions"}
                 require(input.read()==-1){"Unexpected model contents"}
                 require(regionIds.toSet()==HumanBodyMesh.Region.values().indices.toSet()){"Incomplete mesh regions"}
-                return PrivateArtistBody(templates,tris,regionIds,groups,version,coverage)
+                return PrivateArtistBody(templates,tris,regionIds,groups,version,coverage,guide,display)
             }
         }
         private fun length(x:Float,y:Float,z:Float)=sqrt(x*x+y*y+z*z)
@@ -130,13 +144,13 @@ internal class PrivateArtistBody private constructor(
     // Keep the existing user-owned sculpt and all its vertex/triangle data.
     // Continuous tint depends on the immutable reference coordinates, not
     // screen position or the currently fitted body shape.
-    private val waistGuide by lazy { PrivateWaistSurfaceStyle.indexed(templates[0].points) }
+    private val waistGuide by lazy { suppliedWaistGuide ?: PrivateWaistSurfaceStyle.indexed(templates[0].points) }
     private val waistTints by lazy { PrivateWaistSurfaceStyle.expanded(waistGuide,triangles) }
     private val displayRegions by lazy {
         // The inferior rectus guide extends across a small anterior-hip edge
         // of the old region partition. Align picking and other region tint
         // with the visible educational waist surface without touching geometry.
-        regionIds.copyOf().apply {
+        suppliedDisplayRegions ?: regionIds.copyOf().apply {
             val hip=HumanBodyMesh.Region.HIP.ordinal
             val waist=HumanBodyMesh.Region.WAIST.ordinal
             for(face in indices){
@@ -155,6 +169,10 @@ internal class PrivateArtistBody private constructor(
      * The shader still gates tint by exact face region; no color leaks outside
      * a selected muscle region. Cache across measurement morphs.
      */
+    private val seamlessTints:ByteArray? by lazy {
+        if(formatVersion<CONTOUR_FORMAT_VERSION)null else PrivateMuscleGradientStyle.build(templates[0].points,triangles,displayRegions,groups,waistGuide)
+    }
+
     private val contourTints:ByteArray? by lazy {
         if(formatVersion<CONTOUR_FORMAT_VERSION)null else {
             val count=templates[0].points.size/3
@@ -237,7 +255,7 @@ internal class PrivateArtistBody private constructor(
         }
         // The approved educational sculpt uses its original simplified groin
         // surface; the built-in fallback keeps its own existing trunks.
-        return HumanBodyMesh.Mesh(out,FloatArray(triangles.size),subgroups=subgroup,sculptTints=contourTints,waistTints=waistTints)
+        return HumanBodyMesh.Mesh(out,FloatArray(triangles.size),subgroups=subgroup,sculptTints=contourTints,waistTints=waistTints,seamlessTints=seamlessTints)
     }
 
     private fun fitLocal(base:FloatArray,factors:FloatArray):FloatArray{
