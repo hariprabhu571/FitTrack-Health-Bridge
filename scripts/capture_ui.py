@@ -102,7 +102,7 @@ def wait_ui():
         shell("am start -W -n "+PACKAGE+"/.MainActivity")
     print(shell("dumpsys window | grep mCurrentFocus || true"), flush=True)
     print(shell("logcat -d -t 300 AndroidRuntime:E '*:S'"), flush=True)
-    raise AssertionError("FitTrack did not reach foreground")
+    raise AssertionError("FitTrack is foreground but no stable accessibility hierarchy was obtained" if focused() else "FitTrack did not reach foreground")
 
 def visible_match(root,text,size=None):
     """Find a semantic match with actual positive on-screen accessibility bounds.
@@ -1067,7 +1067,18 @@ def assert_workout_calendar(root,recorded="45",source="Sample data"):
     assert len(days)==7,"Expected one compact accessible tile for each of seven dates"
     boxes=[tuple(map(int,re.findall(r"\d+",n.get("bounds")))) for n in days]
     assert all(len(b)==4 and b[2]-b[0]>30 and b[3]-b[1]>30 for b in boxes),boxes
-    assert max(b[1] for b in boxes)-min(b[1] for b in boxes)<=2,"Week tiles not aligned in one row"
+    # Keep exact alignment: all tile outer bounds must share both edges,
+    # and seven adjacent columns must be ordered without overlap.
+    columns=sorted(boxes,key=lambda b:b[0])
+    aligned=max(b[1] for b in boxes)-min(b[1] for b in boxes)<=2 and max(b[3] for b in boxes)-min(b[3] for b in boxes)<=2
+    distinct_columns=all(left[2]<=right[0] for left,right in zip(columns,columns[1:]))
+    if not aligned or not distinct_columns:
+        # Capture actual hierarchy and pixels even when the first assertion
+        # fails, so a layout defect can be diagnosed from both themes.
+        stem="workout-calendar-alignment-failure"
+        with open(OUT/(stem+".png"),"wb") as f:adb("exec-out","screencap","-p",stdout=f)
+        ET.ElementTree(root).write(OUT/(stem+".xml"),encoding="utf-8",xml_declaration=True)
+    assert aligned and distinct_columns,"Week tiles not aligned in one row: "+str([(n.get("content-desc"),b) for n,b in zip(days,boxes)])
     density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
     assert max(b[3]-b[1] for b in boxes)<=round(56*density)+2,"Calendar tiles not compact"
     # Actual visible union of the header and week row must be compact, even
@@ -1252,7 +1263,7 @@ def workout_session_flow(root,theme):
         airplane_mode(True)
         root=workout_seed_routines(root,theme,evidence=True)
         root=choose(root,"Start workout")
-        require(root,"Completed sets: 0 of 5")
+        root=scroll_until(root,"Completed sets: 0 of 5",up=True,attempts=12);require(root,"Completed sets: 0 of 5")
         assert visible_match(root,"Up next · Rowing Machine") is not None,"Upcoming exercise must be near the top"
         next_label=exact_control(root,"Up next · Rowing Machine")
         guide=visible_match(root,"Exercise animation · barbell-bench-press")
@@ -1268,18 +1279,18 @@ def workout_session_flow(root,theme):
         # Modify only this draft's set list. Added/unlogged removal changes the
         # denominator, and the last remaining set is protected.
         root=assert_delete_set_adjacent(root,1)
-        root=choose(root,"+ Add set");require(root,"Completed sets: 0 of 6")
-        root=workout_delete_set(root,3,logged=False);require(root,"Completed sets: 0 of 5")
-        root=workout_delete_set(root,2,logged=False);require(root,"Completed sets: 0 of 4")
+        root=choose(root,"+ Add set");root=scroll_until(root,"Completed sets: 0 of 6",up=True,attempts=12);require(root,"Completed sets: 0 of 6")
+        root=workout_delete_set(root,3,logged=False);root=scroll_until(root,"Completed sets: 0 of 5",up=True,attempts=12);require(root,"Completed sets: 0 of 5")
+        root=workout_delete_set(root,2,logged=False);root=scroll_until(root,"Completed sets: 0 of 4",up=True,attempts=12);require(root,"Completed sets: 0 of 4")
         root=scroll_to_control(root,"Log set 1")
         last=[n for n in root.iter("node") if n.get("content-desc")=="Delete set 1"]
         assert not any(n.get("enabled")!="false" and n.get("clickable")=="true" for n in last),"Last remaining set can be deleted"
-        root=choose(root,"+ Add set");require(root,"Completed sets: 0 of 5")
+        root=choose(root,"+ Add set");root=scroll_until(root,"Completed sets: 0 of 5",up=True,attempts=12);require(root,"Completed sets: 0 of 5")
         root,bench_after_set_edits=workout_elapsed(root)
         assert bench_after_set_edits>=bench_before_set,"Adding/deleting unlogged sets reset the exercise timer"
         bench_before_set=bench_after_set_edits
         root=workout_record_set(root,[("Weight (kg)","45"),("Reps","10")])
-        require(root,"Completed sets: 1 of 5")
+        root=scroll_until(root,"Completed sets: 1 of 5",up=True,attempts=12);require(root,"Completed sets: 1 of 5")
         root,bench_after_set=workout_elapsed(root)
         assert bench_after_set>=bench_before_set,"Logging a set reset its exercise elapsed time"
         root=scroll_until(root,"45 kg · 10 reps")
@@ -1303,7 +1314,7 @@ def workout_session_flow(root,theme):
         root,elapsed_after_zoom=workout_elapsed(root)
         root,rest_after_zoom,running,_=workout_rest(root)
         assert running and rest_after_zoom>rest_before_zoom and elapsed_after_zoom>elapsed_before_zoom,"Full-screen guide interrupted the actual exercise/rest clocks"
-        require(root,"Completed sets: 1 of 5")
+        root=scroll_until(root,"Completed sets: 1 of 5",up=True,attempts=12);require(root,"Completed sets: 1 of 5")
         root=assert_logged_workout_set(root,1,"45 kg · 10 reps")
         root,bench_rest_stopped=toggle_workout_rest(root,start=False)
         root,bench_at_rest_stop=workout_elapsed(root)
@@ -1329,7 +1340,7 @@ def workout_session_flow(root,theme):
         root,rower_rest_start,running,_=workout_rest(root)
         assert rower_rest_start==0 and not running,"Next exercise inherited the previous rest stopwatch"
         root=workout_record_set(root,[("Distance (km)","0.5"),("Duration (s)","90")])
-        require(root,"Completed sets: 2 of 5")
+        root=scroll_until(root,"Completed sets: 2 of 5",up=True,attempts=12);require(root,"Completed sets: 2 of 5")
         root,rower_after_set=workout_elapsed(root)
         assert rower_after_set>=rower_start,"Logging cardio reset its exercise elapsed timer"
         root,rower_rest_after_set,running,_=workout_rest(root)
@@ -1426,10 +1437,10 @@ def workout_persistence_flow(root,theme,reuse_fixture=False):
             root=workout_seed_routines(root,theme)
             root=choose(root,"Start workout")
             root=workout_record_set(root,[("Weight (kg)","45"),("Reps","10")])
-            require(root,"Completed sets: 1 of 5")
+            root=scroll_until(root,"Completed sets: 1 of 5",up=True,attempts=12);require(root,"Completed sets: 1 of 5")
             root=choose(root,"Next exercise")
             root=workout_record_set(root,[("Distance (km)","0.5"),("Duration (s)","90")])
-            require(root,"Completed sets: 2 of 5")
+            root=scroll_until(root,"Completed sets: 2 of 5",up=True,attempts=12);require(root,"Completed sets: 2 of 5")
             root=workout_finish(root,"12.5")
             require(root,"COMPLETED WORKOUT")
             root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
@@ -1444,18 +1455,18 @@ def workout_persistence_flow(root,theme,reuse_fixture=False):
         require(root,"Previous: 45 kg · 10 reps")
         shot("workout-planner-previous-"+theme,root)
         root=workout_record_set(root,[("Weight (kg)","47.5"),("Reps","8")])
-        require(root,"Completed sets: 1 of 5")
-        root=choose(root,"+ Add set");require(root,"Completed sets: 1 of 6")
+        root=scroll_until(root,"Completed sets: 1 of 5",up=True,attempts=12);require(root,"Completed sets: 1 of 5")
+        root=choose(root,"+ Add set");root=scroll_until(root,"Completed sets: 1 of 6",up=True,attempts=12);require(root,"Completed sets: 1 of 6")
         root=workout_record_set(root,[("Weight (kg)","50"),("Reps","6")],number=2)
-        require(root,"Completed sets: 2 of 6")
+        root=scroll_until(root,"Completed sets: 2 of 6",up=True,attempts=12);require(root,"Completed sets: 2 of 6")
         root=assert_delete_set_adjacent(root,1,logged=True)
         # Cancelling a destructive recorded-set dialog preserves both entries.
         root=workout_delete_set(root,1,logged=True,confirm=False)
-        require(root,"Completed sets: 2 of 6")
+        root=scroll_until(root,"Completed sets: 2 of 6",up=True,attempts=12);require(root,"Completed sets: 2 of 6")
         root=assert_logged_workout_set(root,1,"47.5 kg · 8 reps")
         root=assert_logged_workout_set(root,2,"50 kg · 6 reps")
         root=workout_delete_set(root,1,logged=True)
-        require(root,"Completed sets: 1 of 5")
+        root=scroll_until(root,"Completed sets: 1 of 5",up=True,attempts=12);require(root,"Completed sets: 1 of 5")
         # The old Set 2 is now the actual Set 1; the removed recorded entry
         # cannot leak into the subsequent completed history.
         root=assert_logged_workout_set(root,1,"50 kg · 6 reps")
@@ -1579,7 +1590,7 @@ def wait_body_model(root):
 
 BODY_AREAS=("Neck","Shoulders","Chest","Waist","Hip","Back","Upper arm","Forearm","Wrist","Hand","Thigh","Calf","Foot")
 REFERENCE_DIMENSIONS={"Neck":"37.1","Shoulders":"111.3","Chest":"95.5","Waist":"81.7","Hip":"92.7","Back":"42.8","Upper arm":"31.7","Forearm":"28.8","Wrist":"17.1","Hand":"19.4","Thigh":"54.7","Calf":"35.8","Foot":"27.1"}
-REFERENCE_ONLY_DIMENSIONS={"Shoulders":("Shoulder circumference","Reference estimate"),"Back":("Back width (interscye)","Reference width"),"Forearm":("Forearm circumference (flexed)","Reference · flexed"),"Hand":("Hand length","Reference length"),"Foot":("Foot length","Reference length")}
+REFERENCE_ONLY_DIMENSIONS={"Shoulders":("Shoulder circumference","Reference estimate"),"Back":("Back width (interscye)","Reference width"),"Forearm":("Forearm circumference (flexed)","Reference estimate · flexed"),"Hand":("Hand length","Reference length"),"Foot":("Foot length","Reference length")}
 TAPE_AREAS={"Neck","Chest","Waist","Hip","Upper arm","Wrist","Thigh","Calf"}
 
 def select_body_area(root,area):

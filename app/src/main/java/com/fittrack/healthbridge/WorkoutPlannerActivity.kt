@@ -54,8 +54,8 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private var zoomGuide:AnimatedImageDrawable?=null
     private var zoomDialog:android.app.Dialog?=null
     private var guideWanted=false
-    private var elapsedText:TextView?=null
-    private var timerText:TextView?=null
+    private var elapsedText:ClockValueView?=null
+    private var timerText:ClockValueView?=null
     private var page="home"
     private var selectedRoutineId=""
     private var editingId=""
@@ -75,8 +75,9 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         override fun run(){
             if(!resumed||page!="active")return
             store.draft()?.let{d->
-                elapsedText?.text=exerciseClockText(d)
-                timerText?.text=restClockText(d)
+                val now=System.currentTimeMillis()
+                elapsedText?.updateValue(exerciseClockText(d,now))
+                timerText?.updateValue(restClockText(d,now))
             }
             timerHandler.postDelayed(this,500)
         }
@@ -432,7 +433,8 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             },LinearLayout.LayoutParams(-2,-2))
             addView(calendarHeader)
             val days=(6 downTo 0).map{today.minusDays(it.toLong())}
-            val week=row()
+            // Align tile tops, and let the tallest measured tile set the shared row height.
+            val week=row().apply{gravity=Gravity.TOP}
             days.forEachIndexed{index,date->
                 val (value,source)=existingDay(date)
                 val recorded=value!=null&&value>0
@@ -441,11 +443,11 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
                     setPadding(dp(1),dp(2),dp(1),dp(2));minimumHeight=dp(48)
                     addView(label(date.format(DateTimeFormatter.ofPattern("EEE",Locale.US)),10.5f,true).apply{maxLines=1})
                     addView(label(date.dayOfMonth.toString(),13f,bold=true))
-                    addView(label(if(recorded)"✓" else if(value==null)"—" else "0",if(recorded)16.5f else 13f,bold=true).apply{setTextColor(if(recorded)palette.success else palette.secondaryText)})
+                    addView(label(if(recorded)"✓" else if(value==null)"—" else "0",16.5f,bold=true).apply{setTextColor(if(recorded)palette.success else palette.secondaryText)})
                     contentDescription=date.format(dateFormat)+": "+(value?.let{minutesText(it)+" · "+source}?:"No record")
                     isFocusable=true;isClickable=true;setOnClickListener{toast(contentDescription.toString())}
                 }
-                week.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{if(index<days.lastIndex)marginEnd=dp(3)})
+                week.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{if(index<days.lastIndex)marginEnd=dp(3)})
             }
             add(this,week,2)
         },12)
@@ -646,6 +648,38 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         val draft=WorkoutDomain.Draft(WorkoutDomain.uuid(),r,System.currentTimeMillis(),Demo.today(this))
         saved(store.saveDraft(draft)){activeMove=0;page="active";show()}
     }
+    /** Draw clock digits without mutating a TextView or generating window-content
+     * accessibility events every second. The containing node exposes the real
+     * current clock value when accessibility requests it. */
+    private inner class ClockValueView(initial:String):View(this@WorkoutPlannerActivity){
+        private var value=initial
+        private val baseSize=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,24f,resources.displayMetrics)
+        private val ink=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+            typeface=FitTrackUi.sans(this@WorkoutPlannerActivity,true)
+            textAlign=android.graphics.Paint.Align.CENTER;textSize=baseSize;color=palette.text
+        }
+        init{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        fun updateValue(next:String){
+            if(next==value)return
+            value=next;invalidate()
+        }
+        override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+            ink.textSize=baseSize
+            val fm=ink.fontMetrics
+            val wantedWidth=kotlin.math.ceil(ink.measureText("00:00")).toInt()+dp(2)
+            val wantedHeight=kotlin.math.ceil(fm.descent-fm.ascent).toInt()+dp(2)
+            setMeasuredDimension(resolveSize(wantedWidth,widthMeasureSpec),resolveSize(wantedHeight,heightMeasureSpec))
+        }
+        override fun onDraw(canvas:android.graphics.Canvas){
+            super.onDraw(canvas)
+            ink.textSize=baseSize
+            val available=(width-dp(2)).coerceAtLeast(1).toFloat()
+            val actualWidth=ink.measureText(value)
+            if(actualWidth>available)ink.textSize*=available/actualWidth
+            val fm=ink.fontMetrics
+            canvas.drawText(value,width/2f,height/2f-(fm.ascent+fm.descent)/2f,ink)
+        }
+    }
     private fun exerciseClockText(d:WorkoutDomain.Draft,now:Long=System.currentTimeMillis())=
         clock((d.exerciseTiming.elapsed(d.exerciseTiming.activeIndex,now)/1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     private fun restClockText(d:WorkoutDomain.Draft,now:Long=System.currentTimeMillis())=
@@ -706,7 +740,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         val move=d.plan.moves[activeMove];val body=col()
         val summary=card(true)
         val line=row()
-        elapsedText=label(exerciseClockText(d),24f,bold=true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        elapsedText=ClockValueView(exerciseClockText(d))
         line.addView(object:LinearLayout(this){
             override fun onInitializeAccessibilityNodeInfo(info:android.view.accessibility.AccessibilityNodeInfo){
                 super.onInitializeAccessibilityNodeInfo(info)
@@ -719,7 +753,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             add(this,elapsedText!!,4)
             add(this,label("Includes rest",11f,true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},3)
         },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(7)})
-        timerText=label(restClockText(d),24f,bold=true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        timerText=ClockValueView(restClockText(d))
         line.addView(object:LinearLayout(this){
             override fun onInitializeAccessibilityNodeInfo(info:android.view.accessibility.AccessibilityNodeInfo){
                 super.onInitializeAccessibilityNodeInfo(info)
