@@ -302,11 +302,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             touch "$RUNNER_TEMP/fittrack-signed-check-started"
-            case "${{ matrix.section }}" in
-              workout-library|workout-session|workout-persistence)
-                python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.suite }}" --mode "legacy-${{ matrix.section }}" --allow-published-media ;;
-              *) python3 scripts/capture_ui.py --suite "${{ matrix.suite }}" --section "${{ matrix.section }}" ;;
-            esac
+            case "${{ matrix.section }}" in workout-library|workout-session|workout-persistence) python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.suite }}" --mode "legacy-${{ matrix.section }}" --allow-published-media ;; *) python3 scripts/capture_ui.py --suite "${{ matrix.suite }}" --section "${{ matrix.section }}" ;; esac
       - name: Do not retry an actual app/test failure
         if: steps.warm-ui.outcome == 'failure'
         run: |
@@ -327,11 +323,7 @@ jobs:
           force-avd-creation: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            case "${{ matrix.section }}" in
-              workout-library|workout-session|workout-persistence)
-                python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.suite }}" --mode "legacy-${{ matrix.section }}" --allow-published-media ;;
-              *) python3 scripts/capture_ui.py --suite "${{ matrix.suite }}" --section "${{ matrix.section }}" ;;
-            esac
+            case "${{ matrix.section }}" in workout-library|workout-session|workout-persistence) python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.suite }}" --mode "legacy-${{ matrix.section }}" --allow-published-media ;; *) python3 scripts/capture_ui.py --suite "${{ matrix.suite }}" --section "${{ matrix.section }}" ;; esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -388,9 +380,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            published=""
-            if [ "${{ matrix.mode }}" = "published" ]; then published="--allow-published-media"; fi
-            python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.theme }}" --mode "${{ matrix.mode }}" --configured $published
+            python3 scripts/capture_cloud_media_ui.py --theme "${{ matrix.theme }}" --mode "${{ matrix.mode }}" --configured ${{ matrix.mode == 'published' && '--allow-published-media' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -119,7 +119,7 @@ internal object FitTrackCloudSettings {
                 if(status.conflicts>0)add(text("Conflicting records are held rather than overwritten. Local records are preserved.",12.5f,true),6)
                 if(status.lastError!=null)add(text("A recent cloud sync needs attention. Try again when connected to the internet.",12.5f,true),6)
             }
-            message=text("",13f,true);add(requireNotNull(message),8);info(note)
+            message=text("",13f,true).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE};add(requireNotNull(message),8);info(note)
             if(status==null){
                 add(button("Retry",true){load()},10)
             }else if(status.enabled&&status.connected){
@@ -144,10 +144,10 @@ internal object FitTrackCloudSettings {
                 add(email,8);add(password,7)
                 fun valid():Boolean{
                     if(!android.util.Patterns.EMAIL_ADDRESS.matcher(email.text.toString().trim()).matches()){
-                        email.error="Enter a valid email address";email.requestFocus();return false
+                        email.error="Enter a valid email address";info("Enter a valid email address");email.requestFocus();return false
                     }
                     if(password.text.isNullOrEmpty()){
-                        password.error="Enter your password";password.requestFocus();return false
+                        password.error="Enter your password";info("Enter your password");password.requestFocus();return false
                     }
                     return true
                 }
@@ -172,7 +172,7 @@ internal object FitTrackCloudSettings {
                 },10)
                 if(!status.bound)add(button("Create FitTrack account"){
                     if(!valid())return@button
-                    if(password.text.length<8){password.error="Use at least 8 characters";password.requestFocus();return@button}
+                    if(password.text.length<8){password.error="Use at least 8 characters";info("Use at least 8 characters");password.requestFocus();return@button}
                     val address=email.text.toString().trim()
                     val secret=password.text.toString()
                     password.text.clear()
