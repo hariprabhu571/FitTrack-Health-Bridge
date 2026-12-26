@@ -6,8 +6,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: fittrack-android-validation-${{ github.ref }}
-  cancel-in-progress: true
+  # New approved builds can validate alongside prior builds; prevent cancellation
+  # of an in-flight signed candidate on main. Actual runner quota still applies.
+  group: fittrack-android-validation-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   test-and-build:
@@ -29,6 +31,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fittrack-workout-source
+          key: workout-source-02e4fd1a-v1-${{ hashFiles('scripts/workout_media_manifest.json') }}
       - name: Restore release signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.FITTRACK_KEYSTORE_BASE64 }}
@@ -43,6 +49,7 @@ jobs:
           test -s "$RUNNER_TEMP/fittrack-release.jks"
       - name: Unit tests and APK builds
         env:
+          FITTRACK_EXERCISE_CACHE_ROOT: ${{ runner.temp }}/fittrack-workout-source
           FITTRACK_KEYSTORE_PATH: ${{ runner.temp }}/fittrack-release.jks
           FITTRACK_KEYSTORE_PASSWORD: ${{ secrets.FITTRACK_KEYSTORE_PASSWORD }}
           FITTRACK_KEY_ALIAS: ${{ secrets.FITTRACK_KEY_ALIAS }}
@@ -67,6 +74,8 @@ jobs:
           assert expected > 0 and count >= expected and not failed and not skipped, (expected, count, failed, skipped)
           print(f"Release variant ran {count} tests; required {expected}; failures={failed}; skipped={skipped}")
           PYTEST
+      - name: Verify complete offline workout catalog in release APK
+        run: python3 scripts/verify_workout_apk.py app/build/outputs/apk/release/app-release.apk
       # Pinned signed build 49 is the compatibility baseline until its artifact expires.
       # Rotate this reference only to a verified release and update the checksum together.
       - uses: actions/download-artifact@v4
@@ -194,10 +203,10 @@ jobs:
     timeout-minutes: 18
     strategy:
       fail-fast: false
-      max-parallel: 17
+      max-parallel: 19
       matrix:
         suite: [dark, light]
-        section: [measure, body, quick, habits, analytics, profile, sync, home]
+        section: [measure, body, quick, habits, analytics, profile, sync, home, workout]
         include:
           - suite: upgrade-history
             section: full

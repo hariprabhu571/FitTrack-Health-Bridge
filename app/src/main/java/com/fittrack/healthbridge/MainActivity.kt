@@ -72,6 +72,15 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun cancelInlineMeasure() { inlineScaleSessionController?.cancel() }
     private fun leaveInlineMeasure() { inlineScaleSessionController?.cancel(notify = false) }
     private val permissionLauncher = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { refresh() }
+    private val workoutPlannerLauncher=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){
+        if(::content.isInitialized&&screen=="Log Workout")render()
+    }
+    private fun openWorkoutPlanner(sessionId:String?=null){
+        if(inlineMeasureActive)cancelInlineMeasure()
+        workoutPlannerLauncher.launch(Intent(this,WorkoutPlannerActivity::class.java).apply{
+            sessionId?.let{putExtra(WorkoutPlannerActivity.EXTRA_SESSION,it)}
+        })
+    }
     private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if(demoSession)return@registerForActivityResult
         if (uri != null) runCatching { contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(backup().toString(2)) } ?: error("Cannot open file") }.onSuccess { toast("Backup exported") }.onFailure { toast("Export failed") }
@@ -94,7 +103,8 @@ class MainActivity : ComponentActivity(), DemoSession {
             require(json.getInt("schema")==1)
             val incoming=json.getJSONObject("hb411_history").optString("records","").lineSequence().filter{it.isNotBlank()}.toList()
             require(incoming.all{ScaleHistory.parse(it).singleOrNull()?.metrics?.get("Weight")?.let{w->w>0}==true})
-            val manual=org.json.JSONArray(json.getJSONObject("fittrack_local_v3").optString("logs","[]"))
+            val incomingLocal=json.getJSONObject("fittrack_local_v3")
+            val manual=org.json.JSONArray(incomingLocal.optString("logs","[]"))
             val logs=(0 until manual.length()).map{i->
                 val item=manual.getJSONObject(i)
                 java.util.UUID.fromString(item.getString("id"))
@@ -104,8 +114,19 @@ class MainActivity : ComponentActivity(), DemoSession {
                 require(values.length()>0 && values.keys().asSequence().all{k->values.getDouble(k).let{it.isFinite() && it>=0}})
                 item
             }
+            val importedSessions=WorkoutDomain.objects(org.json.JSONArray(incomingLocal.optString(WorkoutStore.SESSIONS,"[]"))).map(WorkoutDomain.Session::from)
+            val importedRoutines=WorkoutDomain.objects(org.json.JSONArray(incomingLocal.optString(WorkoutStore.ROUTINES,"[]"))).map(WorkoutDomain.Routine::from)
+            require(importedSessions.map{it.id}.distinct().size==importedSessions.size && importedRoutines.map{it.id}.distinct().size==importedRoutines.size)
+            require(importedSessions.all{session->
+                val matching=logs.filter{it.getString("id")==session.id}
+                matching.size==1 && matching.single().getString("kind")=="exercise" &&
+                matching.single().getString("title")==session.plan.name &&
+                matching.single().getString("date")==session.date.toString() &&
+                matching.single().getLong("timestamp")==session.timestamp &&
+                matching.single().getJSONObject("values").getDouble("exerciseMinutes")==session.minutes
+            })
             AlertDialog.Builder(this).setTitle("Restore missing records?")
-                .setMessage("Check "+incoming.size+" scale records and "+logs.size+" manual entries. Existing records win. Settings, photos, habits and sync data stay unchanged.")
+                .setMessage("Check "+incoming.size+" scale records and "+logs.size+" manual entries, including "+importedSessions.size+" planner sessions and "+importedRoutines.size+" routines. Existing records win. Settings, photos, habits and sync data stay unchanged.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Merge"){_,_->
                     runCatching{
                         val scale=getSharedPreferences("hb411_history",MODE_PRIVATE)
@@ -118,7 +139,16 @@ class MainActivity : ComponentActivity(), DemoSession {
                         val additions=logs.filter{ids.add(it.getString("id"))}
                         additions.forEach{current.put(it)}
                         if(extra.isNotEmpty())scale.edit().putString("records",(extra+saved).joinToString("\n")).apply()
-                        if(additions.isNotEmpty())local.edit().putString("logs",current.toString()).apply()
+                        val sessions=org.json.JSONArray(local.getString(WorkoutStore.SESSIONS,"[]"))
+                        val routines=org.json.JSONArray(local.getString(WorkoutStore.ROUTINES,"[]"))
+                        val sessionIds=WorkoutDomain.objects(sessions).map{it.getString("id")}.toMutableSet()
+                        val routineIds=WorkoutDomain.objects(routines).map{it.getString("id")}.toMutableSet()
+                        val addedLogIds=additions.map{it.getString("id")}.toSet()
+                        importedSessions.filter{it.id in addedLogIds&&sessionIds.add(it.id)}.forEach{sessions.put(it.toJson())}
+                        importedRoutines.filter{routineIds.add(it.id)}.forEach{routines.put(it.toJson())}
+                        // Preserve existing records; complete snapshot and summary are restored together.
+                        check(local.edit().putString("logs",current.toString()).putString(WorkoutStore.SESSIONS,sessions.toString())
+                            .putString(WorkoutStore.ROUTINES,routines.toString()).commit())
                         toast("Added "+extra.size+" scale and "+additions.size+" manual records");render()
                     }.onFailure{toast("Could not merge records")}
                 }.show().also{FitScreen.tint(this,it)}
@@ -5951,7 +5981,10 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun s24Workout(){
         val today=Demo.today(this@MainActivity)
         if(day>today)day=today
-        s24PageTitle("Workout",null,size=30f)
+        s24PageTitle("Workout",null,size=30f,extra=nutritionAction("Planner"){openWorkoutPlanner()}.apply{
+            contentDescription="Workout planner";minimumHeight=dp(48)
+            setPadding(dp(10),dp(5),dp(10),dp(5))
+        })
         val tabs=row().apply{background=FitTrackUi.round(this@MainActivity,palette.surface,10,palette.divider);setPadding(dp(3),dp(3),dp(3),dp(3))}
         listOf("Daily","Monthly").forEachIndexed{i,title->
             tabs.addView(nutritionAction(title){workoutPeriod=i;render()}.apply{
@@ -6541,6 +6574,10 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun manualRecordDetail(log:LocalLog){
         val original=data.logs().singleOrNull{it.id==log.id}?:run{toast("Record is no longer available");return}
+        if(original.kind=="exercise"){
+            val linked=runCatching{WorkoutStore(this).session(original.id)}.getOrNull()
+            if(linked!=null){openWorkoutPlanner(original.id);return}
+        }
         val fields=ManualLogEdit.fields(original.kind)
         if(fields.isEmpty())return
         val title=when(original.kind){"food"->"Edit meal";"water"->"Edit water";"sleep"->"Edit sleep";"exercise"->"Edit workout";else->"Edit manual weight"}

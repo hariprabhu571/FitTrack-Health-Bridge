@@ -1,5 +1,22 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
-android {
+// The pinned, attributed exercise catalog is packaged in every APK; no runtime download.
+val workoutAssetDir = layout.buildDirectory.dir("generated/workoutAssets")
+val workoutSource = providers.environmentVariable("FITTRACK_EXERCISE_CHECKOUT")
+val workoutCache = providers.environmentVariable("FITTRACK_EXERCISE_CACHE_ROOT")
+val prepareWorkoutAssets by tasks.registering(Exec::class) {
+  workingDir(rootProject.projectDir)
+  inputs.files(rootProject.file("scripts/prepare_workout_assets.py"), rootProject.file("scripts/verify_workout_apk.py"), rootProject.file("scripts/workout_media_manifest.json"))
+  inputs.property("optionalSourceCheckout", workoutSource.orElse(""))
+  outputs.dir(workoutAssetDir)
+  commandLine("python3", rootProject.file("scripts/prepare_workout_assets.py").absolutePath,
+    "--output", workoutAssetDir.get().dir("workout").asFile.absolutePath)
+  workoutSource.orNull?.let { args("--source", it) }
+  workoutCache.orNull?.let { args("--cache-root", it) }
+}
+tasks.named("preBuild").configure { dependsOn(prepareWorkoutAssets) }
+android { 
+ sourceSets.getByName("main").assets.srcDir(workoutAssetDir)
+ androidResources { noCompress += "webp" }
  namespace = "com.fittrack.healthbridge"
  compileSdk = 36
  defaultConfig { applicationId = "com.fittrack.healthbridge"; minSdk = 28; targetSdk = 35; versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1).coerceAtLeast(1); versionName = "0.2" }

@@ -33,6 +33,7 @@
     <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
    </intent-filter>
   </receiver>
+  <activity android:name=".WorkoutPlannerActivity" android:exported="false"/>
   <activity android:name=".HabitsActivity" android:exported="false"/>
   <activity android:name=".BodyModelActivity" android:exported="false"/>
   <activity android:name=".ProgressDashboardActivity" android:exported="false"/>

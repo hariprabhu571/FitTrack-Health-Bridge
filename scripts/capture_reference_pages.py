@@ -86,7 +86,10 @@ def capture_page(page, manifest):
         quick("Meal");go("Lunch");expected=["Meal detail","Lunch","410 kcal"]
     elif page=="13":
         profile("3D body view");root,_=ui.wait_body_model(root);time.sleep(.5);root,_=ui.wait_body_model(ui.wait_ui())
-        expected=["Interactive body model. Rotate by dragging","Select Waist hotspot","Measurement Set","Waist-to-Hip Ratio","Illustrative muscle guide, not body scan."]
+        # Current mode intentionally has no permanent hotspots or retired footer.
+        # The approved replacement is a functional Select areas control.
+        ui.assert_body_callouts(root)
+        expected=["Interactive body model. Rotate by dragging","Select areas","Measurement Set","Waist-to-Hip Ratio"]
     elif page=="14":
         profile("Body measurements");expected=["Waist","Save measurements","History (Recent)"]
     elif page=="15":
@@ -125,6 +128,16 @@ def capture_page(page, manifest):
             root=ui.scroll_until(root,text,attempts=5)
         ui.require(root,text)
         assert ui.visible_match(root,text) is not None,"Expected visible UI bounds: "+text
+    if page=="13":
+        # Retain the initial unmodified screenshot above, then independently
+        # exercise the replacement for the removed static Waist hotspot.
+        root=ui.scroll_until(root,"Body View",up=True)
+        root=ui.select_body_area(root,"Waist")
+        ui.require(root,"Waist selected measurement · 86.0 cm · -2.3%")
+        ui.assert_body_callouts(root,"Waist")
+        root=ui.scroll_to_control(root,"History")
+        ui.require(root,"Edit tape value")
+        ui.require(root,"History")
     if page=="calories-history":
         root=ui.scroll_to_control(root,"Monthly",up=True);go("Monthly")
         for text in ("Monthly overview","Days with records"):

@@ -45,3 +45,7 @@ and include public-domain DejaVu changes. Full copyright and redistribution
 terms are included in `app/src/main/assets/fonts/LICENSE-DejaVu.txt`.
 
 Dashboard metric values use a Latin/symbol subset of Lato Bold (SIL OFL 1.1; complete notice in `app/src/main/assets/fonts/OFL-Lato.txt`); the consistency numeral uses DejaVu Serif Bold under the existing DejaVu license.
+
+## Open Exercises Dataset
+
+Workout catalog and unmodified animated WebP illustrations by Laurent Wu, [Open Exercises Dataset](https://github.com/laurentwu/open-exercises-dataset), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pinned commit: `02e4fd1a676455a4a7624d8d2d96cb8e2fd59e70`. FitTrack combines the English text and exercise metadata for local search. Media and the original license are bundled at build time, and attribution is included in the exercise library and guide. Illustrations are not individual medical or coaching advice.

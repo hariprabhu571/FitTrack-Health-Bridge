@@ -522,6 +522,397 @@ def save_water(root,amount,baseline=False,unit="L"):
     require(root,"Manual entries")
     return scroll_until(root,amount+"0 L" if amount=="0.5" else amount+" L")
 
+def exact_control(root,label,require_clickable=False):
+    """Exact visible actionable control, avoiding incidental text matches."""
+    for n in root.iter("node"):
+        if label not in (n.get("text"),n.get("content-desc")):continue
+        rect=re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]",n.get("bounds",""))
+        if rect is None:continue
+        x1,y1,x2,y2=map(int,rect.groups())
+        if x1<0 or y1<0 or x2<=x1 or y2<=y1 or n.get("enabled")=="false":continue
+        if require_clickable and n.get("clickable")!="true":continue
+        return n
+    raise AssertionError("Expected exact visible control "+label)
+
+
+def native_button(root,label):
+    # Untinted framework buttons can be upper-case in light mode (e.g. AI
+    # Share's CANCEL); enforce exact case-folded Button and clickability.
+    matches=[n for n in root.iter("node") if
+             n.get("class")=="android.widget.Button" and n.get("clickable")=="true" and
+             n.get("enabled")!="false" and (n.get("text") or "").casefold()==label.casefold()]
+    assert len(matches)==1,"Expected unique visible native button "+label
+    bounds=tuple(map(int,re.findall(r"\d+",matches[0].get("bounds",""))))
+    assert len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]
+    tap_node(matches[0])
+    return wait_ui()
+
+
+def replace_field(root,label,value):
+    """Use the visible editable field, replacing the existing value via input."""
+    fields=[n for n in root.iter("node") if n.get("class")=="android.widget.EditText" and
+         label in (n.get("content-desc"),n.get("text"),n.get("hint"))]
+    assert len(fields)==1,"Expected unique editable field: "+label
+    field=fields[0]
+    tap_node(field)
+    # Replace default text (e.g. 3 sets or 90 seconds), don't append.
+    keys=" KEYCODE_DEL"*len(field.get("text") or "")
+    shell("input keyevent KEYCODE_MOVE_END"+keys)
+    assert re.fullmatch(r"[A-Za-z0-9 ._-]+",str(value)),value
+    shell("input text "+str(value).replace(" ","%s"))
+    return wait_ui()
+
+
+def close_input():
+    if "mInputShown=true" in read_shell("dumpsys input_method"):
+        shell("input keyevent BACK")
+    return wait_ui()
+
+
+def save_legacy_workout(root):
+    """Use Build 49's actual manual Workout form before the in-place upgrade."""
+    root=choose(choose(root,"Quick add"),"Workout")
+    root=replace_field(root,"Name","Legacy QA Workout")
+    root=replace_field(root,"Duration (minutes)","17")
+    root=close_input()
+    require(root,"Legacy QA Workout")
+    root=choose(root,"Save entry")
+    root=open_manual_entries(root,baseline=True)
+    root=scroll_until(root,"Legacy QA Workout")
+    require(root,"17.00 min")
+    return root
+
+
+def assert_legacy_workout(root):
+    root=choose(choose(root,"Home"),"Quick add")
+    root=choose(root,"Workout")
+    root=scroll_until(root,"Legacy QA Workout, 17 min")
+    matches=[n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Legacy QA Workout, 17 min,")]
+    assert len(matches)==1,"Original workout detail missing or duplicated"
+    require(root,"Legacy QA Workout, 17 min")
+    return root
+
+
+def airplane_mode(enabled):
+    # This changes only the disposable emulator. Verify connectivity rather
+    # than trusting the toolbar icon; assets must decode without data service.
+    if enabled:
+        shell("cmd connectivity airplane-mode enable; svc wifi disable; svc data disable")
+        for _ in range(12):
+            setting=read_shell("settings get global airplane_mode_on").strip()
+            connections=read_shell("dumpsys connectivity")
+            default=re.search(r"(?mi)^\s*Active default network:\s*(\S+)",connections)
+            if setting=="1" and default and default.group(1).lower() in ("none","null","-1"):
+                print("Emulator offline: airplane mode enabled, no default network",flush=True)
+                return
+            time.sleep(.3)
+        raise AssertionError("No-network precondition could not be established")
+    shell("cmd connectivity airplane-mode disable; svc wifi enable; svc data enable")
+
+
+def animation_pixels(bounds):
+    """Read only the animated ImageView's actual framebuffer region."""
+    x1,y1,x2,y2=bounds
+    pixels=adb("exec-out","screencap",stdout=subprocess.PIPE).stdout
+    assert len(pixels)>=12
+    width,height,fmt=struct.unpack_from("<3I",pixels)
+    assert fmt in (1,2,5),fmt
+    offset=len(pixels)-width*height*4
+    assert offset in (12,16),f"Unexpected raw screencap header size {offset}"
+    assert 0<=x1<x2<=width and 0<=y1<y2<=height,(bounds,width,height)
+    return b"".join(pixels[offset+(y*width+x1)*4:offset+(y*width+x2)*4]
+                    for y in range(y1,y2))
+
+
+def assert_animation(root,exercise_id):
+    """Assert animated asset ID and meaningful actual movement while offline.
+
+    The packaged catalog/hash inventory is independently checked at build time.
+    This check exercises native decoding and rendered motion itself, not merely
+    a file name, a static poster, or the presence of a generic placeholder.
+    """
+    label="Exercise animation · "+exercise_id
+    root=scroll_until(root,label)
+    # CI disables system animations for predictable layout. The guide still
+    # has an explicit Play action, including for reduced-motion users.
+    if visible_match(root,"Pause animation") is None:
+        root=scroll_until(root,"Play animation")
+        root=choose(root,"Play animation")
+    root=scroll_until(root,label,up=True)
+    n=exact_control(root,label)
+    bounds=tuple(map(int,re.findall(r"\d+",n.get("bounds"))))
+    assert bounds[2]-bounds[0]>120 and bounds[3]-bounds[1]>120,bounds
+    assert focused(),"Unexpected overlay during exercise playback"
+    first=animation_pixels(bounds)
+    changed=0
+    # 5 captures span the full 2.9 s loop at typical ADB speed; stop once a
+    # significant rendered pose movement is observed.
+    for _ in range(5):
+        time.sleep(.31)
+        frame=animation_pixels(bounds)
+        changed=max(changed,sum(a!=b for a,b in zip(first,frame)))
+        if changed>=len(first)*.005:break
+    assert changed>=len(first)*.005,"Static or frozen exercise illustration: "+exercise_id
+    assert focused(),"Unexpected overlay during exercise playback"
+    print("Verified actual offline animation motion:",exercise_id,changed,"changed channel bytes",flush=True)
+    return root
+
+
+WORKOUT_QA_PLAN="QA Bench and Row"
+WORKOUT_QA_REAL="QA Real Bench"
+WORKOUT_DEMOS=(
+    ("Barbell Bench Press","barbell-bench-press","Barbell"),
+    ("Smith Machine Squat","smith-machine-squat","Smith machine"),
+    ("Leg Press","leg-press","Machine"),
+    ("Lat Pulldown","lat-pulldown","Cable machine"),
+    ("Rowing Machine","rowing-machine","Rowing machine"),
+)
+
+
+def open_workout_planner(root):
+    root=choose(root,"Home")
+    root=choose(choose(root,"Quick add"),"Workout")
+    root=choose(root,"Workout planner")
+    require(root,"Train with purpose")
+    assert_shared_profile_header(root)
+    return root
+
+
+def workout_search(root,name):
+    root=replace_field(root,"Search exercises",name)
+    root=close_input()
+    return scroll_until(root,"Exercise details: "+name)
+
+
+def workout_value(root,label,value):
+    """Edit fields that can initially be below a dialog's visible viewport."""
+    for _ in range(5):
+        candidates=[n for n in root.iter("node") if n.get("class")=="android.widget.EditText" and
+                    label in (n.get("content-desc"),n.get("text"),n.get("hint"))]
+        if candidates:
+            match=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",candidates[0].get("bounds") or "")
+            if match:
+                x1,y1,x2,y2=map(int,match.groups())
+                if x2-x1>30 and y2-y1>30:return replace_field(root,label,value)
+        # Scroll within the actual dialog viewport if needed, never tap a
+        # clipped field or inadvertently drag the background workout screen.
+        scroll=next((n for n in root.iter("node") if n.get("class")=="android.widget.ScrollView" and
+                     n.get("scrollable")=="true"),None)
+        assert scroll is not None,"Workout field not reachable: "+label
+        x1,y1,x2,y2=map(int,re.findall(r"\d+",scroll.get("bounds")))
+        x=(x1+x2)//2;h=y2-y1
+        shell(f"input swipe {x} {y1+int(h*.8)} {x} {y1+int(h*.2)} 300")
+        root=wait_ui()
+    raise AssertionError("Workout field not reachable: "+label)
+
+
+def workout_add_move(root,name):
+    root=choose(root,"+ Add exercise")
+    root=workout_search(root,name)
+    return choose(root,"Add exercise: "+name)
+
+
+def workout_create_routine(root,name,rower=False,customize=False):
+    root=choose(root,"Create routine")
+    root=workout_value(root,"Routine name",name)
+    root=close_input()
+    root=workout_add_move(root,"Barbell Bench Press")
+    require(root,"3 sets · 0 kg · 10 reps · 90s rest")
+    if customize:
+        root=choose(root,"Edit")
+        root=workout_value(root,"Sets","2")
+        root=workout_value(root,"Weight (kg)","40")
+        root=workout_value(root,"Reps","8")
+        root=workout_value(root,"Rest seconds","120")
+        root=close_input()
+        root=native_button(root,"Save exercise")
+        require(root,"2 sets · 40 kg · 8 reps · 120s rest")
+    if rower:
+        root=workout_add_move(root,"Rowing Machine")
+        root=scroll_until(root,"Rowing Machine")
+    return root
+
+
+def workout_record_set(root,fields):
+    root=choose(root,"Log set 1")
+    require(root,"Actual values")
+    for label,value in fields:root=workout_value(root,label,value)
+    root=close_input()
+    return native_button(root,"Save set")
+
+
+def workout_finish(root,minutes):
+    root=choose(root,"Finish workout")
+    require(root,"Only logged sets are saved")
+    root=workout_value(root,"Workout duration (minutes)",str(minutes))
+    root=close_input()
+    return native_button(root,"Save workout")
+
+
+def workout_session(root,name,date=datetime.date(2025,1,23)):
+    root=choose(root,"View history")
+    require(root,"Workout progress")
+    label=f"View session: {name} · {date.strftime('%a')}, {date.day} {date.strftime('%b %Y')}"
+    root=scroll_to_control(root,label)
+    matches=[n for n in root.iter("node") if n.get("content-desc")==label and n.get("clickable")=="true"]
+    assert len(matches)==1,"Expected one saved session, not duplicate records: "+label
+    return choose(root,label)
+
+
+def workout_demo_flow(root,theme):
+    """Dedicated signed dark/light planner flow with genuine no-network motion."""
+    root=open_workout_planner(root)
+    require(root,"Build your first routine")
+    shot("workout-planner-home-"+theme,root)
+    try:
+        airplane_mode(True)
+        root=choose(root,"Exercise library")
+        require(root,"1,157 exercises")
+        shot("workout-planner-library-"+theme,root)
+        # Search plus equipment and muscle controls must filter real catalog.
+        root=workout_search(root,"Barbell Bench Press")
+        root=choose(root,"All equipment");root=choose(root,"Smith machine")
+        require(root,"No matching exercises")
+        root=choose(root,"Smith machine");root=choose(root,"All")
+        require(root,"Exercise details: Barbell Bench Press")
+        root=choose(root,"All muscles");root=choose(root,"Chest")
+        require(root,"Exercise details: Barbell Bench Press")
+        root=choose(root,"Chest");root=choose(root,"All")
+        for name,exercise_id,gear in WORKOUT_DEMOS:
+            root=workout_search(root,name)
+            root=choose(root,"Exercise details: "+name)
+            root=assert_animation(root,exercise_id)
+            # The selected image is the guide for this particular named asset;
+            # instructions and relevant actual equipment metadata coexist.
+            require(root,name)
+            root=scroll_until(root,"Equipment ·")
+            required=require(root,"Equipment ·")
+            assert gear.casefold() in ((required.get("text") or "")+" "+(required.get("content-desc") or "")).casefold(),(name,gear)
+            root=scroll_until(root,"Exercise animation · "+exercise_id,up=True)
+            shot("workout-guide-"+exercise_id+"-"+theme,root)
+            root=choose(root,"Back")
+        # Remain disconnected for offline routine creation, logging, and readback.
+        root=choose(root,"Back")
+        root=workout_create_routine(root,WORKOUT_QA_PLAN,rower=True,customize=True)
+        shot("workout-planner-builder-"+theme,root)
+        root=choose(root,"Save routine");require(root,WORKOUT_QA_PLAN)
+        root=choose(root,"Start workout")
+        require(root,"Completed sets: 0 of 5")
+        root=workout_record_set(root,[("Weight (kg)","45"),("Reps","10")])
+        require(root,"Completed sets: 1 of 5")
+        root=scroll_until(root,"45 kg · 10 reps")
+        shot("workout-planner-active-"+theme,root)
+        # The actual timer is started by the saved set, not routine selection.
+        root=choose(root,"Pause")
+        root=choose(root,"Resume")
+        root=choose(root,"+15s")
+        root=choose(root,"Skip rest")
+        root=choose(root,"Next exercise")
+        require(root,"Rowing Machine")
+        root=workout_record_set(root,[("Distance (km)","0.5"),("Duration (s)","90")])
+        require(root,"Completed sets: 2 of 5")
+        root=scroll_until(root,"0.5 km · 90 s")
+        # Only two sets of the five planned are saved; unlogged sets are not
+        # fabricated into history or in the ordinary daily duration record.
+        root=workout_finish(root,"12.5")
+        require(root,"COMPLETED WORKOUT");require(root,"12.5 min")
+        root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
+        require(root,"Set 1 · 45 kg · 10 reps")
+        root=scroll_until(root,"Set 1 · 0.5 km · 90 s")
+        require(root,"Set 1 · 0.5 km · 90 s")
+        assert not any((n.get("text") or "").startswith("Set 2 ·") for n in root.iter("node"))
+        shot("workout-planner-session-"+theme,root)
+        root=choose(root,"Done")
+        root=workout_session(root,WORKOUT_QA_PLAN,date=datetime.date(2025,1,23))
+        require(root,"COMPLETED WORKOUT")
+        root=choose(root,"Back")
+        root=scroll_until(root,"Exercise progress")
+        require(root,"Exercise progress")
+        root=scroll_until(root,"23 Jan · 1 sets · 45 kg · 10 reps")
+        require(root,"23 Jan · 1 sets · 45 kg · 10 reps")
+        root=scroll_until(root,"23 Jan · 1 sets · 0.5 km · 90 s")
+        shot("workout-planner-history-"+theme,root)
+        root=choose(root,"Back")
+        # Daily Workout continues to use the existing local log store.
+        root=choose(root,"Back")
+        root=scroll_until(root,WORKOUT_QA_PLAN+", 12.50 min")
+        assert sum((n.get("content-desc") or "").startswith(WORKOUT_QA_PLAN+", 12.50 min,") for n in root.iter("node"))==1
+        root=choose(root,WORKOUT_QA_PLAN+", 12.50 min")
+        require(root,"COMPLETED WORKOUT")
+        root=choose(root,"Done")
+        # Restart after saving: no process-local fake can satisfy this.
+        shell("am force-stop "+PACKAGE)
+        root=open_workout_planner(start())
+        require(root,WORKOUT_QA_PLAN)
+        root=choose(root,"Start workout")
+        root=scroll_until(root,"Previous: 45 kg · 10 reps")
+        require(root,"Previous: 45 kg · 10 reps")
+        shot("workout-planner-previous-"+theme,root)
+        root=workout_record_set(root,[("Weight (kg)","47.5"),("Reps","8")])
+        require(root,"Completed sets: 1 of 5")
+        shell("am force-stop "+PACKAGE)
+        root=open_workout_planner(start())
+        require(root,"WORKOUT IN PROGRESS");require(root,"1 / 5 sets logged")
+        root=choose(root,"Resume workout")
+        root=scroll_until(root,"47.5 kg · 8 reps")
+        require(root,"Previous: 45 kg · 10 reps")
+        shot("workout-planner-resumed-"+theme,root)
+        root=choose(root,"Discard workout");root=native_button(root,"Discard")
+        root=workout_session(root,WORKOUT_QA_PLAN,date=datetime.date(2025,1,23))
+        require(root,"COMPLETED WORKOUT")
+        root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
+        assert not any("47.5 kg" in (n.get("text") or "") for n in root.iter("node"))
+        root=choose(root,"Home")
+        return root
+    finally:
+        airplane_mode(False)
+
+
+def workout_isolation(root,theme):
+    """Both demo-to-real and real-to-demo stores, through ordinary navigation."""
+    root=choose(root,"Exit demo");require(root,"No score")
+    root=open_workout_planner(root)
+    require(root,"Build your first routine")
+    assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+    root=choose(root,"View history")
+    require(root,"No completed planner sessions")
+    shot("workout-planner-real-empty-"+theme,root)
+    root=choose(root,"Back");root=choose(root,"Back")
+    root=scroll_until(root,"No manual workout saved for this day")
+    assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+    if theme=="dark":
+        # Save an independently named real synthetic session and demonstrate
+        # that entering and leaving demo cannot overwrite or mix it.
+        root=open_workout_planner(root)
+        root=workout_create_routine(root,WORKOUT_QA_REAL)
+        root=choose(root,"Save routine")
+        root=choose(root,"Start workout")
+        root=workout_record_set(root,[("Weight (kg)","55"),("Reps","7")])
+        root=workout_finish(root,"9")
+        require(root,"COMPLETED WORKOUT");require(root,"Set 1 · 55 kg · 7 reps")
+        shot("workout-planner-real-saved-dark",root)
+        root=choose(root,"Home")
+        root=enter_demo(root)
+        root=open_workout_planner(root)
+        # Demo.switch deliberately reseeds its preview namespace on each
+        # newly entered demo; the freshly generated real plan must not leak.
+        require(root,"Build your first routine")
+        assert not any(WORKOUT_QA_REAL in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+        root=choose(root,"View history")
+        require(root,"No completed planner sessions")
+        assert not any(WORKOUT_QA_REAL in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+        shot("workout-planner-demo-isolated-dark",root)
+        root=choose(root,"Exit demo")
+        shell("am force-stop "+PACKAGE)
+        root=open_workout_planner(start())
+        require(root,WORKOUT_QA_REAL)
+        root=choose(root,"View history")
+        require(root,WORKOUT_QA_REAL)
+        assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+        shot("workout-planner-real-after-demo-dark",root)
+    return root
+
+
 def wait_body_model(root):
     """Require the interactive GLSurfaceView, not merely the surrounding controls."""
     for _ in range(15):
@@ -633,7 +1024,7 @@ def installed_version():
 
 DEMO_DATE=datetime.date(2025,1,23)
 DEMO_SCALE_DATE=datetime.date(2025,12,25)
-SECTIONS=("measure","body","quick","habits","analytics","profile","sync","home")
+SECTIONS=("measure","body","quick","habits","analytics","profile","sync","home","workout")
 
 def tour(root,theme,section="full"):
     def capture(name,expected):
@@ -1531,7 +1922,7 @@ def tour(root,theme,section="full"):
         for label in ("Last 7 days","Last 30 days","Last 6 months","Last 1 year"):require(root,label)
         go("Last 7 days");capture("ai-share-preview","AI Share preview")
         require(root,"DEMO / SAMPLE DATA ONLY");require(root,"nothing is sent automatically")
-        require(root,"Share with ChatGPT");require(root,"Copy summary");go("Cancel")
+        require(root,"Share with ChatGPT");require(root,"Copy summary");root=native_button(root,"Cancel")
         assert focused(),"Canceling local AI Share preview must keep FitTrack foreground"
         root=assert_card_target(root,"Data export & backup, Private local records")
         go("Data export & backup")
@@ -1749,6 +2140,8 @@ def tour(root,theme,section="full"):
         go("30D");assert any(n.get("text")=="30D" and n.get("selected")=="true" for n in root.iter("node"))
         back();root=scroll_until(root,"Next day",up=True);go("Next day")
         require(root,f"{DEMO_DATE.strftime('%a')}, {DEMO_DATE.day} {DEMO_DATE.strftime('%b %Y')}")
+    if contains_section("workout"):
+        root=workout_demo_flow(root,theme)
     return root
 
 def candidate_input():
@@ -1886,6 +2279,8 @@ def theme_suite(apk,version,theme,section):
     else:
         require(root,"Daily habit consistency")
     root=tour(root,theme,section)
+    if section=="workout":
+        root=workout_isolation(root,theme)
     if section in ("full","home"):
         if theme=="dark":
             root=choose(root,"Home")
@@ -1918,6 +2313,7 @@ def upgrade_history_suite(apk,version):
     assert installed_version()==49,"Build 49 was not installed"
     root=start();require(root,"No score");shot("baseline-49-home-empty-dark",root)
     root=save_water(root,"0.75",baseline=True);require(root,"0.75 L");shot("baseline-49-water-before-upgrade",root)
+    root=save_legacy_workout(root);shot("baseline-49-workout-before-upgrade",root)
     root,expected=import_history_fixture(root)
     # No uninstall or data clear: both independent record stores must survive the upgrade.
     shell("am force-stop "+PACKAGE)
@@ -1926,6 +2322,7 @@ def upgrade_history_suite(apk,version):
     require(root,"0.75 L")
     assert sum(n.get("text")=="0.75 L" for n in root.iter("node"))==1,"Upgrade duplicated the baseline water record"
     shot("personal-before",root)
+    root=assert_legacy_workout(root);shot("workout-legacy-after-upgrade",root)
     # A newly saved weight-only observation must not silently promote values
     # from the older full composition fixture into the current Measure grid.
     root=choose(root,"Measure");root=scroll_until(root,"Saved measurement · 83.25 kg",up=True)
@@ -1939,6 +2336,10 @@ def upgrade_history_suite(apk,version):
     print("Signed upgrade preserved original water and scale history",flush=True)
 
     root=enter_demo(root)
+    root=choose(choose(root,"Quick add"),"Workout")
+    root=scroll_until(root,"Session details")
+    assert not any("Legacy QA Workout" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+    shot("workout-legacy-demo-isolated",root)
     root=save_water(root,"0.65",unit="mL");require(root,"0.65 L");shot("water-saved-dark",root)
     assert sum(n.get("text")=="0.65 L" for n in root.iter("node"))==1,"New demo water entry missing or duplicated"
     assert not any(n.get("text")=="0.75 L" for n in root.iter("node")),"Actual water mixed into demo"
@@ -1961,6 +2362,7 @@ def upgrade_history_suite(apk,version):
     root=choose(root,"Exit demo");root=open_manual_entries(root)
     root=scroll_until(root,"0.75 L");require(root,"0.75 L");shot("personal-after",root)
     assert not any("0.65 L" in n.get("text","") for n in root.iter("node"))
+    root=assert_legacy_workout(root);shot("workout-legacy-after-demo",root)
     root=open_history(root);require(root,"83.25 kg")
     root=assert_history_controls(root,demo=False);shot("history-real-after-demo",root)
     export_history_fixture(root,expected)
@@ -1982,9 +2384,13 @@ SCREENSHOT_GROUPS={
              "nutrition-protein-goal","nutrition-monthly","nutrition-monthly-day",
              "nutrition-daily-nutrients","nutrition-meal-detail","nutrition-meal-detail-reference"),
     "home": ("home","profile","sleep","sleep-goal-editor","sleep-monthly","sleep-history","sleep-log-entry","timeline","timeline-all-records","timeline-day-summary","timeline-metric-dropdown","timeline-previous-day-summary"),
+    "workout": ("workout-planner-home","workout-planner-library",
+                *("workout-guide-"+item[1] for item in WORKOUT_DEMOS),
+                "workout-planner-builder","workout-planner-active","workout-planner-session",
+                "workout-planner-history","workout-planner-previous","workout-planner-resumed"),
 }
 UPGRADE_SCREENSHOTS={"baseline-49-home-empty-dark","baseline-49-water-before-upgrade",
- "baseline-49-history-before-upgrade","personal-before","history-real-before-demo",
+ "baseline-49-history-before-upgrade","baseline-49-workout-before-upgrade","workout-legacy-after-upgrade","workout-legacy-demo-isolated","workout-legacy-after-demo","personal-before","history-real-before-demo",
  "water-saved-dark","history-demo-isolated-dark","personal-after","history-real-after-demo","history-real-exported"}
 def expected_screenshots(suite,section):
     if suite=="upgrade-history":
@@ -2000,6 +2406,9 @@ def expected_screenshots(suite,section):
             names.update(("quick-small","quick-motion-dark"))
     if suite=="light" and "profile" in sections:
         names.update(("settings-light-before-reinstall","settings-light-after-reinstall"))
+    if section=="workout":
+        names.add("workout-planner-real-empty-"+suite)
+        if suite=="dark":names.update(("workout-planner-real-saved-dark","workout-planner-demo-isolated-dark","workout-planner-real-after-demo-dark"))
     return names
 
 def verify_screenshot_pairs(suite,section):
