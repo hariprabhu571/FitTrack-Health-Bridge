@@ -27,12 +27,13 @@ object HumanBodyMesh {
 
     /** Interleaved x/y/z, smooth normal x/y/z, and anatomical region id. */
     data class Mesh(val vertices: FloatArray, val clothing: FloatArray,val atlasColors:FloatArray?=null,
-                    val subgroups:FloatArray?=null, val sculptTints:ByteArray?=null) {
+                    val subgroups:FloatArray?=null, val sculptTints:ByteArray?=null, val waistTints:ByteArray?=null) {
         init {
             require(vertices.size % 7 == 0 && clothing.size == vertices.size / 7 &&
                 (atlasColors==null||atlasColors.size==vertices.size/7*3) &&
                 (subgroups==null||subgroups.size==vertices.size/7) &&
-                (sculptTints==null||sculptTints.size==vertices.size/7*4))
+                (sculptTints==null||sculptTints.size==vertices.size/7*4) &&
+                (waistTints==null||waistTints.size==vertices.size/7*4))
         }
         val vertexCount: Int get() = vertices.size / 7
     }

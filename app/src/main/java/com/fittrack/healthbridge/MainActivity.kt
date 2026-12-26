@@ -239,7 +239,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
     }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("page",screen);outState.putString("day",day.toString()); super.onSaveInstanceState(outState) }
-    override fun onResume() { super.onResume(); ReminderReceiver.rescheduleIfNeeded(this); if (::content.isInitialized && !screen.startsWith("Log ")) render(); if (!demoSession && !busy && HealthConnectClient.getSdkStatus(this)==HealthConnectClient.SDK_AVAILABLE && (screen=="Nutrition" || System.currentTimeMillis()-syncPrefs.getLong("last_attempt",0L)>5*60*1000)) refresh() }
+    override fun onResume() { super.onResume(); ReminderReceiver.rescheduleIfNeeded(this); if (::content.isInitialized && !screen.startsWith("Log ")) render(); if (!demoSession && !busy && !FitTrackManualSync.running && HealthConnectClient.getSdkStatus(this)==HealthConnectClient.SDK_AVAILABLE && (screen=="Nutrition" || System.currentTimeMillis()-syncPrefs.getLong("last_attempt",0L)>5*60*1000)) refresh() }
     override fun onStop() {
         // The permission dialog may temporarily cover the Activity. A real
         // scan stops on background, never continuing to write unattended.
@@ -307,7 +307,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(screen=="Measure")leaveInlineMeasure()
         if(tab) back.clear() else back.addLast(screen)
         screen=page; render(true)
-        if(page=="Nutrition" && !Demo.enabled(this) && !busy && HealthConnectClient.getSdkStatus(this)==HealthConnectClient.SDK_AVAILABLE)refresh()
+        if(page=="Nutrition" && !Demo.enabled(this) && !busy && !FitTrackManualSync.running && HealthConnectClient.getSdkStatus(this)==HealthConnectClient.SDK_AVAILABLE)refresh()
     }
     private fun launch(type:Class<*>) { if(inlineMeasureActive)cancelInlineMeasure();startActivity(Intent(this,type)) }
     private fun toast(message:String) = Toast.makeText(this,message,Toast.LENGTH_SHORT).show()
@@ -325,7 +325,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(android.os.Build.VERSION.SDK_INT>=30) window.setDecorFitsSystemWindows(false)
         // Every main destination uses the same avatar beside Notifications.
         // A detail-page shortcut keeps the previous destination on Back.
-        val header=FitTrackUi.brandHeader(this,{open("Reminders")},{open("Profile",screen=="Home")})
+        val header=FitTrackUi.brandHeader(this,{open("Reminders")},{open("Profile",screen=="Home")},onManualSyncFinished={if(!screen.startsWith("Log ")&&!inlineMeasureActive)render()})
         add(root,header)
         val scroll=ScrollView(this).apply { isFillViewport=true;isVerticalScrollBarEnabled=false;FitScreen.clipScrollViewport(this) }
         content=col().apply { clipChildren=false;clipToPadding=false;setPadding(dp(15),0,dp(15),dp(12)) }
@@ -1720,7 +1720,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             if(value!=null)valueRow.addView(s24Text(if(pounds)"lb" else "kg",25f,true).apply{setPadding(dp(4),dp(24),0,0)})
             addView(valueRow,LinearLayout.LayoutParams(-1,-2).apply{if(resources.configuration.fontScale<=1.12f)bottomMargin=-s24Span(22)})
             val delta=if(active)null else if(pounds&&c?.delta!=null&&c.delta!=0.0)(if(c.delta!!>0)"↑ +" else "↓ −")+number(kotlin.math.abs(c.delta!!)*2.20462262,2)+" lb" else c?.let(::s24SavedChange)
-            if(delta!=null)addView(s24Text(delta,20f,bold=true).apply{gravity=Gravity.CENTER;setTextColor(s24DeltaColor(c));setPadding(0,dp(3),0,0)},LinearLayout.LayoutParams(-1,-2))
+            if(delta!=null)addView(s24Text(delta,20f,bold=true).apply{gravity=Gravity.CENTER;setTextColor(c?.let{v->v.previous?.metrics?.get(v.key)?.let{prior->measureDeltaColor(BodyTrendMetric.WEIGHT,v.value,prior,getSharedPreferences("hb411_profile",MODE_PRIVATE).getInt("age",0))}}?:palette.secondaryText);setPadding(0,dp(3),0,0)},LinearLayout.LayoutParams(-1,-2))
             val date=if(active)null else c?.latest?.let{entry->measurementTrendPoints(listOf(entry),emptyList(),"Weight").lastOrNull()}
             val detail=if(active)inlineMeasureMessage else if(date==null)"No saved measurements" else "Last saved "+if(demoSession)displayDate(date.date,"d MMM")+" • "+date.time?.let{displayTime(it)}.orEmpty() else s24ShortDate(date.date,date.time)
             if(detail.isNotBlank())addView(s24Text(detail,14f,true).apply{gravity=Gravity.CENTER;setPadding(0,dp(if(resources.configuration.fontScale<=1.12f)7 else 5),0,0)},LinearLayout.LayoutParams(-1,-2))
@@ -1970,7 +1970,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val labelSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)12f else 13f
         val numberSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)20f else 22f
         val unitSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)12.5f else 13f
-        var cardHeight=dp((104f*maxOf(1f,cfg.fontScale)+4f).toInt())
+        var cardHeight=dp((74f*maxOf(1f,cfg.fontScale)+4f).toInt())
         val cardWidth=((resources.displayMetrics.widthPixels-content.paddingLeft-content.paddingRight-2*s24Span(16)-(columns-1)*dp(7))/columns).coerceAtLeast(dp(64))
         items.chunked(columns).forEach{group->
             val r=row().apply{gravity=Gravity.TOP}
@@ -1985,43 +1985,58 @@ class MainActivity : ComponentActivity(), DemoSession {
                 val info=explain(item)
                 val stale=if(!live&&item.record!=null&&weightRecord!=null&&item.record!=weightRecord)FitTrackDisplayFormat.scaleTimestamp(this@MainActivity,item.record.timestamp) else null
                 val tile=s24Card(7,12).apply{
-                    // Full-width heading prevents a long word such as
-                    // Subcutaneous from being trapped beside a decorative icon.
-                    addView(s24Text(if(item.title=="Subcutaneous Fat")"Subcutaneous\nFat" else item.title,labelSize,true,bold=true).apply{
-                        minLines=2;maxLines=2;gravity=Gravity.TOP
-                    },LinearLayout.LayoutParams(-1,-2))
-                    val valueView=if(current==null)s24Text(if(connecting)"Waiting" else "Not recorded",11.5f,true,bold=true)
-                        else if(unit.isNotEmpty())measureValueWithUnit(current,unit,numberSize,unitSize)
-                        else s24Text(current,if(current.length>7)labelSize+1 else numberSize,bold=true)
-                    addView(valueView,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
-                    // Delta immediately beneath the value, without a chip.
-                    if(delta!=null&&change!=null)addView(s24Text(delta,10.5f,false,bold=true).apply{
-                        setTextColor(trendDeltaColor(metric,change.first,change.second,age))
-                    },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
-                    addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,0,1f))
-                    val infoAction=row().apply{
-                        gravity=Gravity.CENTER_VERTICAL
+                    // Icon belongs beside the metric name, as in Trends & history.
+                    // Reserve a two-line heading and fit only long unbroken words
+                    // to the real title width; keep accessibility font scaling.
+                    val iconDp=if(cfg.screenWidthDp<365)16 else 18
+                    val iconGap=if(cfg.screenWidthDp<365)3 else 4
+                    val heading=row().apply{
+                        gravity=Gravity.TOP
                         addView(s24MetricIcon(item.icon,accent).apply{
                             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        },LinearLayout.LayoutParams(dp(18),dp(18)))
-                        statusGlyph(info.status)?.let{glyph->
-                            addView(s24Text(glyph,14f,false,true).apply{
-                                gravity=Gravity.CENTER;setTextColor(statusTint(info.status))
-                                contentDescription=item.title+" status: "+info.label
-                            },LinearLayout.LayoutParams(dp(17),dp(19)).apply{marginStart=dp(3)})
-                        }
-                        addView(View(this@MainActivity),LinearLayout.LayoutParams(0,1,1f))
-                        // The entire card also has this exact action, so the
-                        // compact glyph does not force a second large button.
-                        addView(s24Text("ⓘ",17f,false,true).apply{
-                            gravity=Gravity.END or Gravity.CENTER_VERTICAL
-                            setTextColor(palette.accent);contentDescription="Information about "+item.title
-                            isClickable=true;isFocusable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                            background=null
-                            setOnClickListener{showInfo(item,true)}
-                        },LinearLayout.LayoutParams(dp(36),dp(36)))
+                        },LinearLayout.LayoutParams(dp(iconDp),dp(iconDp)).apply{marginEnd=dp(iconGap)})
+                        val headingText=if(item.title=="Subcutaneous Fat")"Subcutaneous\nFat" else item.title
+                        addView(s24Text(headingText,labelSize,true,bold=true).apply{
+                            minLines=2;gravity=Gravity.TOP
+                            val available=(cardWidth-dp(7)*2-dp(iconDp)-dp(iconGap)).coerceAtLeast(dp(30))
+                            val longest=headingText.split(Regex("\\s+")).maxOfOrNull{paint.measureText(it)}?:0f
+                            if(cfg.fontScale<=1.15f&&longest>available){
+                                // A little narrower type keeps Subcutaneous intact
+                                // without a tiny font or stretching the entire card.
+                                textScaleX=measureTitleWidthScale(longest,available.toFloat())
+                            }
+                            maxLines=Int.MAX_VALUE
+                            setHorizontallyScrolling(false)
+                        },LinearLayout.LayoutParams(0,-2,1f))
                     }
-                    addView(infoAction,LinearLayout.LayoutParams(-1,dp(36)))
+                    addView(heading,LinearLayout.LayoutParams(-1,-2))
+                    // Missing readings remain absent (and announced via the
+                    // card description); no decorative dash or placeholder.
+                    if(current!=null){
+                        val valueView=if(unit.isNotEmpty())measureValueWithUnit(current,unit,numberSize,unitSize)
+                            else s24Text(current,if(current.length>7)labelSize+1 else numberSize,bold=true)
+                        addView(valueView,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                    }
+                    // One compact row only when a real delta or supported alert
+                    // exists. The entire card opens its details; no standalone i.
+                    val glyph=statusGlyph(info.status).takeIf{current!=null}
+                    if(delta!=null&&change!=null||glyph!=null){
+                        val details=row().apply{
+                            gravity=Gravity.CENTER_VERTICAL
+                            if(delta!=null&&change!=null)addView(s24Text(delta,10.5f,false,bold=true).apply{
+                                setTextColor(measureDeltaColor(metric,change.first,change.second,age))
+                            },LinearLayout.LayoutParams(0,-2,1f))
+                            else addView(View(this@MainActivity),LinearLayout.LayoutParams(0,1,1f))
+                            glyph?.let{mark->
+                                addView(s24Text(mark,14f,false,true).apply{
+                                    gravity=Gravity.CENTER;setTextColor(statusTint(info.status))
+                                    contentDescription=item.title+" status: "+info.label
+                                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                                },LinearLayout.LayoutParams(dp(16),dp(18)).apply{marginStart=dp(3)})
+                            }
+                        }
+                        addView(details,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                    }
                     val description=if(current==null)if(connecting)"waiting for reading" else "not recorded" else current+(if(unit.isNotEmpty())" $unit" else "")
                     contentDescription=item.title+", "+description+
                         (item.note?.takeIf{current!=null}?.let{", $it"}?:"")+
@@ -2100,6 +2115,15 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
 
     /** Shared graph/card semantic colors. Neutral blue is not a medical verdict. */
+    private fun measureDeltaColor(metric:BodyTrendMetric,latest:Double,prior:Double,profileAge:Int):Int{
+        val target=getSharedPreferences("fittrack_goals",MODE_PRIVATE).getFloat("target",0f).toDouble()
+        return when(measureDeltaTint(metric,latest,prior,profileAge,target)){
+            MeasureDeltaTint.GREEN->palette.success
+            MeasureDeltaTint.RED->palette.missed
+            MeasureDeltaTint.NONE->palette.secondaryText
+        }
+    }
+
     private fun trendDeltaColor(metric:BodyTrendMetric,latest:Double,prior:Double,profileAge:Int):Int{
         val target=getSharedPreferences("fittrack_goals",MODE_PRIVATE).getFloat("target",0f).toDouble()
         return when(bodyTrendTone(metric,latest,prior,profileAge,target)){
@@ -4980,6 +5004,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         s24Place(content,s24Action("Advanced Diagnostics","Advanced Diagnostics",icon="pulse",compact=true){advancedDiagnostics()},topPx=16,insetPx=2)
     }
     private fun refresh() {
+        if(FitTrackManualSync.running)return
         if(demoSession){Demo.blocked(this);return}
         if(busy)return
         if(HealthConnectClient.getSdkStatus(this)!=HealthConnectClient.SDK_AVAILABLE){data.set("sync_status","Health Connect unavailable");render();return}

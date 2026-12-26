@@ -1241,6 +1241,7 @@ class BodyModelActivity : Activity(), DemoSession {
         private var atlasColorBuffer:FloatBuffer?=null
         private var subgroupBuffer:FloatBuffer?=null
         private var sculptTintBuffer:ByteBuffer?=null
+        private var waistTintBuffer:ByteBuffer?=null
         private var mesh: HumanBodyMesh.Mesh?=null
         var yaw=0f; var pitch=0f; var zoom=1f; var selected=-100f
         private val projection=FloatArray(16); private val model=FloatArray(16); private val mvp=FloatArray(16)
@@ -1291,6 +1292,10 @@ class BodyModelActivity : Activity(), DemoSession {
                 val tint=sculptTintBuffer?.takeIf{it.capacity()>=rgba.size}?:ByteBuffer.allocateDirect(rgba.size)
                 tint.clear();tint.put(rgba);tint.flip();tint
             }
+            waistTintBuffer=value.waistTints?.let{rgba->
+                val tint=waistTintBuffer?.takeIf{it.capacity()>=rgba.size}?:ByteBuffer.allocateDirect(rgba.size)
+                tint.clear();tint.put(rgba);tint.flip();tint
+            }
         }
         private fun fillBuffer(existing:FloatBuffer?,values:FloatArray):FloatBuffer {
             val buffer=existing?.takeIf{it.capacity()>=values.size}
@@ -1326,7 +1331,10 @@ class BodyModelActivity : Activity(), DemoSession {
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSelected"),selected)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uAtlas"),if(atlasColorBuffer!=null)1f else 0f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSculpt"),if(subgroupBuffer!=null)1f else 0f)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSmoothContour"),if(sculptTintBuffer!=null)1f else 0f)
+            val waistContour=selected==HumanBodyMesh.Region.WAIST.ordinal.toFloat()&&waistTintBuffer!=null
+            val activeTint=if(waistContour)waistTintBuffer else sculptTintBuffer
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uWaistContour"),if(waistContour)1f else 0f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSmoothContour"),if(activeTint!=null)1f else 0f)
             GLES20.glUniform3f(GLES20.glGetUniformLocation(program,"uAccent"),Color.red(colors.accent)/255f,Color.green(colors.accent)/255f,Color.blue(colors.accent)/255f)
             val position=GLES20.glGetAttribLocation(program,"aPosition")
             val normal=GLES20.glGetAttribLocation(program,"aNormal")
@@ -1351,7 +1359,7 @@ class BodyModelActivity : Activity(), DemoSession {
             subgroupBuffer?.let{groups->
                 groups.position(0);GLES20.glVertexAttribPointer(subgroup,1,GLES20.GL_FLOAT,false,4,groups);GLES20.glEnableVertexAttribArray(subgroup)
             }?:run{GLES20.glDisableVertexAttribArray(subgroup);GLES20.glVertexAttrib1f(subgroup,0f)}
-            sculptTintBuffer?.let{tint->
+            activeTint?.let{tint->
                 tint.position(0);GLES20.glVertexAttribPointer(sculptTint,4,GLES20.GL_UNSIGNED_BYTE,true,4,tint);GLES20.glEnableVertexAttribArray(sculptTint)
             }?:run{GLES20.glDisableVertexAttribArray(sculptTint);GLES20.glVertexAttrib4f(sculptTint,0f,0f,0f,1f)}
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,body.vertexCount)
@@ -1424,6 +1432,7 @@ class BodyModelActivity : Activity(), DemoSession {
                 uniform float uAtlas;
                 uniform float uSculpt;
                 uniform float uSmoothContour;
+                uniform float uWaistContour;
                 uniform float uSelected;
                 uniform vec3 uAccent;
                 float area(vec2 p,vec2 center,vec2 radii) {
@@ -1460,9 +1469,27 @@ class BodyModelActivity : Activity(), DemoSession {
                     material = mix(material,vec3(0.22,0.25,0.31),covered);
                     if(uSculpt>0.5) {
                         // Real artist geometry; no schematic global muscle mask.
-                        // Neutral medium gray, only the selected region is tinted.
-                        material=vec3(.64,.64,.64);
-                        if(abs(vRegion-uSelected)<0.25){
+                        // The clay-like surface uses richer directional contrast
+                        // and a subtle real-normal highlight; it remains a neutral
+                        // educational sculpt and no texture is synthesized.
+                        float sculptKey=pow(max(dot(n,normalize(vec3(-.28,.80,1.0))),0.0),1.20);
+                        float sculptFill=max(dot(n,normalize(vec3(.75,-.22,.65))),0.0);
+                        float sculptSpec=pow(max(dot(n,normalize(vec3(-.25,.40,1.0))),0.0),15.0);
+                        float sculptRim=pow(1.0-abs(n.z),2.0);
+                        // Fine, bounded clay-surface grain in model coordinates; no image or baked scan.
+                        float grain=sin(vLocal.x*743.0+vLocal.y*319.0)*sin(vLocal.y*691.0-vLocal.z*471.0)*sin(vLocal.z*557.0+vLocal.x*263.0);
+                        shade=.145+.78*sculptKey+.14*sculptFill+.065*sculptSpec+.095*sculptRim;
+                        shade*=1.0+.012*grain;
+                        material=vec3(.72,.73,.76);
+                        if(uWaistContour>0.5){
+                            // Adjacent triangles share the same reference vertex
+                            // value. This avoids hard face-ID boundaries and the
+                            // opaque rectangular fill of the previous waist.
+                            float alpha=smoothstep(.01,.99,vSculptTint.a);
+                            float edge=smoothstep(.12,.48,alpha)*(1.0-smoothstep(.48,.90,alpha));
+                            vec3 tint=mix(vSculptTint.rgb,vec3(.96,.93,.92),.34*edge);
+                            material=mix(material,tint,.78*alpha)+vSculptTint.rgb*(.072*edge);
+                        }else if(abs(vRegion-uSelected)<0.25){
                             vec3 tint=vec3(.40,.57,.59);
                             if(abs(vSubgroup-1.0)<.25)tint=vec3(.69,.41,.38);
                             else if(abs(vSubgroup-2.0)<.25)tint=vec3(.40,.55,.73);

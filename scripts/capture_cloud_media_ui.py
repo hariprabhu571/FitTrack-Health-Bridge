@@ -23,6 +23,13 @@ DEMO_PLAN = "QA Cloud Offline Bench"
 REAL_PLAN = "QA Cloud Local Bench"
 BENCH = ui.WORKOUT_DEMOS[0]
 UNCACHED = ("Dumbbell Bench Press", "dumbbell-bench-press")
+BLUEPRINT_FIXTURES=(
+    ("Assisted Neutral-Grip Pull-Up","assisted-neutral-grip-pull-up",.005,.60),
+    ("Arm Ergometer","arm-ergometer",.010,.55),
+    ("45° Side Bend","45-side-bend",.005,.65),
+    ("90/90 Hip Switch","90-90-hip-switch",.005,.60),
+)
+
 
 
 def exact_nodes(root, label):
@@ -183,7 +190,7 @@ def local_session(root, theme, name, minutes, weight):
     root=ui.scroll_until(root,"Completed sets: 1 of 3",up=True,attempts=12)
     ui.require(root,"Completed sets: 1 of 3")
     root=ui.workout_finish(root,str(minutes))
-    ui.require(root,"COMPLETED WORKOUT")
+    ui.require(root,"COMPLETED WORKOUT");ui.require(root,f"{minutes}:00");ui.require(root,"Duration")
     root=ui.scroll_until(root,f"Set 1 · {weight} kg · 7 reps")
     raw_evidence("local-session-"+str(weight),root,theme)
     return ui.choose(root,"Done")
@@ -191,7 +198,7 @@ def local_session(root, theme, name, minutes, weight):
 
 def check_session(root,name,weight,day):
     root=ui.open_workout_planner(root)
-    root=ui.workout_session(root,name,date=day)
+    root=ui.workout_session(root,name,date=day,duration="11:00" if name==DEMO_PLAN else "9:00",logged_sets=1)
     ui.require(root,"COMPLETED WORKOUT")
     root=ui.scroll_until(root,f"Set 1 · {weight} kg · 7 reps")
     ui.require(root,f"Set 1 · {weight} kg · 7 reps")
@@ -232,6 +239,26 @@ def offline_flow(root,theme,configured):
     root=ui.choose(ui.choose(root,"Profile"),"Settings")
     root=ui.choose(root,"Dark" if theme=="dark" else "Light")
     root=ui.choose(root,"Home")
+    ui.assert_header_visual_balance(root)
+    # Fresh real-mode synthetic emulator, no network/health permissions/cloud
+    # sign-in. Manual refresh must not request auth or permission consent.
+    root=ui.choose(root,"Manual sync")
+    observed_progress=False
+    deadline=time.monotonic()+40
+    while time.monotonic()<deadline:
+        if exact_nodes(root,"Sync in progress"):
+            observed_progress=True
+            raw_evidence("manual-sync-in-progress",root,theme)
+        if any(n.get("content-desc")=="Manual sync" and n.get("clickable")=="true" for n in root.iter("node")):break
+        root=ui.wait_ui()
+        time.sleep(.15)
+    else:raise AssertionError("Manual sync did not return to idle")
+    ui.require(root,"No score")
+    assert not exact_nodes(root,"Sign in") and not exact_nodes(root,"Enable cloud sync") and not exact_nodes(root,"Account email"),"Manual refresh bypassed auth/opt-in"
+    assert not exact_nodes(root,"Exit demo"),"Real sync changed demo namespace"
+    ui.assert_header_visual_balance(root)
+    raw_evidence("manual-sync-real-idle-no-auth",root,theme)
+    print("Manual sync returned idle; progress observed:",observed_progress,"(fast no-data completion is allowed)",flush=True)
     root=cloud_settings(root,theme,configured)
     root=local_session(root,theme,REAL_PLAN,9,55)
     root=ui.enter_demo(ui.choose(root,"Home"))
@@ -289,10 +316,143 @@ def warm_media(root,theme,exercises=ui.WORKOUT_DEMOS):
     return ui.choose(root,"Back")
 
 
+def blueprint_pixels(bounds, exercise, context):
+    """Actual signed API33+ framebuffer of the known 512x384 source artwork.
+
+    The independently audited 66 source frames have no output bright-neutral
+    pixels and retain red/orange muscle colors and bright grey equipment.
+    Accept bounded Android resampling (not zero noise at every pixel), prove
+    stage-colored corners and preserved anatomical/equipment colors.
+    """
+    assert int(ui.read_shell("getprop ro.build.version.sdk").strip())>=33,"GPU blueprint requires API33+ signed emulator"
+    _,exercise_id,min_red,min_stage=exercise
+    x1,y1,x2,y2=bounds;w,h=x2-x1,y2-y1
+    assert w>30 and h>30
+    pixels=ui.animation_pixels(bounds)
+    scale=min(w/512,h/384)
+    iw,ih=round(512*scale),round(384*scale)
+    left=(w-iw)//2;top=(h-ih)//2
+    # Select the actual FIT_CENTER source rectangle (not letterbox or controls).
+    # Ignore a one-pixel boundary raster ambiguity, never mask interior noise.
+    rows=[pixels[(y*w+left+1)*4:(y*w+left+iw-1)*4] for y in range(top+1,top+ih-1)]
+    rgb=bytes().join(rows);count=len(rgb)//4
+    assert count>100
+    stage=(26,36,48)
+    def near_stage(r,g,b):return max(abs(r-stage[0]),abs(g-stage[1]),abs(b-stage[2]))<=5
+    near=white=red=grey=0
+    for r,g,b in zip(rgb[0::4],rgb[1::4],rgb[2::4]):
+        low=min(r,g,b);chroma=max(r,g,b)-low
+        near+=near_stage(r,g,b)
+        white+=low>=230 and chroma<=15
+        red+=chroma>=46 and r>g+10 and r>b+20
+        grey+=95<=low<230 and chroma<50
+    # Native 24x24 source corners were >96.5% stage in the audited frames;
+    # allow Android scaling/edge antialiasing while disallowing a white box.
+    window=max(2,round(24*scale));limit=0;total=0
+    for cx,cy in ((left+1,top+1),(left+iw-window-1,top+1),
+                  (left+1,top+ih-window-1),(left+iw-window-1,top+ih-window-1)):
+        for y in range(cy,cy+window):
+            for x in range(cx,cx+window):
+                j=(y*w+x)*4;limit+=near_stage(*pixels[j:j+3]);total+=1
+    if "thumbnail" not in context:
+        # Full viewport letterbox/background is outside the shader input.
+        # Actual near-corner view samples must stay dark even when the source
+        # artwork does not cover them. This catches shading the stage itself.
+        points=((2,2),(w-3,2),(2,h-3),(w-3,h-3))
+        assert all(near_stage(*pixels[(y*w+x)*4:(y*w+x)*4+3]) for x,y in points),"Blueprint shader recolored the guide stage/letterbox"
+    fractions=(near/count,white/count,red/count,grey/count,limit/total)
+    print("Blueprint actual signed framebuffer",exercise_id,context,
+          "stage/bright-neutral/red-orange/grey/corners",fractions,flush=True)
+    assert fractions[0]>=min_stage,"Dark exercise artwork still has large non-stage background regions"
+    assert fractions[1]<=.003,"Dark exercise retains excessive bright neutral/white noise"
+    assert fractions[2]>=min_red,"Dark blueprint washed out red/orange muscle cue"
+    assert fractions[3]>=.03,"Dark blueprint lost grey equipment/body outline contrast"
+    assert fractions[4]>=.85,"Dark blueprint source corners retain a bright background box"
+
+
+def blueprint_thumbnail(root,exercise,theme):
+    name=exercise[0]
+    root=ui.workout_search(root,name)
+    n=ui.exact_control(root,"Exercise details: "+name,require_clickable=True)
+    x1,y1,x2,y2=tuple(map(int,re.findall(r"\d+",n.get("bounds"))))
+    density=int(re.findall(r"\d+",ui.read_shell("wm density"))[-1])/160
+    # Library row: 65dp image before its accessible text column, 10dp margin,
+    # both vertically centered. The decorative thumbnail itself is not a
+    # second focus target and intentionally absent from accessibility tree.
+    size=round(65*density);right=x1-round(10*density)
+    top=(y1+y2-size)//2
+    rect=(right-size,top,right,top+size)
+    blueprint_pixels(rect,exercise,"library thumbnail")
+    raw_evidence("blueprint-thumbnail-"+exercise[1],root,theme)
+    return root
+
+
+def blueprint_inline(root,exercise,theme,context):
+    label="Exercise animation · "+exercise[1]
+    root=wait_seen(root,label)
+    root=ui.scroll_until(root,"Exercise guide",up=True,attempts=12)
+    root=ui.assert_animation(root,exercise[1],pause_resume=True)
+    root=ui.scroll_until(root,label,up=True)
+    root,bounds=ui.full_animation_image(root,label)
+    blueprint_pixels(bounds,exercise,context)
+    raw_evidence("blueprint-"+context+"-"+exercise[1],root,theme)
+    return root
+
+
+def blueprint_warm(root,theme):
+    root=library(root)
+    for exercise in BLUEPRINT_FIXTURES:
+        root=blueprint_thumbnail(root,exercise,theme)
+        root=ui.choose(root,"Exercise details: "+exercise[0])
+        root=blueprint_inline(root,exercise,theme,"online-inline")
+        root=ui.choose(root,"Back")
+    return ui.choose(root,"Back")
+
+
+def blueprint_cached_and_active(root,theme):
+    # All four actual representative public guides warmed online; no network
+    # in this stage. Verify cached inline and real paused fullscreen same tone.
+    for exercise in BLUEPRINT_FIXTURES:
+        root=open_exercise(root,exercise[0])
+        root=blueprint_inline(root,exercise,theme,"offline-inline")
+        if exercise[1]=="assisted-neutral-grip-pull-up":
+            def observe(tree,bounds,phase):
+                blueprint_pixels(bounds,exercise,"library-fullscreen-"+phase)
+                raw_evidence("blueprint-library-fullscreen-"+phase,tree,theme)
+            root=ui.assert_fullscreen_zoom(root,exercise[1],theme,"blueprint-library",observe_fit=observe)
+        root=ui.choose(root,"Back")
+    root=ui.choose(root,"Back")
+    # Enter the actual active workout/set tracker using the known opaque
+    # source exercise; no direct cache/record injection, no network or auth.
+    root=ui.open_workout_planner(root)
+    root=ui.choose(root,"Create routine")
+    root=ui.workout_value(root,"Routine name","QA Blueprint guide")
+    root=ui.close_input()
+    root=ui.workout_add_move(root,BLUEPRINT_FIXTURES[0][0])
+    root=ui.choose(root,"Save routine");root=ui.choose(root,"Start workout")
+    root=blueprint_inline(root,BLUEPRINT_FIXTURES[0],theme,"active-set-guide")
+    def active_observe(tree,bounds,phase):
+        blueprint_pixels(bounds,BLUEPRINT_FIXTURES[0],"active-fullscreen-"+phase)
+        raw_evidence("blueprint-active-fullscreen-"+phase,tree,theme)
+    root=ui.assert_fullscreen_zoom(root,BLUEPRINT_FIXTURES[0][1],theme,"blueprint-active",observe_fit=active_observe)
+    root=ui.scroll_until(root,"Set tracker")
+    root=ui.workout_record_set(root,[("Weight (kg)","20"),("Reps","8")])
+    root=ui.scroll_until(root,"Completed sets: 1 of 3",up=True,attempts=12);ui.require(root,"Completed sets: 1 of 3")
+    root=ui.assert_logged_workout_set(root,1,"20 kg · 8 reps")
+    raw_evidence("blueprint-active-logged-set",root,theme)
+    root=ui.workout_finish(root,"2.5");ui.require(root,"COMPLETED WORKOUT");ui.require(root,"2:30")
+    root=ui.scroll_until(root,"Set 1 · 20 kg · 8 reps")
+    raw_evidence("blueprint-active-completed-set",root,theme)
+    root=ui.choose(root,"Done")
+    root=library(root)
+    return root
+
+
 def published_flow(root,theme):
     root=setup_demo(root,theme)
     online()
     root=warm_media(root,theme)
+    if theme=="dark":root=blueprint_warm(root,theme)
     ui.airplane_mode(True)
     ui.shell("am force-stop "+ui.PACKAGE)
     root=library(ui.start())
@@ -307,6 +467,7 @@ def published_flow(root,theme):
             root=ui.assert_fullscreen_zoom(root,exercise_id,theme,"cloud-cache",from_below=True)
         raw_evidence("offline-cached-"+exercise_id,root,theme)
         root=ui.choose(root,"Back")
+    if theme=="dark":root=blueprint_cached_and_active(root,theme)
     root=open_exercise(root,UNCACHED[0])
     root=fallback(root,UNCACHED[1],theme,"uncached-with-cache",retry=True)
     root=ui.choose(root,"Back")
@@ -321,12 +482,18 @@ def published_flow(root,theme):
     root=ui.scroll_until(root,"Exercise guide",up=True,attempts=12)
     root=ui.assert_animation(root,BENCH[1],pause_resume=True)
     raw_evidence("retry-online-restores-animation",root,theme)
+    if theme=="dark":
+        root=ui.open_workout_planner(root)
+        root=ui.workout_session(root,"QA Blueprint guide",date=ui.DEMO_DATE,duration="2:30",logged_sets=1)
+        root=ui.scroll_until(root,"Set 1 · 20 kg · 8 reps")
+        ui.require(root,"Set 1 · 20 kg · 8 reps")
+        raw_evidence("blueprint-history-after-populated-cache-clear",root,theme)
 
 
 def legacy_flow(root,theme,section):
     root=setup_demo(root,theme)
     online()
-    root=warm_media(root,theme,ui.WORKOUT_DEMOS if section=="workout-library" else (ui.WORKOUT_DEMOS[0],ui.WORKOUT_DEMOS[-1]))
+    root=warm_media(root,theme,ui.WORKOUT_DEMOS if section=="workout-library" else ((ui.WORKOUT_DEMOS[0],ui.WORKOUT_DEMOS[2],ui.WORKOUT_DEMOS[-1]) if section=="workout-session" else (ui.WORKOUT_DEMOS[0],ui.WORKOUT_DEMOS[-1])))
     # Exact existing routines, timers, history, upgrade and offline
     # animation assertions remain intact. Preload verified public bytes only.
     if section=="workout-library":

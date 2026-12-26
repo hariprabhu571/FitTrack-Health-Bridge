@@ -126,5 +126,34 @@ class PrivateArtistBodyTest {
             }
         }finally{dir.deleteRecursively()}
     }
+    @Test fun continuousWaistGuideFollowsSurfaceAndThreeColorLegend(){
+        val neutralTop=PrivateWaistSurfaceStyle.rgba(.04f,.445f,.138f)
+        val superiorRectus=PrivateWaistSurfaceStyle.rgba(.04f,.392f,.138f)
+        val upper=PrivateWaistSurfaceStyle.rgba(.04f,.275f,.145f)
+        val lower=PrivateWaistSurfaceStyle.rgba(.04f,.075f,.135f)
+        val oblique=PrivateWaistSurfaceStyle.rgba(.14f,.245f,.07f)
+        val back=PrivateWaistSurfaceStyle.rgba(.04f,.25f,-.1f)
+        val serratus=PrivateWaistSurfaceStyle.rgba(.16f,.42f,.06f)
+        val lowerSerratus=PrivateWaistSurfaceStyle.rgba(.15f,.34f,.08f)
+        val sideOblique=PrivateWaistSurfaceStyle.rgba(.164f,.24f,.005f)
+        assertTrue(neutralTop[3]<.02f&&back[3]<.02f&&serratus[3]<.02f&&lowerSerratus[3]<.02f)
+        assertTrue(sideOblique[3]>.65f&&sideOblique[0]>sideOblique[1]&&sideOblique[1]>sideOblique[2])
+        assertTrue(upper[3]>.65f&&upper[0]>upper[2])
+        assertTrue(superiorRectus[3]>.65f&&superiorRectus[0]>superiorRectus[2])
+        assertTrue(lower[3]>.65f&&lower[2]>lower[0])
+        assertTrue(oblique[3]>.65f&&oblique[0]>oblique[1]&&oblique[1]>oblique[2])
+        // Midline and observed transverse groove stay translucent, not a hard gap.
+        assertTrue(PrivateWaistSurfaceStyle.rgba(0f,.27f,.145f)[3]>.5f)
+        assertTrue(PrivateWaistSurfaceStyle.rgba(.04f,.291f,.145f)[3]>.5f)
+        val points=floatArrayOf(.04f,.275f,.145f,.04f,.075f,.135f,.14f,.245f,.07f)
+        val samples=PrivateWaistSurfaceStyle.indexed(points)
+        val repeated=PrivateWaistSurfaceStyle.expanded(samples,intArrayOf(0,1,2,2,0,1))
+        assertArrayEquals(repeated.copyOfRange(0,4),repeated.copyOfRange(16,20))
+        val artist=read(fixture(version=3))
+        val mesh=artist.build(HumanBodyMesh.Inputs())
+        assertEquals(listOf("Upper abs (rectus)","Lower abs (rectus)","Obliques"),artist.subgroupLabels(HumanBodyMesh.Region.WAIST))
+        assertEquals(mesh.vertexCount*4,requireNotNull(mesh.waistTints).size)
+        assertArrayEquals(mesh.waistTints!!,artist.build(HumanBodyMesh.Inputs(165f,mapOf("waist" to 78f))).waistTints!!)
+    }
 }
 

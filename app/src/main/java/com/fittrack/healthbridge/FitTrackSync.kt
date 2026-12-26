@@ -26,6 +26,7 @@ import kotlin.reflect.KClass
 object FitTrackSync {
  const val PREFS = "fittrack_sync"
  private val mutex = Mutex()
+ internal val refreshInProgress:Boolean get()=mutex.isLocked
  private val types = listOf(
   StepsRecord::class, SleepSessionRecord::class, NutritionRecord::class,
   WeightRecord::class, BodyFatRecord::class, HydrationRecord::class,

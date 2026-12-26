@@ -10,6 +10,14 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.time.LocalDate
 
+/** Avoid Android's raw Java Map constructor; retain the same numeric Float values and
+ * original key iteration order. The cloud projection canonicalizes its keys separately. */
+internal fun cloudTapeSnapshotJson(snapshot:TapeSnapshot):JSONObject{
+    val values=JSONObject()
+    snapshot.values.forEach{(key,value)->values.put(key,value)}
+    return JSONObject().put("time",snapshot.timestamp).put("values",values)
+}
+
 /** Additive adapter for actual SharedPreferences stores. No preview, active drafts,
  * raw preference exports, credentials, tokens, settings, images or HC cache sync.
  * Typed, explicitly allowlisted content only. Run reads/merges on main thread,
@@ -100,7 +108,7 @@ internal class FitTrackCloudLocalStore(context:Context):FitTrackCloudSync.LocalS
             add("scale_records",hash(line),JSONObject().put("line",line))
         }
         TapeHistory.read(prefs("fittrack_body_measurements")).forEach{r->
-            val item=tape(JSONObject().put("time",r.timestamp).put("values",JSONObject(r.values.toSortedMap())))
+            val item=tape(cloudTapeSnapshotJson(r))
             add("tape_records",hash(item.toString()),item)
         }
         goals.forEach{k->local.getString(k,null)?.takeIf{validGoal(k,it)}?.let{add("goals",k,JSONObject().put("value",it))}}
@@ -128,7 +136,7 @@ internal class FitTrackCloudLocalStore(context:Context):FitTrackCloudSync.LocalS
         val logs=array(local,"logs");val routines=array(local,WorkoutStore.ROUTINES);val sessions=array(local,WorkoutStore.SESSIONS)
         val hp=prefs("fittrack_habits");val he=hp.edit();val habits=array(hp,"items");val checks=objectMap(hp,"logs");val amounts=objectMap(hp,"amounts")
         val sp=prefs("hb411_history");val scale=sp.getString("records","").orEmpty().lineSequence().filter{it.isNotBlank()}.toMutableList()
-        val tp=prefs("fittrack_body_measurements");val allTape=TapeHistory.read(tp).map{JSONObject().put("time",it.timestamp).put("values",JSONObject(it.values))}.toMutableList()
+        val tp=prefs("fittrack_body_measurements");val allTape=TapeHistory.read(tp).map(::cloudTapeSnapshotJson).toMutableList()
         val gp=prefs("fittrack_goals");val ge=gp.edit();val pp=prefs("hb411_profile");val pe=pp.edit()
         fun upsert(target:JSONArray,id:String,item:JSONObject){
             val matches=(0 until target.length()).filter{target.getJSONObject(it).getString("id")==id}

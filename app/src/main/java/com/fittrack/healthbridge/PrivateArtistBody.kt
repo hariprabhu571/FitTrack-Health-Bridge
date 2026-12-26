@@ -124,7 +124,29 @@ internal class PrivateArtistBody private constructor(
         private fun mix(a:Float,b:Float,t:Float)=a+(b-a)*t
     }
 
-    fun subgroupLabels(region:HumanBodyMesh.Region)=labelsFor(formatVersion)[region]
+    fun subgroupLabels(region:HumanBodyMesh.Region)=if(region==HumanBodyMesh.Region.WAIST)
+        listOf("Upper abs (rectus)","Lower abs (rectus)","Obliques") else labelsFor(formatVersion)[region]
+
+    // Keep the existing user-owned sculpt and all its vertex/triangle data.
+    // Continuous tint depends on the immutable reference coordinates, not
+    // screen position or the currently fitted body shape.
+    private val waistGuide by lazy { PrivateWaistSurfaceStyle.indexed(templates[0].points) }
+    private val waistTints by lazy { PrivateWaistSurfaceStyle.expanded(waistGuide,triangles) }
+    private val displayRegions by lazy {
+        // The inferior rectus guide extends across a small anterior-hip edge
+        // of the old region partition. Align picking and other region tint
+        // with the visible educational waist surface without touching geometry.
+        regionIds.copyOf().apply {
+            val hip=HumanBodyMesh.Region.HIP.ordinal
+            val waist=HumanBodyMesh.Region.WAIST.ordinal
+            for(face in indices){
+                if(this[face]!=hip||groups[face]!=1)continue
+                var a=0;var z=0f
+                for(k in 0..2){val v=triangles[face*3+k];a+=waistGuide[v*4+3].toInt() and 255;z+=templates[0].points[v*3+2]}
+                if(a>=3*135&&z>3*.075f)this[face]=waist
+            }
+        }
+    }
 
     /**
      * One-ring contour smoothing on the immutable indexed artist topology.
@@ -210,12 +232,12 @@ internal class PrivateArtistBody private constructor(
         for(i in triangles.indices){
             val src=triangles[i]*3;val dst=i*7;val face=i/3
             for(j in 0..2){out[dst+j]=points[src+j];out[dst+3+j]=normals[src+j]}
-            out[dst+6]=regionIds[face].toFloat()
+            out[dst+6]=displayRegions[face].toFloat()
             subgroup[i]=groups[face].toFloat()
         }
         // The approved educational sculpt uses its original simplified groin
         // surface; the built-in fallback keeps its own existing trunks.
-        return HumanBodyMesh.Mesh(out,FloatArray(triangles.size),subgroups=subgroup,sculptTints=contourTints)
+        return HumanBodyMesh.Mesh(out,FloatArray(triangles.size),subgroups=subgroup,sculptTints=contourTints,waistTints=waistTints)
     }
 
     private fun fitLocal(base:FloatArray,factors:FloatArray):FloatArray{

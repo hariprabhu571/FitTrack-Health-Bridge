@@ -19,6 +19,14 @@ internal object WorkoutDomain {
     fun metricUnit(s:String)=when(s){"weight"->"kg";"reps"->"reps";"duration"->"s";"distance"->"km";else->""}
     fun defaultTarget(s:String)=when(s){"weight"->0.0;"reps"->10.0;"duration"->60.0;"distance"->1.0;else->0.0}
     fun fmt(n:Double)=if(n%1==0.0)n.toLong().toString() else String.format(Locale.US,"%.3f",n).trimEnd('0').trimEnd('.')
+    /** Display real recorded minutes rounded to the nearest whole second;
+     * the precise numeric source value remains unchanged in storage. */
+    fun durationText(minutes:Double):String{
+        require(minutes.isFinite()&&minutes>=0)
+        val seconds=(minutes*60.0).coerceAtMost(Long.MAX_VALUE.toDouble()).let{kotlin.math.floor(it+0.5).toLong()}
+        return if(seconds>=3600)String.format(Locale.US,"%d:%02d:%02d",seconds/3600,(seconds/60)%60,seconds%60)
+            else String.format(Locale.US,"%d:%02d",seconds/60,seconds%60)
+    }
     fun validValue(key:String,n:Double):Boolean=n.isFinite()&&when(key){
         "weight"->n in 0.0..1000.0
         "reps"->n in 1.0..1000.0&&n%1==0.0
@@ -79,11 +87,15 @@ internal object WorkoutDomain {
     }
     /** Per-movement elapsed wall clock and user-controlled rest stopwatch.
      * Each movement position owns its elapsed time (including repeated exercise IDs).
-     * A zero start is the untracked state used when upgrading older active drafts.
-     * Rest accumulates only after explicit start and never pauses the elapsed clock. */
-    data class ExerciseTiming(val activeIndex:Int=0,val startedMs:Long=0,val accumulatedMs:Map<Int,Long> = emptyMap(),val restStartedMs:Long=0,val restAccumulatedMs:Map<Int,Long> = emptyMap()){
+     * A zero start without an explicit pause is the untracked legacy draft state.
+     * Explicit pauses are per movement and survive switching and process restart.
+     * Rest is a subset of elapsed time and stops at a pause/switch boundary. */
+    data class ExerciseTiming(val activeIndex:Int=0,val startedMs:Long=0,val accumulatedMs:Map<Int,Long> = emptyMap(),val restStartedMs:Long=0,val restAccumulatedMs:Map<Int,Long> = emptyMap(),val pausedIndices:Set<Int> = emptySet(),val pauseStartedMs:Long=0,val excludedPauseMs:Long=0){
         init{
             require(activeIndex>=0&&startedMs>=0&&restStartedMs>=0&&(restStartedMs==0L||startedMs>0))
+            require(pausedIndices.all{it>=0&&it in accumulatedMs}&&pauseStartedMs>=0&&excludedPauseMs>=0)
+            require((pauseStartedMs>0)==(activeIndex in pausedIndices))
+            require(!paused()||startedMs==0L)
             require(accumulatedMs.all{(index,ms)->index>=0&&ms>=0}&&restAccumulatedMs.all{(index,ms)->index>=0&&ms>=0})
         }
         private fun addDuration(saved:Long,since:Long,now:Long):Long{
@@ -91,19 +103,34 @@ internal object WorkoutDomain {
             // Clock corrections cannot produce negative elapsed or overflow saved time.
             return saved+current.coerceAtMost(Long.MAX_VALUE-saved)
         }
+        fun paused()=activeIndex in pausedIndices
+        fun initialized()=startedMs>0||paused()
         fun elapsed(index:Int,now:Long):Long=addDuration(accumulatedMs[index]?:0L,if(index==activeIndex)startedMs else 0L,now)
         fun resting()=restStartedMs>0L
         fun restElapsed(index:Int,now:Long):Long=addDuration(restAccumulatedMs[index]?:0L,if(index==activeIndex)restStartedMs else 0L,now).coerceAtMost(elapsed(index,now))
+        fun totalExcludedPause(now:Long)=addDuration(excludedPauseMs,pauseStartedMs,now)
         fun toggleRest(now:Long):ExerciseTiming{
-            require(startedMs>0&&now>0)
+            require(startedMs>0&&now>0&&!paused())
             return if(resting())copy(restStartedMs=0,restAccumulatedMs=restAccumulatedMs+(activeIndex to restElapsed(activeIndex,now)))
             else copy(restStartedMs=now)
         }
+        fun togglePause(now:Long):ExerciseTiming{
+            require(initialized()&&now>0)
+            return if(paused()){
+                copy(startedMs=now,pausedIndices=pausedIndices-activeIndex,pauseStartedMs=0,excludedPauseMs=totalExcludedPause(now))
+            }else{
+                copy(startedMs=0,accumulatedMs=snapshot(now),restStartedMs=0,restAccumulatedMs=restSnapshot(now),
+                    pausedIndices=pausedIndices+activeIndex,pauseStartedMs=now)
+            }
+        }
         fun activate(index:Int,now:Long):ExerciseTiming{
             require(index>=0&&now>0)
-            if(index==activeIndex&&startedMs>0)return this
-            // Switching away stops the rest stopwatch and saves the prior elapsed time.
-            return ExerciseTiming(index,now,snapshot(now),0,restSnapshot(now))
+            if(index==activeIndex&&initialized())return this
+            // Switching away banks time and stops rest. A previously explicitly
+            // paused movement stays paused when revisited until the user resumes.
+            val targetPaused=index in pausedIndices
+            return ExerciseTiming(index,if(targetPaused)0 else now,snapshot(now),0,restSnapshot(now),pausedIndices,
+                if(targetPaused)now else 0,totalExcludedPause(now))
         }
         fun snapshot(now:Long)=if(startedMs>0)accumulatedMs+(activeIndex to elapsed(activeIndex,now)) else accumulatedMs.toMap()
         fun restSnapshot(now:Long):Map<Int,Long>{
@@ -111,22 +138,34 @@ internal object WorkoutDomain {
             return keys.associateWith{restElapsed(it,now)}
         }
         fun toJson()=JSONObject().put("activeIndex",activeIndex).put("startedMs",startedMs).put("accumulatedMs",timingsJson(accumulatedMs)).put("restStartedMs",restStartedMs).put("restAccumulatedMs",timingsJson(restAccumulatedMs))
+            .put("pausedIndices",JSONArray(pausedIndices.sorted())).put("pauseStartedMs",pauseStartedMs).put("excludedPauseMs",excludedPauseMs)
         companion object{
-            fun from(j:JSONObject?)=if(j==null)ExerciseTiming()else ExerciseTiming(j.optInt("activeIndex"),j.optLong("startedMs"),readTimings(j.optJSONObject("accumulatedMs")),j.optLong("restStartedMs"),readTimings(j.optJSONObject("restAccumulatedMs")))
+            fun from(j:JSONObject?)=if(j==null)ExerciseTiming()else ExerciseTiming(j.optInt("activeIndex"),j.optLong("startedMs"),readTimings(j.optJSONObject("accumulatedMs")),j.optLong("restStartedMs"),readTimings(j.optJSONObject("restAccumulatedMs")),readIndices(j.optJSONArray("pausedIndices")),j.optLong("pauseStartedMs"),j.optLong("excludedPauseMs"))
         }
     }
+    private fun readIndices(j:JSONArray?):Set<Int> = if(j==null)emptySet() else (0 until j.length()).map{j.getInt(it)}.toSet()
     private fun timingsJson(values:Map<Int,Long>)=JSONObject(values.mapKeys{it.key.toString()})
     private fun readTimings(j:JSONObject?):Map<Int,Long> = if(j==null)emptyMap()else j.keys().asSequence().associate{it.toInt() to j.getLong(it)}
     fun validateEntries(plan:Routine,entries:List<SetEntry>){
         require(entries.map{it.moveIndex to it.setIndex}.distinct().size==entries.size)
         entries.forEach{e->val move=plan.moves[e.moveIndex];require(e.setIndex in 0 until move.sets&&e.values.keys==move.measures.toSet())}
     }
+    data class ExerciseNavigation(val previous:Int?,val next:Int?)
     data class Draft(val id:String,val plan:Routine,val startedMs:Long,val date:LocalDate,val entries:List<SetEntry> = emptyList(),val rest:Rest=Rest(),val exerciseTiming:ExerciseTiming=ExerciseTiming(startedMs=startedMs)){
-        init{require(validUuid(id)&&startedMs>0);validateEntries(plan,entries);require(exerciseTiming.activeIndex in plan.moves.indices&&exerciseTiming.accumulatedMs.keys.all{it in plan.moves.indices}&&exerciseTiming.restAccumulatedMs.keys.all{it in plan.moves.indices})}
+        init{require(validUuid(id)&&startedMs>0);validateEntries(plan,entries);require(exerciseTiming.activeIndex in plan.moves.indices&&exerciseTiming.accumulatedMs.keys.all{it in plan.moves.indices}&&exerciseTiming.restAccumulatedMs.keys.all{it in plan.moves.indices}&&exerciseTiming.pausedIndices.all{it in plan.moves.indices})}
+        fun navigation():ExerciseNavigation{
+            val index=exerciseTiming.activeIndex
+            return ExerciseNavigation((index-1).takeIf{it in plan.moves.indices},(index+1).takeIf{it in plan.moves.indices})
+        }
         fun activateExercise(move:Int,now:Long):Draft{
             require(move in plan.moves.indices);return copy(exerciseTiming=exerciseTiming.activate(move,now))
         }
         fun toggleExerciseRest(now:Long)=copy(exerciseTiming=exerciseTiming.toggleRest(now))
+        fun toggleExercisePause(now:Long)=copy(exerciseTiming=exerciseTiming.togglePause(now))
+        fun reviewedDurationMs(now:Long):Long{
+            val wall=(now-startedMs).coerceAtLeast(0)
+            return wall-exerciseTiming.totalExcludedPause(now).coerceAtMost(wall)
+        }
         fun record(move:Int,set:Int,values:Map<String,Double>,now:Long):Draft{
             require(now>0)
             val entry=SetEntry(move,set,values.toMap())
@@ -146,14 +185,14 @@ internal object WorkoutDomain {
             }
             return copy(plan=nextPlan,entries=nextEntries)
         }
-        fun finish(timestamp:Long,minutes:Double,now:Long=timestamp)=Session(id,plan,startedMs,timestamp,date,minutes,entries.toList(),exerciseTiming.snapshot(now),exerciseTiming.restSnapshot(now))
+        fun finish(timestamp:Long,minutes:Double,now:Long=timestamp)=Session(id,plan,startedMs,timestamp,date,minutes,entries.toList(),exerciseTiming.snapshot(now),exerciseTiming.restSnapshot(now),exerciseTiming.pausedIndices.toSet(),exerciseTiming.totalExcludedPause(now))
         fun toJson()=JSONObject().put("id",id).put("plan",plan.toJson()).put("startedMs",startedMs).put("date",date.toString()).put("entries",JSONArray(entries.map{it.toJson()})).put("rest",rest.toJson()).put("exerciseTiming",exerciseTiming.toJson())
         companion object{fun from(j:JSONObject)=Draft(j.getString("id"),Routine.from(j.getJSONObject("plan")),j.getLong("startedMs"),LocalDate.parse(j.getString("date")),objects(j.getJSONArray("entries")).map(SetEntry::from),Rest.from(j.optJSONObject("rest")),ExerciseTiming.from(j.optJSONObject("exerciseTiming")))}
     }
-    data class Session(val id:String,val plan:Routine,val startedMs:Long,val timestamp:Long,val date:LocalDate,val minutes:Double,val entries:List<SetEntry>,val exerciseElapsedMs:Map<Int,Long> = emptyMap(),val exerciseRestMs:Map<Int,Long> = emptyMap()){
-        init{require(validUuid(id)&&startedMs>0&&timestamp>0&&minutes.isFinite()&&minutes>0&&minutes<=1440&&entries.isNotEmpty());validateEntries(plan,entries);require(exerciseElapsedMs.all{(index,ms)->index in plan.moves.indices&&ms>=0});require(exerciseRestMs.all{(index,ms)->index in exerciseElapsedMs&&ms>=0&&ms<=exerciseElapsedMs.getValue(index)})}
-        fun toJson()=JSONObject().put("id",id).put("plan",plan.toJson()).put("startedMs",startedMs).put("timestamp",timestamp).put("date",date.toString()).put("minutes",minutes).put("entries",JSONArray(entries.map{it.toJson()})).put("exerciseElapsedMs",timingsJson(exerciseElapsedMs)).put("exerciseRestMs",timingsJson(exerciseRestMs))
-        companion object{fun from(j:JSONObject)=Session(j.getString("id"),Routine.from(j.getJSONObject("plan")),j.getLong("startedMs"),j.getLong("timestamp"),LocalDate.parse(j.getString("date")),j.getDouble("minutes"),objects(j.getJSONArray("entries")).map(SetEntry::from),readTimings(j.optJSONObject("exerciseElapsedMs")),readTimings(j.optJSONObject("exerciseRestMs")))}
+    data class Session(val id:String,val plan:Routine,val startedMs:Long,val timestamp:Long,val date:LocalDate,val minutes:Double,val entries:List<SetEntry>,val exerciseElapsedMs:Map<Int,Long> = emptyMap(),val exerciseRestMs:Map<Int,Long> = emptyMap(),val exercisePausedIndices:Set<Int> = emptySet(),val excludedPauseMs:Long=0){
+        init{require(validUuid(id)&&startedMs>0&&timestamp>0&&minutes.isFinite()&&minutes>0&&minutes<=1440&&entries.isNotEmpty());validateEntries(plan,entries);require(exerciseElapsedMs.all{(index,ms)->index in plan.moves.indices&&ms>=0});require(exerciseRestMs.all{(index,ms)->index in exerciseElapsedMs&&ms>=0&&ms<=exerciseElapsedMs.getValue(index)});require(exercisePausedIndices.all{it in plan.moves.indices&&it in exerciseElapsedMs}&&excludedPauseMs>=0)}
+        fun toJson()=JSONObject().put("id",id).put("plan",plan.toJson()).put("startedMs",startedMs).put("timestamp",timestamp).put("date",date.toString()).put("minutes",minutes).put("entries",JSONArray(entries.map{it.toJson()})).put("exerciseElapsedMs",timingsJson(exerciseElapsedMs)).put("exerciseRestMs",timingsJson(exerciseRestMs)).apply{if(exercisePausedIndices.isNotEmpty())put("exercisePausedIndices",JSONArray(exercisePausedIndices.sorted()));if(excludedPauseMs>0)put("excludedPauseMs",excludedPauseMs)}
+        companion object{fun from(j:JSONObject)=Session(j.getString("id"),Routine.from(j.getJSONObject("plan")),j.getLong("startedMs"),j.getLong("timestamp"),LocalDate.parse(j.getString("date")),j.getDouble("minutes"),objects(j.getJSONArray("entries")).map(SetEntry::from),readTimings(j.optJSONObject("exerciseElapsedMs")),readTimings(j.optJSONObject("exerciseRestMs")),readIndices(j.optJSONArray("exercisePausedIndices")),j.optLong("excludedPauseMs"))}
     }
     fun previous(sessions:List<Session>,exerciseId:String,setIndex:Int):SetEntry?{
         for(session in sessions.sortedByDescending{it.timestamp}){

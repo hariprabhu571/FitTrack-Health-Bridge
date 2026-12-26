@@ -82,10 +82,37 @@ object FitTrackUi {
         addView(badge,FrameLayout.LayoutParams(dp(activity,30),dp(activity,30),Gravity.CENTER))
         setOnClickListener{onTap()}
     }
+    private class ManualSyncShortcut(
+        activity:Activity,
+        onFinished:(()->Unit)?
+    ):FrameLayout(activity),FitTrackManualSync.Indicator{
+        private val glyph=icon(activity,"sync",FitTrackTheme.palette(activity).text).apply{
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        private val progress=android.widget.ProgressBar(activity,null,android.R.attr.progressBarStyleSmall).apply{
+            indeterminateTintList=ColorStateList.valueOf(FitTrackTheme.palette(activity).accent)
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        init{
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            isFocusable=true
+            foreground=ripple(activity,android.graphics.Color.TRANSPARENT,24)
+            addView(glyph,FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),Gravity.CENTER))
+            addView(progress,FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),Gravity.CENTER))
+            setOnClickListener{FitTrackManualSync.start(activity,onFinished)}
+            FitTrackManualSync.observe(this)
+        }
+        override fun showRunning(value:Boolean){
+            contentDescription=if(value)"Sync in progress" else "Manual sync"
+            isEnabled=!value;isClickable=!value
+            glyph.visibility=if(value)View.GONE else View.VISIBLE
+            progress.visibility=if(value)View.VISIBLE else View.GONE
+        }
+    }
     /** Shared branded line. The demo badge is also the existing exit-demo action. */
     fun brandHeader(activity:Activity,remindersAction:(()->Unit)?=null):LinearLayout=
-        brandHeader(activity,remindersAction,null)
-    fun brandHeader(activity:Activity,remindersAction:(()->Unit)?,profileAction:(()->Unit)?):LinearLayout{
+        brandHeader(activity,remindersAction,null,null)
+    fun brandHeader(activity:Activity,remindersAction:(()->Unit)?,profileAction:(()->Unit)?,onManualSyncFinished:(()->Unit)?=null):LinearLayout{
         val p=FitTrackTheme.palette(activity)
         val sample=Demo.enabled(activity)
         // The system-invoked Health Connect rationale is not an in-app
@@ -98,14 +125,14 @@ object FitTrackUi {
             minimumHeight=dp(activity,if(showProfile)48 else 28)
         }
         header.addView(icon(activity,"brand",p.accent),LinearLayout.LayoutParams(dp(activity,18),dp(activity,18)).apply{marginEnd=dp(activity,7)})
-        val brand=label(activity,"FITTRACK AI",11.5f,false,true).apply{
+        val brand=label(activity,"FITTRACK",11.5f,false,true).apply{
             letterSpacing=.13f;isSingleLine=true
             val cfg=activity.resources.configuration
-            if(showProfile&&(cfg.screenWidthDp<360||cfg.fontScale>1.15f)){
-                // Keep both trailing actions visible with narrower displays or
-                // larger fonts; only the decorative wordmark can ellipsize.
-                val reserved=(if(bodyScreen)8 else 22)+12+25+42+48+20+(if(sample)(48*cfg.fontScale).toInt() else 0)
-                maxWidth=dp(activity,(cfg.screenWidthDp-reserved).coerceAtLeast(50))
+            if(showProfile){
+                // Preserve all three equal trailing touch targets and DEMO.
+                // Only the decorative wordmark may ellipsize on narrow/large text displays.
+                val reserved=(if(bodyScreen)8 else 22)+12+25+48+48+48+4+(if(sample)kotlin.math.ceil(48*cfg.fontScale).toInt() else 0)
+                maxWidth=dp(activity,(cfg.screenWidthDp-reserved).coerceAtLeast(0))
                 ellipsize=android.text.TextUtils.TruncateAt.END
             }
         }
@@ -122,7 +149,9 @@ object FitTrackUi {
         header.addView(View(activity),LinearLayout.LayoutParams(0,1,1f))
         val bell=FrameLayout(activity).apply{
             contentDescription="Reminders";isClickable=true;isFocusable=true
-            addView(icon(activity,"bell",p.text),FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            foreground=ripple(activity,android.graphics.Color.TRANSPARENT,24)
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            addView(icon(activity,"bell",p.text),FrameLayout.LayoutParams(dp(activity,20),dp(activity,20),if(showProfile)Gravity.CENTER else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             setOnClickListener{
                 if(remindersAction!=null)remindersAction.invoke()
                 else activity.startActivity(android.content.Intent(activity,MainActivity::class.java).apply{
@@ -131,8 +160,9 @@ object FitTrackUi {
                 })
             }
         }
-        header.addView(bell,LinearLayout.LayoutParams(dp(activity,42),dp(activity,28)))
+        header.addView(bell,LinearLayout.LayoutParams(dp(activity,if(showProfile)48 else 42),dp(activity,if(showProfile)48 else 28)))
         if(showProfile){
+            header.addView(ManualSyncShortcut(activity,onManualSyncFinished),LinearLayout.LayoutParams(dp(activity,48),dp(activity,48)).apply{gravity=Gravity.CENTER_VERTICAL})
             header.addView(profileHeaderShortcut(activity,sample){
                 if(profileAction!=null)profileAction.invoke()
                 else activity.startActivity(android.content.Intent(activity,MainActivity::class.java).apply{
