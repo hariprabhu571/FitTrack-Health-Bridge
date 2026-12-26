@@ -466,8 +466,8 @@ def import_synthetic_body_model(root):
                 output.write(struct.pack(">3i2B",3*region,3*region+1,3*region+2,region,2 if region==3 else 0))
         shell("mkdir -p /sdcard/Download")
         adb("push",str(fixture),"/sdcard/Download/"+name)
-    root=scroll_until(root,"Select region",up=True)
-    root=choose(root,"Select region")
+    root=scroll_to_control(root,"Select areas")
+    root=choose(root,"Select areas")
     # Document picker is a separate package; do not use choose/wait_ui for this transition.
     tap_node(require(root,"Import body model"))
     picker=wait_document_ui()
@@ -538,6 +538,49 @@ def wait_body_model(root):
             return root,bounds
         root=wait_ui()
     raise AssertionError("Offline body model did not finish loading")
+
+BODY_AREAS=("Head","Neck","Shoulders","Chest","Waist","Hip","Back","Upper arm","Forearm","Wrist","Hand","Thigh","Calf","Foot")
+TAPE_AREAS={"Neck","Chest","Waist","Hip","Upper arm","Wrist","Thigh","Calf"}
+
+def select_body_area(root,area):
+    root=scroll_to_control(root,"Select areas")
+    root=choose(root,"Select areas")
+    root=choose(root,area)
+    root=scroll_until(root,"Body View",up=True)
+    return wait_body_model(root)[0]
+
+def assert_body_callouts(root,selected=None,reference=False):
+    nodes=[n for n in root.iter("node") if n.get("visible-to-user","true")!="false"]
+    desc=[(n.get("content-desc") or "") for n in nodes]
+    assert not any(x.startswith("Select ") and "hotspot" in x for x in desc),"Retired static hotspot remains"
+    overview=[n for n in nodes if " reference label" in (n.get("content-desc") or "")]
+    selected_nodes=[n for n in nodes if "selected measurement" in (n.get("content-desc") or "")]
+    if reference and selected is None:
+        assert len(overview)==14, "Reference full-body must expose all 14 callouts: "+str([n.get("content-desc") for n in overview])
+        assert not selected_nodes,"Unselected reference overview contains selected card"
+        names=set();boxes=[]
+        for n in overview:
+            label=n.get("content-desc");name=label.split(" reference label")[0];names.add(name)
+            if name in TAPE_AREAS:
+                assert re.search(r" · [0-9]+\.[0-9] cm$",label),label
+            else:assert label==name+" reference label",label
+            box=tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
+            assert len(box)==4 and box[2]>box[0] and box[3]>box[1],label
+            for other,ob in boxes:
+                assert min(box[2],ob[2])<=max(box[0],ob[0]) or min(box[3],ob[3])<=max(box[1],ob[1]),f"Overlapping Reference callouts: {name} and {other}"
+            boxes.append((name,box))
+        assert names==set(BODY_AREAS),names
+        require(root,"Waist reference label · 81.7 cm")
+    else:
+        assert not overview,"Unselected reference labels leaked into current/previous or close-up"
+        assert (len(selected_nodes)==1 if selected is not None else not selected_nodes),str(desc)
+        if selected is not None:require(root,selected+" selected measurement")
+
+def assert_close_body_focus(root):
+    root=scroll_to_control(root,"Reset")
+    zoom=next(n.get("text","") for n in root.iter("node") if n.get("content-desc")=="Reset")
+    assert re.fullmatch(r"[0-9]+%",zoom) and int(zoom[:-1])>=300, "Selected area must zoom closely: "+zoom
+    return scroll_until(root,"Body View",up=True)
 
 def tap_demo_weight_point(root,index):
     """Tap a real plotted sample point on the 7-day scale chart.
@@ -668,6 +711,24 @@ def tour(root,theme,section="full"):
             assert not any((n.get("text") or "")=="Measurement status" for n in root.iter("node")), "Old status card remains"
         capture("measure-body-composition","Lean Body Mass, 65.3 kg")
         root=assert_card_target(root,"Lean Body Mass")
+        # The card itself still opens Trends. The independent info action
+        # instead stays on Measure and scrolls to the selected bottom panel.
+        if theme=="dark":
+            root=scroll_to_control(root,"Information about BMI",up=True)
+            go("Information about BMI")
+            root=scroll_until(root,"Body composition information")
+            require(root,"Overweight range")
+            root=scroll_until(root,"BMI 22 comparison")
+            require(root,"Class III")
+            root=scroll_until(root,"CDC adult BMI screening:")
+            assert any(n.get("content-desc")=="Measure" and n.get("selected")=="true" for n in root.iter("node")), "Info action left Measure"
+            root=scroll_to_control(root,"Information about BFR",up=True)
+            go("Information about BFR")
+            root=scroll_until(root,"Body composition information")
+            require(root,"No validated personal range")
+            root=scroll_until(root,"No established personal range")
+            root=scroll_until(root,"NIH bioimpedance consensus:")
+            assert any(n.get("content-desc")=="Measure" and n.get("selected")=="true" for n in root.iter("node")), "Info action left Measure"
         root=scroll_until(root,"Visceral Fat Index, 11",up=True)
         go("Visceral Fat Index")
         capture("measure-visceral-trend","Visceral Fat Index · 7 days")
@@ -675,6 +736,7 @@ def tour(root,theme,section="full"):
         go("Trends & History")
         root=scroll_until(root,"Weight · 7 days")
         capture("measure-weight-7-days","Weight · 7 days")
+        require(root,"Range change ·")
         root=scroll_until(root,"Sample scale readings · 7 of 7 recorded days")
         capture("measure-weight-7-days-coverage","Sample scale readings · 7 of 7 recorded days")
         root=scroll_until(root,"Weight chart.",up=True)
@@ -696,11 +758,17 @@ def tour(root,theme,section="full"):
                 coords=[list(map(int,re.findall(r"\d+",visible[label].get("bounds","")))) for label in expected_cards[:3]]
                 assert len({r[0] for r in coords})==3 and max(r[1] for r in coords)-min(r[1] for r in coords)<=2,"Expected three cards in first row"
             assert not any("Measurement history" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+            assert not any((n.get("text") or "") in ("Unchanged","Calculated","BMI-based","BMI 22 reference","Demo sample")
+                for n in root.iter("node")), "Redundant body metric card labels remain"
+            if visible["BFR"] is not None:
+                assert "percentage points" in visible["BFR"].get("content-desc",""), "BFR change is not readable as percentage points"
             if len(seen)==len(expected_cards): break
             shell("input swipe 510 1700 510 650 390");root=wait_ui()
         assert set(expected_cards)==seen,"Missing body metric cards: "+str(set(expected_cards)-seen)
         capture("measure-body-metrics","Lean Body Mass")
         root=assert_card_target(root,"Lean Body Mass")
+        root=scroll_until(root,"BMI, 27.6",up=True);go("BMI")
+        root=scroll_until(root,"BMI · 7 days",up=True);require(root,"Range change ·");require(root,"Range change")
         go("Measure")
         go("Start measurement")
         # Demo preview is inline, not persisted and uses the existing app page.
@@ -729,13 +797,16 @@ def tour(root,theme,section="full"):
         go("3D body view")
         root,bounds=wait_body_model(root)
         time.sleep(1);root,bounds=wait_body_model(wait_ui())
-        capture("body","Select Waist hotspot")
+        capture("body","Interactive body model")
+        assert_body_callouts(root)
+        assert not any((n.get("content-desc") or "") in ("Show muscle atlas","Show body shape","Model credits") for n in root.iter("node")),"Retired model controls still visible"
         assert not any(n.get("text")=="Key Measurements" for n in root.iter("node")),"Retired Key Measurements panel remains"
         x1,y1,x2,y2=bounds
         y=(y1+y2)//2
         shell("input swipe %d %d %d %d 550"%(x1+(x2-x1)//4,y,x1+3*(x2-x1)//4,y))
         time.sleep(.8);root,_=wait_body_model(wait_ui())
-        capture("body-dragged","Select Waist hotspot")
+        capture("body-dragged","Interactive body model")
+        assert_body_callouts(root)
         go("Reset")
         root=scroll_until(root,"Body View",up=True);root,bounds=wait_body_model(root)
         x1,y1,x2,y2=bounds
@@ -743,7 +814,7 @@ def tour(root,theme,section="full"):
         # projection uses its actual layout height, not a clipped XML bound.
         density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
         screen_width=int(re.findall(r"(\d+)x\d+",read_shell("wm size"))[-1])
-        model_height=round((405 if screen_width/density<350 else 460)*density)
+        model_height=round((540 if screen_width/density<350 else 585)*density)
         model_height=max(model_height,y2-y1)
         aspect=(x2-x1)/model_height
         y_extent=max(.995,.4/aspect)
@@ -753,6 +824,8 @@ def tour(root,theme,section="full"):
         shell("input tap %d %d"%((x1+x2)//2,target_y))
         root,_=wait_body_model(wait_ui())
         capture("body-hit","Waist selected measurement · 86.0 cm · -2.3%")
+        assert_body_callouts(root,"Waist")
+        root=assert_close_body_focus(root)
         root=scroll_until(root,"Edit tape value")
         go("Edit tape value")
         root=scroll_until(root,"Waist in centimeters");tap(root,"Waist in centimeters")
@@ -766,7 +839,8 @@ def tour(root,theme,section="full"):
         root=scroll_to_control(root,"Clear selection");go("Clear selection")
         root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root);require(root,"Rotate by dragging")
         assert not any("selected measurement" in (n.get("content-desc") or "") for n in root.iter("node")),"Cleared callout remains visible"
-        capture("body-metrics","Select Waist hotspot")
+        capture("body-metrics","Interactive body model")
+        assert_body_callouts(root)
         if theme=="dark":
             # Save a different synthetic circumference while the existing model screen is open.
             root=scroll_to_control(root,"Measurements");go("Measurements")
@@ -776,30 +850,29 @@ def tour(root,theme,section="full"):
             root=wait_ui();require(root,"96")
             go("Save measurements");root=scroll_until(root,"Saved locally",up=True);require(root,"Saved locally")
             back();root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
-            go("Select Waist hotspot");root,_=wait_body_model(root)
+            root=select_body_area(root,"Waist")
             capture("body-current-after-tape","Waist selected measurement · 96.0 cm · +11.6%")
+            assert_body_callouts(root,"Waist")
             root=scroll_until(root,"Previous inputs",up=True);go("Previous inputs");root,_=wait_body_model(root)
             capture("body-previous","Waist selected measurement · 86.0 cm · -2.3%")
+            assert_body_callouts(root,"Waist")
             go("Reference form");root,_=wait_body_model(root)
-            require(root,"Waist selected measurement · — · Reference form")
+            require(root,"Waist selected measurement · 81.7 cm · Reference estimate")
+            assert_body_callouts(root,"Waist",reference=True)
             go("Your inputs");root,_=wait_body_model(root)
             require(root,"Waist selected measurement · 96.0 cm · +11.6%")
             # Historical rows must reflect the successful tape edit (not the cancelled preview).
-            go("Select region");go("Waist")
+            root=select_body_area(root,"Waist")
             root=scroll_to_control(root,"History");go("History");capture("body-tape-history","Waist · Tape history")
             require(root,"96.0");require(root,"86.0");require(root,"88.0");back()
             root=scroll_to_control(root,"Clear selection");go("Clear selection")
             root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
-        root=scroll_until(root,"Show muscle atlas")
-        go("Show muscle atlas")
-        root=scroll_until(root,"Body View",up=True)
-        root,_=wait_body_model(root)
-        capture("body-muscle-atlas","148 visible superficial muscle structures")
-        root=scroll_until(root,"Show body shape")
-        go("Show body shape")
-        root=scroll_until(root,"Body View",up=True)
-        root,_=wait_body_model(root)
-        assert not any("148 visible superficial muscle structures" in (n.get("content-desc") or "") for n in root.iter("node")), "Atlas mode failed to return to shape"
+        root=scroll_to_control(root,"Select areas")
+        assert not any((n.get("content-desc") or "") in ("Show muscle atlas","Show body shape","Model credits") or (n.get("text") or "")=="Muscle atlas" for n in root.iter("node")),"Retired body atlas/credits control remains"
+        root=scroll_until(root,"Waist-to-Hip Ratio")
+        page_swipe(root);root=wait_ui()
+        assert not any("Offline body model · tape-based shape" in (n.get("text") or "") or (n.get("content-desc") or "")=="Model credits" for n in root.iter("node")),"Retired body footer remains"
+        root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
         go("Zoom in");require(root,"Zoom out");root=scroll_until(root,"Body View",up=True);capture("zoom","Interactive body model");go("Reset")
         go("Side");assert any(n.get("content-desc")=="Side" and n.get("selected")=="true" for n in root.iter("node"))
         root=scroll_until(root,"Body View",up=True);capture("side","Interactive body model")
@@ -809,10 +882,30 @@ def tour(root,theme,section="full"):
         previous=next((n for n in root.iter("node") if n.get("content-desc")=="Previous inputs" and n.get("enabled")=="true"),None)
         assert previous is not None,"Seeded actual sample tape history missing Previous inputs"
         go("Previous inputs");root,_=wait_body_model(root)
-        go("Select Waist hotspot");require(root,"86.0 cm" if theme=="dark" else "88.0 cm")
-        go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Waist selected measurement · — · Reference form")
-        go("Select region");capture("regions","Anatomical region")
-        go("Waist");root=scroll_until(root,"Body View",up=True);capture("selected","Waist selected measurement · — · Reference form")
+        assert_body_callouts(root)
+        root=select_body_area(root,"Waist");require(root,"86.0 cm" if theme=="dark" else "88.0 cm")
+        assert_body_callouts(root,"Waist")
+        go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Waist selected measurement · 81.7 cm · Reference estimate")
+        assert_body_callouts(root,"Waist",reference=True)
+        root=scroll_to_control(root,"Reset");go("Reset")
+        root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
+        assert_body_callouts(root,reference=True);capture("body-reference-labels-front","Waist reference label · 81.7 cm")
+        # The Reference overview also contains a text label named Back;
+        # choose the orientation control by its exact accessibility label.
+        for _ in range(8):
+            button=next((n for n in root.iter("node") if n.get("content-desc")=="Back" and n.get("clickable")=="true" and n.get("enabled")=="true"),None)
+            if button is not None:break
+            page_swipe(root);root=wait_ui()
+        assert button is not None,"Back orientation control missing"
+        tap_node(button);root=wait_ui()
+        assert any(n.get("content-desc")=="Back" and n.get("selected")=="true" for n in root.iter("node"))
+        root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
+        assert_body_callouts(root,reference=True);capture("body-reference-labels-back","Waist reference label · 81.7 cm")
+        root=scroll_to_control(root,"Front");go("Front")
+        root=scroll_to_control(root,"Select areas");go("Select areas");capture("regions","Select areas")
+        require(root,"Model options");require(root,"Import body model")
+        go("Waist");root=scroll_until(root,"Body View",up=True);capture("selected","Waist selected measurement · 81.7 cm · Reference estimate")
+        assert_body_callouts(root,"Waist",reference=True)
         back()
         go("Profile")
         go("Body measurements");capture("tape","Waist")
@@ -846,14 +939,13 @@ def tour(root,theme,section="full"):
             go("Profile");go("3D body view")
             root,_=wait_body_model(root)
             root=import_synthetic_body_model(root)
-            root=scroll_until(root,"Select region",up=True)
-            go("Select region");go("Waist")
+            root=select_body_area(root,"Waist")
             require(root,"Waist selected measurement · 116.0 cm")
             root=scroll_until(root,"Upper abs")
             require(root,"Lower abs");require(root,"Obliques")
             root=scroll_until(root,"Reference form",up=True)
             go("Reference form");root,_=wait_body_model(root)
-            require(root,"Waist selected measurement · 80.0 cm · Reference estimate")
+            require(root,"Waist selected measurement · 81.7 cm · Reference estimate")
             root=scroll_until(root,"Reference weight")
             require(root,"69.7 kg")
             back()
@@ -864,7 +956,7 @@ def tour(root,theme,section="full"):
             go("Profile");go("3D body view")
             root,_=wait_body_model(root)
             require(root,"Private sculpt. Drag to rotate")
-            go("Select region");go("Waist")
+            root=select_body_area(root,"Waist")
             require(root,"Waist selected measurement · 116.0 cm")
             root=scroll_until(root,"History")
             go("History");require(root,"116.0")
@@ -1003,6 +1095,14 @@ def tour(root,theme,section="full"):
                 gb=tuple(map(int,re.findall(r"\d+",goal_node.get("bounds"))))
                 wb=tuple(map(int,re.findall(r"\d+",weekly_node.get("bounds"))))
                 assert gb[2]<=wb[0] and gb[1]<wb[3] and wb[1]<gb[3], "Workout goal and weekly chart must share one row"
+                # The no-goal calendar must show recorded checkmarks, not imply a target.
+                go("Monthly");root=scroll_until(root,"Recorded workout duration (minutes)")
+                root=scroll_until(root,"Thu, 23 Jan 2025 · 45 min · Recorded · ✓")
+                require(root,"Thu, 23 Jan 2025 · 45 min · Recorded · ✓")
+                require(root,"Sun, 19 Jan 2025 · No record · ×")
+                root=scroll_until(root,"Workout calendar legend · ✓ Recorded")
+                require(root,"Workout calendar legend · × No record")
+                root=scroll_to_control(root,"Daily",up=True);go("Daily")
                 go("Set workout goal")
                 tap(root,"Workout goal (minutes)");shell("input text 60")
                 if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
@@ -1016,7 +1116,8 @@ def tour(root,theme,section="full"):
                 go("Previous workout month");require(root,"December 2024")
                 go("Next workout month");require(root,"January 2025")
                 previous_label="Wed, 22 Jan 2025"
-                go(previous_label+" · 30 min · Recorded below goal")
+                require(root,previous_label+" · 30 min · Recorded below goal · ◐")
+                go(previous_label+" · 30 min · Recorded below goal · ◐")
                 root=scroll_until(root,"Selected day: "+previous_label)
                 require(root,"30 min");require(root,"50% of goal")
                 root=scroll_to_control(root,"Daily",up=True);go("Daily");require(root,"Workout duration · 30 min")
@@ -1424,7 +1525,15 @@ def tour(root,theme,section="full"):
         go("Date format, 2025-01-23");go("App default")
         go("Saved weight display, Pounds");go("Kilograms")
         go("Measure");require(root,"Saved measurement · 89.60 kg")
-        go("Profile");root=assert_card_target(root,"Data export & backup, Private local records")
+        go("Profile")
+        root=assert_card_target(root,"AI Share, Share a local progress summary")
+        go("AI Share, Share a local progress summary");capture("ai-share-range","Last 7 days")
+        for label in ("Last 7 days","Last 30 days","Last 6 months","Last 1 year"):require(root,label)
+        go("Last 7 days");capture("ai-share-preview","AI Share preview")
+        require(root,"DEMO / SAMPLE DATA ONLY");require(root,"nothing is sent automatically")
+        require(root,"Share with ChatGPT");require(root,"Copy summary");go("Cancel")
+        assert focused(),"Canceling local AI Share preview must keep FitTrack foreground"
+        root=assert_card_target(root,"Data export & backup, Private local records")
         go("Data export & backup")
         capture("privacy","Restore Data");require(root,"Export Data")
         go("Export local data");require(root,"Restore Data");assert focused(), "Demo backup export escaped FitTrack"
@@ -1862,13 +1971,13 @@ SCREENSHOT_GROUPS={
                 "measure-weight-7-days","measure-weight-7-days-coverage",
                 "measure-previous-point","measure-first-point","measure-body-metrics","measure-inline-demo","measure-inline-restored","history"),
     "body": ("body","body-dragged","body-hit","body-edit-preview","body-tape-history",
-             "body-metrics","body-muscle-atlas","zoom","side","rear","reference","regions","selected","tape"),
+             "body-metrics","body-reference-labels-front","body-reference-labels-back","zoom","side","rear","reference","regions","selected","tape"),
     "quick": ("quick","meal-import","writers","meal","meal-saved","water","water-monthly","water-entries","water-entry","workout","workout-goal","workout-past","workout-monthly","workout-entry","sleep-entry","manual-weight","manual-weight-saved"),
     "habits": ("habits","habits-header-scrolled","habits-list","habit-new","habit-icon-preset","habits-week","habits-month","habit-detail","habit-detail-header-scrolled","habit-range",
                "habit-selected-day","habit-colors","habit-edit","habit-water-past","habit-detail-reference","habit-quantitative-sync","habit-report-quantity"),
     "analytics": ("analytics","manual-chart","steps-history","steps-metric-toggle","steps-history-calendar","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
                   "goals","goals-targets","target","goals-workout-target","goals-workout-shared"),
-    "profile": ("display-name","scale-profile","profile-saved","settings","privacy","advanced"),
+    "profile": ("display-name","scale-profile","profile-saved","settings","ai-share-range","ai-share-preview","privacy","advanced"),
     "sync": ("reminders","reminders-water","reminders-workout","reminders-add","reminders-time-picker","reminders-preview-saved","reminders-custom","sync","sync-diagnostics","nutrition",
              "nutrition-protein-goal","nutrition-monthly","nutrition-monthly-day",
              "nutrition-daily-nutrients","nutrition-meal-detail","nutrition-meal-detail-reference"),

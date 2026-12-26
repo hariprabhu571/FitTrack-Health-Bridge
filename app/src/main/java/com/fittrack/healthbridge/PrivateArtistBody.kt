@@ -14,13 +14,14 @@ import kotlin.math.sqrt
  */
 internal class PrivateArtistBody private constructor(
     private val templates:Array<Template>,private val triangles:IntArray,
-    private val regionIds:IntArray,private val groups:IntArray
+    private val regionIds:IntArray,private val groups:IntArray,internal val formatVersion:Int
 ) {
     private data class Template(val baseline:FloatArray,val points:FloatArray,val normals:FloatArray)
 
     companion object {
         const val MAGIC=0x46544142
-        const val FORMAT_VERSION=1
+        const val FORMAT_VERSION=2
+        const val LEGACY_FORMAT_VERSION=1
         const val BASE_HEIGHT_CM=178f
         const val MAX_COMPRESSED_BYTES=20L*1024*1024
         private const val MAX_VERTICES=200000
@@ -40,10 +41,34 @@ internal class PrivateArtistBody private constructor(
             HumanBodyMesh.Region.FOOT to listOf("Forefoot and toes","Heel","Arch and dorsal foot")
         )
 
+
+        val subgroupPaletteNames=listOf("rose","blue","ochre","teal","violet","sage","copper")
+        private val subgroupPalette=arrayOf(
+            floatArrayOf(.40f,.57f,.59f), floatArrayOf(.69f,.41f,.38f), floatArrayOf(.40f,.55f,.73f),
+            floatArrayOf(.70f,.58f,.32f), floatArrayOf(.32f,.67f,.64f), floatArrayOf(.60f,.46f,.75f),
+            floatArrayOf(.50f,.66f,.37f), floatArrayOf(.76f,.47f,.28f)
+        )
+        private val contourLabels=subgroupNames+mapOf(
+            HumanBodyMesh.Region.CHEST to listOf("Upper chest (clavicular)","Lower chest (sternal)","Middle chest (sternal)"),
+            HumanBodyMesh.Region.WAIST to listOf("Upper abs","Lower abs","Obliques","Serratus anterior"),
+            HumanBodyMesh.Region.SHOULDERS to listOf("Anterior deltoid","Lateral deltoid","Posterior deltoid"),
+            HumanBodyMesh.Region.BACK to listOf("Trapezius","Latissimus","Lower back","Scapular / infraspinatus"),
+            HumanBodyMesh.Region.UPPER_ARM to listOf("Biceps","Triceps"),
+            HumanBodyMesh.Region.FOREARM to listOf("Flexors","Extensors"),
+            HumanBodyMesh.Region.HIP to listOf("Anterior hip","Glutes"),
+            HumanBodyMesh.Region.THIGH to listOf("Rectus femoris","Biceps femoris / lateral hamstrings","Adductors","Vastus lateralis","Vastus medialis","Medial hamstrings","Sartorius"),
+            HumanBodyMesh.Region.LOWER_LEG to listOf("Lateral gastrocnemius","Tibialis anterior","Medial gastrocnemius","Soleus surface","Lateral fibularis"),
+            HumanBodyMesh.Region.HAND to listOf("Palm","Dorsal hand","Fingers"),
+            HumanBodyMesh.Region.FOOT to listOf("Forefoot and toes","Heel","Arch and dorsal foot")
+        )
+        private fun labelsFor(version:Int)=if(version==LEGACY_FORMAT_VERSION)subgroupNames else contourLabels
+
         /** Gzip big-endian signed positions/normals, indexed triangle topology. */
         fun read(stream:InputStream):PrivateArtistBody {
             DataInputStream(GZIPInputStream(stream).buffered()).use{input->
-                require(input.readInt()==MAGIC && input.readInt()==FORMAT_VERSION){"Unsupported body model"}
+                require(input.readInt()==MAGIC){"Unsupported body model"}
+                val version=input.readInt()
+                require(version==LEGACY_FORMAT_VERSION||version==FORMAT_VERSION){"Unsupported body model"}
                 val count=input.readInt()
                 val faces=input.readInt()
                 require(count in 3..MAX_VERTICES && faces in 1..MAX_TRIANGLES && input.readInt()==3){"Invalid mesh counts"}
@@ -75,12 +100,12 @@ internal class PrivateArtistBody private constructor(
                         ?:throw IllegalArgumentException("Unknown mesh region")
                     regionIds[i]=region.ordinal
                     groups[i]=input.readUnsignedByte().also{
-                        require(it in 0..(subgroupNames[region]?.size?:0)){"Unknown muscle subgroup"}
+                        require(it in 0..(labelsFor(version)[region]?.size?:0)){"Unknown muscle subgroup"}
                     }
                 }
                 require(input.read()==-1){"Unexpected model contents"}
                 require(regionIds.toSet()==HumanBodyMesh.Region.values().indices.toSet()){"Incomplete mesh regions"}
-                return PrivateArtistBody(templates,tris,regionIds,groups)
+                return PrivateArtistBody(templates,tris,regionIds,groups,version)
             }
         }
         private fun length(x:Float,y:Float,z:Float)=sqrt(x*x+y*y+z*z)
@@ -89,6 +114,46 @@ internal class PrivateArtistBody private constructor(
             return t*t*(3f-2f*t)
         }
         private fun mix(a:Float,b:Float,t:Float)=a+(b-a)*t
+    }
+
+    fun subgroupLabels(region:HumanBodyMesh.Region)=labelsFor(formatVersion)[region]
+
+    /**
+     * One-ring contour smoothing on the immutable indexed artist topology.
+     * The RGBA8 tint contains nearest same-region subgroup colors at each
+     * expanded face vertex and the fraction of incident faces in that region.
+     * The shader still gates tint by exact face region; no color leaks outside
+     * a selected muscle region. Cache across measurement morphs.
+     */
+    private val contourTints:ByteArray? by lazy {
+        if(formatVersion<FORMAT_VERSION)null else {
+            val count=templates[0].points.size/3
+            val offsets=IntArray(count+1)
+            for(vertex in triangles)offsets[vertex+1]++
+            for(i in 1..count)offsets[i]+=offsets[i-1]
+            val next=offsets.copyOf()
+            val incident=IntArray(triangles.size)
+            for(i in triangles.indices)incident[next[triangles[i]]++]=i/3
+            val rgba=ByteArray(triangles.size*4)
+            for(i in triangles.indices){
+                val v=triangles[i]
+                val region=regionIds[i/3]
+                var same=0;var red=0f;var green=0f;var blue=0f
+                for(j in offsets[v] until offsets[v+1]){
+                    val face=incident[j]
+                    if(regionIds[face]!=region)continue
+                    val color=subgroupPalette[groups[face]]
+                    red+=color[0];green+=color[1];blue+=color[2];same++
+                }
+                val dst=i*4
+                val n=same.coerceAtLeast(1)
+                rgba[dst]=(red*255f/n+.5f).toInt().coerceIn(0,255).toByte()
+                rgba[dst+1]=(green*255f/n+.5f).toInt().coerceIn(0,255).toByte()
+                rgba[dst+2]=(blue*255f/n+.5f).toInt().coerceIn(0,255).toByte()
+                rgba[dst+3]=(255f*same/(offsets[v+1]-offsets[v])+.5f).toInt().coerceIn(0,255).toByte()
+            }
+            rgba
+        }
     }
 
     /** The original sculpt's actual reference contour, scaled linearly in height. */
@@ -118,7 +183,7 @@ internal class PrivateArtistBody private constructor(
     }
 
     fun build(input:HumanBodyMesh.Inputs):HumanBodyMesh.Mesh{
-        val selected=blend(input)
+        val selected=if(input.referenceForm)templates[0] else blend(input)
         val height=input.heightCm.takeIf{it.isFinite()&&it in 80f..250f}?:BASE_HEIGHT_CM
         val factors=FloatArray(tapeKeys.size){i->
             val target=input.circumferences[tapeKeys[i]]
@@ -141,7 +206,7 @@ internal class PrivateArtistBody private constructor(
         }
         // The approved educational sculpt uses its original simplified groin
         // surface; the built-in fallback keeps its own existing trunks.
-        return HumanBodyMesh.Mesh(out,FloatArray(triangles.size),subgroups=subgroup)
+        return HumanBodyMesh.Mesh(out,FloatArray(triangles.size),subgroups=subgroup,sculptTints=contourTints)
     }
 
     private fun fitLocal(base:FloatArray,factors:FloatArray):FloatArray{

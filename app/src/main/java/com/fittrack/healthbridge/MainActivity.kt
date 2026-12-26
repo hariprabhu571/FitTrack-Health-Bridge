@@ -1575,20 +1575,33 @@ class MainActivity : ComponentActivity(), DemoSession {
         else->metric
     }
     private fun s24DeltaColor(c:SavedComparison?):Int{
-        if(demoSession&&c?.delta!=null&&c.delta!=0.0){
-            return when(c.key){
-                "Body fat"->if(c.delta!!<0)palette.success else palette.missed
-                "Body water"->if(c.delta!!>0)palette.success else palette.missed
-                "Muscle"->if(screen=="Trends & History")if(c.delta!!>0)palette.missed else palette.success else if(c.delta!!>0)palette.success else palette.missed
-                else->when(c.progress){1->palette.success;-1->palette.missed;else->palette.secondaryText}
-            }
+        val comparison=c?:return palette.accent
+        val prior=comparison.previous?.metrics?.get(comparison.key)?:return palette.accent
+        val age=getSharedPreferences("hb411_profile",MODE_PRIVATE).getInt("age",0)
+        return trendDeltaColor(BodyTrendMetric.fromKey(comparison.key),comparison.value,prior,age)
+    }
+    /** Blue chips show observed changes without a supported health judgement. */
+    private fun s24ChangeChip(delta:String,color:Int,size:Float=11.5f):TextView=s24Text(delta,size,bold=true).apply{
+        setTextColor(color);gravity=Gravity.CENTER
+        contentDescription=bodyTrendSpokenChange(delta)
+        background=if(FitTrackTheme.isDark(this@MainActivity))when(color){
+            palette.success->s24Surface(14,0xff1f3d34.toInt(),0xff19362d.toInt(),0xff36594a.toInt())
+            palette.missed->s24Surface(14,0xff40292e.toInt(),0xff332025.toInt(),0xff74434b.toInt())
+            else->s24Surface(14,0xff253744.toInt(),0xff1b2c39.toInt(),0xff41596b.toInt())
+        }else{
+            val fill=when(color){palette.success->0xffe6f5eb.toInt();palette.missed->0xfffbe9eb.toInt();else->0xffe7f2fa.toInt()}
+            FitTrackUi.round(this@MainActivity,fill,14,color)
         }
-        return when(c?.progress){1->palette.success;-1->palette.missed;else->palette.secondaryText}
+        setPadding(dp(6),dp(3),dp(6),dp(3))
     }
     private fun s24ReferenceValue(metric:String,value:Double)=if(demoSession)MeasureReferenceFixture.value(metric,value) else measurementValue(metric,value)
     private fun s24ReferenceChange(metric:String,latest:Double,previous:Double)=if(demoSession)MeasureReferenceFixture.change(metric,latest,previous) else measurementChange(metric,latest,previous)
     private fun s24SavedValue(c:SavedComparison)=if(demoSession)MeasureReferenceFixture.value(c.key,c.value) else c.display(c.value)
-    private fun s24SavedChange(c:SavedComparison)=if(demoSession)c.previous?.metrics?.get(c.key)?.let{MeasureReferenceFixture.change(c.key,c.value,it)} else c.change()
+    private fun s24SavedChange(c:SavedComparison):String?{
+        val previous=c.previous?.metrics?.get(c.key)?:return null
+        if(!previous.isFinite()||!c.value.isFinite()||kotlin.math.abs(c.value-previous)<1e-9)return null
+        return if(demoSession)MeasureReferenceFixture.change(c.key,c.value,previous) else c.change()
+    }
     private fun s24ReferenceDay(d:LocalDate,full:Boolean=false):String{
         if(!demoSession)return if(full)dateLabel(d) else s24ShortDate(d)
         val pattern=if(full)"EEE, MMM d, uuuu" else if(d==MeasureReferenceFixture.activityDate)"'Today,' MMM d" else "EEE, MMM d"
@@ -1623,7 +1636,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 if(unit.isNotEmpty())valueLine.addView(s24Text(unit,17f,true).apply{setPadding(dp(3),0,0,dp(2))})
                 values.addView(valueLine)
                 val change=c?.let(::s24SavedChange)
-                if(change!=null)values.addView(s24Text(change,13.5f,bold=false).apply{setTextColor(s24DeltaColor(c))})
+                if(change!=null)values.addView(s24ChangeChip(change,s24DeltaColor(c),12f),LinearLayout.LayoutParams(-2,-2))
                 else if(c==null)values.addView(s24Text("Not recorded",12f,true))
                 r.addView(values,LinearLayout.LayoutParams(0,-2,1f));addView(r)
             }else{
@@ -1638,10 +1651,10 @@ class MainActivity : ComponentActivity(), DemoSession {
                     val previous=c.previous?.metrics?.get(metric)
                     val relative=if(previous!=null&&previous>0&&c.delta!=null)
                         " ("+String.format(Locale.US,"%+.1f%%",100.0*c.delta!!/previous)+")" else ""
-                    addView(s24Text(change+relative,if(small)11f else 12.5f,bold=true).apply{setTextColor(s24DeltaColor(c))})
+                    addView(s24ChangeChip(change+relative,s24DeltaColor(c),if(small)11f else 12.5f),LinearLayout.LayoutParams(-2,-2))
                 }else if(c==null)addView(s24Text("Not recorded",12f,true))
             }
-            contentDescription=(if(metric=="Weight")"Scale weight" else metric)+", "+(c?.let(::s24SavedValue)?:"not recorded")+(c?.let(::s24SavedChange)?.let{", $it"}?:"")
+            contentDescription=(if(metric=="Weight")"Scale weight" else metric)+", "+(c?.let(::s24SavedValue)?:"not recorded")+(c?.let(::s24SavedChange)?.let{", "+bodyTrendSpokenChange(it)}?:"")
             isSelected=selected;isFocusable=true;isClickable=true;setOnClickListener{onClick()}
         }
     }
@@ -1766,12 +1779,16 @@ class MainActivity : ComponentActivity(), DemoSession {
 
     private data class MeasureGridItem(
         val title:String,val icon:String,val value:String?,val unit:String="",val note:String?=null,
-        val comparison:SavedComparison?=null,val record:ScaleEntry?=null,val screeningStatus:String?=null
+        val comparison:SavedComparison?=null,val record:ScaleEntry?=null,val screeningStatus:String?=null,
+        val numeric:Double?=null,val numericChange:Pair<Double,Double>?=null
     )
+
+    private var measureInfoSelection="Weight"
 
     private fun measureCompositionGrid(records:List<ScaleEntry>,weightRecord:ScaleEntry?,connecting:Boolean=false,live:Boolean=false,muscleValuesAreMass:Boolean=demoSession){
         val age=getSharedPreferences("hb411_profile",MODE_PRIVATE).getInt("age",0)
-        val adult=age>=18
+        val adult=age>=20
+        val height=getSharedPreferences("hb411_profile",MODE_PRIVATE).getInt("height",0).toDouble()
         // The real Measure screen is the current observation, not a collage of
         // older values. Historical metrics remain available in Trends & history.
         val currentOnly=!demoSession
@@ -1780,20 +1797,30 @@ class MainActivity : ComponentActivity(), DemoSession {
             val unit=measurementUnit(key)
             val rendered=c?.let{if(!live&&demoSession)s24SavedValue(it) else measurementValue(key,it.value)}
             return MeasureGridItem(title,icon,rendered?.let{if(unit.isNotEmpty())it.removeSuffix(" "+unit) else it},unit,
-                comparison=if(live)null else c,record=c?.latest,screeningStatus=if(key=="BMI")adultBmiScreeningLabel(c?.value,age) else null)
+                comparison=if(live)null else c,record=c?.latest,screeningStatus=if(key=="BMI")adultBmiScreeningLabel(c?.value,age) else null,
+                numeric=c?.value,numericChange=if(live)null else c?.let{v->v.previous?.metrics?.get(v.key)?.let{v.value to it}})
         }
         // Do not calculate anything from a previous load after a new weight-only
         // reading. Demo fixtures remain isolated and unchanged.
-        val derived=records.filter{!currentOnly||it==weightRecord}.sortedByDescending{it.timestamp}
+        val derivedAll=records.sortedByDescending{it.timestamp}.distinctBy{it.timestamp}
             .map{it to deriveMeasureComposition(it,adult,muscleValuesAreMass)}
+        val derived=derivedAll.filter{!currentOnly||it.first==weightRecord}
         fun estimate(title:String,icon:String,unit:String,detail:String,take:(MeasureCompositionData)->Double?):MeasureGridItem{
             val pair=derived.firstOrNull{take(it.second)!=null}
             val value=pair?.let{take(it.second)}
-            return MeasureGridItem(title,icon,value?.let{number(it,1)},unit,detail,record=pair?.first)
+            val previous=pair?.let{p->derivedAll.firstOrNull{it.first.timestamp<p.first.timestamp&&take(it.second)!=null}}?.let{take(it.second)}
+            return MeasureGridItem(title,icon,value?.let{number(it,1)},unit,detail,record=pair?.first,numeric=value,
+                numericChange=if(!live&&value!=null&&previous!=null)value to previous else null)
         }
         fun category(title:String,take:(MeasureCompositionData)->String?):MeasureGridItem{
             val pair=derived.firstOrNull{take(it.second)!=null}
-            return MeasureGridItem(title,"BMI",pair?.let{take(it.second)},note="Adult BMI category, not a diagnosis",record=pair?.first)
+            val value=pair?.let{take(it.second)}
+            val prior=pair?.let{p->derivedAll.firstOrNull{it.first.timestamp<p.first.timestamp&&take(it.second)!=null}}?.let{take(it.second)}
+            val metric=BodyTrendMetric.fromKey(title)
+            val now=value?.let{metric.categories.indexOf(it).takeIf{n->n>=0}?.toDouble()}
+            val before=prior?.let{metric.categories.indexOf(it).takeIf{n->n>=0}?.toDouble()}
+            return MeasureGridItem(title,"BMI",value,note="Adult BMI category, not a diagnosis",record=pair?.first,numeric=now,
+                numericChange=if(!live&&now!=null&&before!=null)now to before else null)
         }
         val muscleRate=if(muscleValuesAreMass)estimate("Muscle Rate","Muscle","%","Calculated from sample kg and weight"){it.muscleRate}
             else field("Muscle Rate","Muscle","Muscle")
@@ -1813,6 +1840,48 @@ class MainActivity : ComponentActivity(), DemoSession {
             estimate("Weight Control","Weight","kg","Reference weight minus recorded weight"){it.weightControl},
             estimate("Lean Body Mass","Muscle","kg","Calculated: weight minus fat mass"){it.leanBodyMass}
         )
+        fun explain(item:MeasureGridItem):MeasureMetricInfo.Reading=MeasureMetricInfo.describe(
+            BodyTrendMetric.fromKey(item.title),item.numeric,item.record?.let{validScaleMetric(it,"BMI")},
+            age,height,!connecting&&item.value!=null)
+        fun statusTint(s:MeasureMetricInfo.Status)=when(s){
+            MeasureMetricInfo.Status.IN_RANGE->palette.success
+            MeasureMetricInfo.Status.CAUTION->if(FitTrackTheme.isDark(this))0xffffcf70.toInt() else 0xff865b00.toInt()
+            MeasureMetricInfo.Status.OUTSIDE->palette.missed
+            MeasureMetricInfo.Status.NEUTRAL->palette.secondaryText
+        }
+        fun statusGlyph(s:MeasureMetricInfo.Status)=when(s){
+            MeasureMetricInfo.Status.IN_RANGE->"✓"
+            MeasureMetricInfo.Status.CAUTION->"!"
+            MeasureMetricInfo.Status.OUTSIDE->"▲"
+            MeasureMetricInfo.Status.NEUTRAL->"—"
+        }
+        val infoPanel=s24Card(12,12)
+        fun showInfo(item:MeasureGridItem,scrollToPanel:Boolean=false){
+            measureInfoSelection=item.title
+            val info=explain(item)
+            infoPanel.removeAllViews()
+            fun line(value:String,size:Float=13f,muted:Boolean=true,bold:Boolean=false){
+                infoPanel.addView(s24Text(value,size,muted,bold),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+            }
+            line("Body composition information",12f,true,true)
+            line(item.title,19f,false,true)
+            val value=if(connecting||item.value==null)"Not recorded" else item.value+(if(item.unit.isNotEmpty())" "+item.unit else "")
+            line(value,16f,false,true)
+            infoPanel.addView(s24Text(statusGlyph(info.status)+"  "+info.label,14f,false,true).apply{setTextColor(statusTint(info.status))},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+            line(info.explanation)
+            line(info.range,13f,false)
+            if(!connecting&&item.record!=null)line((if(live)"Live reading" else if(demoSession)"Demo sample" else "Saved reading")+" · "+FitTrackDisplayFormat.scaleTimestamp(this,item.record.timestamp),12f)
+            item.note?.let{line(it,12f)}
+            infoPanel.addView(s24Text(info.source,11.5f,true).apply{android.text.util.Linkify.addLinks(this,android.text.util.Linkify.WEB_URLS)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
+            if(scrollToPanel)infoPanel.post{
+                val scroll=content.parent as? ScrollView ?: return@post
+                if(infoPanel.parent!==content)return@post
+                val rect=android.graphics.Rect(0,0,infoPanel.width,infoPanel.height)
+                content.offsetDescendantRectToMyCoords(infoPanel,rect)
+                scroll.smoothScrollTo(0,rect.top)
+                infoPanel.announceForAccessibility(item.title+" information. "+info.label)
+            }
+        }
         s24Place(content,col().apply{
             addView(s24Text("Body composition",16f,bold=true))
             val caption=when{
@@ -1854,36 +1923,38 @@ class MainActivity : ComponentActivity(), DemoSession {
                     val valueView=if(unit.isNotEmpty())measureValueWithUnit(current,unit,numberSize,unitSize)
                         else s24Text(current,if(item.unit.isEmpty()&&current.length>7)labelSize+1 else numberSize,bold=true)
                     addView(valueView,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
-                    val comparison=item.comparison
-                    val delta=comparison?.let(::s24SavedChange)
+                    val metric=BodyTrendMetric.fromKey(item.title)
+                    val change=item.numericChange
+                    val delta=change?.let{bodyTrendChange(metric,it.first,it.second,demoSession)}
+                    val info=explain(item)
                     val note=when{
                         connecting->"Waiting"
                         current=="—"->"Not recorded"
                         delta!=null->delta
                         else->null
                     }
-                    if(note!=null)addView(s24Text(note,if(delta!=null&&cfg.fontScale<=1.15f)11f else 11.5f,true).apply{if(delta!=null)setTextColor(s24DeltaColor(comparison))},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
-                    if(!connecting&&current!="—")item.screeningStatus?.let{status->
-                        addView(s24Text(status,11.5f,true,bold=true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
-                    }
-                    if(item.note!=null&&!connecting&&current!="—"){
-                        // Keep the tile compact; details explain the exact formula.
-                        val concise=when{
-                            item.title=="Obesity Level"||item.title=="Body Type"->"BMI-based"
-                            item.title in listOf("Obesity Index","Standard Weight","Weight Control")->"BMI 22 reference"
-                            item.note.startsWith("Sample")->"Demo sample"
-                            else->"Calculated"
-                        }
-                        addView(s24Text(concise,11.4f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
-                    }
+                    if(delta!=null&&change!=null)addView(s24ChangeChip(delta,trendDeltaColor(metric,change.first,change.second,age),if(cfg.fontScale<=1.15f)11f else 11.5f),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                    else if(note!=null)addView(s24Text(note,11.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
                     val stale=if(!live&&item.record!=null&&weightRecord!=null&&item.record!=weightRecord)FitTrackDisplayFormat.scaleTimestamp(this@MainActivity,item.record.timestamp) else null
                     if(stale!=null)addView(s24Text(stale,11f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
+                    val infoAction=row().apply{gravity=Gravity.CENTER_VERTICAL}
+                    infoAction.addView(s24Text(statusGlyph(info.status),18f,false,true).apply{
+                        gravity=Gravity.CENTER;setTextColor(statusTint(info.status));contentDescription=item.title+" status: "+info.label
+                        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                    },LinearLayout.LayoutParams(0,dp(48),1f))
+                    infoAction.addView(s24Text("ⓘ",21f,false,true).apply{
+                        gravity=Gravity.CENTER;setTextColor(palette.accent);contentDescription="Information about "+item.title
+                        isClickable=true;isFocusable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                        background=FitTrackUi.ripple(this@MainActivity,palette.elevated,12)
+                        setOnClickListener{showInfo(item,true)}
+                    },LinearLayout.LayoutParams(dp(48),dp(48)))
+                    addView(infoAction,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
                     val description=if(current=="—")"not recorded" else current+(if(unit.isNotEmpty())" $unit" else "")
                     contentDescription=item.title+", "+description+
                         (if(connecting)", temporary placeholder" else "")+
                         (item.note?.takeIf{!connecting&&current!="—"}?.let{", $it"}?:"")+
                         (item.screeningStatus?.takeIf{!connecting&&current!="—"}?.let{", BMI screening: $it"}?:"")+
-                        (delta?.let{", $it"}?:"")+(stale?.let{", Last saved $it"}?:"")
+                        (delta?.let{", "+bodyTrendSpokenChange(it)}?:"")+(stale?.let{", Last saved $it"}?:"")+", Status: "+info.label
                     if(!live){
                         isClickable=true;isFocusable=true
                         setOnClickListener{
@@ -1896,6 +1967,8 @@ class MainActivity : ComponentActivity(), DemoSession {
             repeat(columns-group.size){r.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{marginStart=dp(7)})}
             s24Place(content,r,topPx=18,insetPx=16)
         }
+        s24Place(content,infoPanel,topPx=18,insetPx=16)
+        showInfo(items.firstOrNull{it.title==measureInfoSelection}?:items.first())
     }
 
     private var measurementMetric="Weight"
@@ -1951,30 +2024,13 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
     }
 
-    /** Only interpret changes where the target or screening category is supported. */
+    /** Shared graph/card semantic colors. Neutral blue is not a medical verdict. */
     private fun trendDeltaColor(metric:BodyTrendMetric,latest:Double,prior:Double,profileAge:Int):Int{
-        if(!latest.isFinite()||!prior.isFinite())return palette.secondaryText
-        val improvement=when(metric){
-            BodyTrendMetric.WEIGHT,BodyTrendMetric.MANUAL_WEIGHT->{
-                val target=getSharedPreferences("fittrack_goals",MODE_PRIVATE).getFloat("target",0f).toDouble()
-                if(!target.isFinite()||target<=0)return palette.secondaryText
-                kotlin.math.abs(prior-target)-kotlin.math.abs(latest-target)
-            }
-            BodyTrendMetric.BMI->{
-                if(profileAge<20||latest<=0||prior<=0)return palette.secondaryText
-                fun distance(v:Double)=when{
-                    v<18.5->18.5-v
-                    v>=25.0->v-25.0
-                    else->0.0
-                }
-                distance(prior)-distance(latest)
-            }
-            else->return palette.secondaryText
-        }
-        return when{
-            improvement>1e-9->palette.success
-            improvement< -1e-9->palette.missed
-            else->palette.secondaryText
+        val target=getSharedPreferences("fittrack_goals",MODE_PRIVATE).getFloat("target",0f).toDouble()
+        return when(bodyTrendTone(metric,latest,prior,profileAge,target)){
+            BodyTrendTone.IMPROVEMENT->palette.success
+            BodyTrendTone.SETBACK->palette.missed
+            BodyTrendTone.NEUTRAL->palette.accent
         }
     }
 
@@ -1985,7 +2041,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val manual=scenarioLogs("weight")
         val metric=BodyTrendMetric.fromKey(measurementMetric)
         val profileAge=getSharedPreferences("hb411_profile",MODE_PRIVATE).getInt("age",0)
-        val adult=profileAge>=18
+        val adult=profileAge>=20
         val history=bodyTrendPoints(metric,records,manual,adult,demoSession)
         val rangeEnd=if(demoSession&&metric!=BodyTrendMetric.MANUAL_WEIGHT)MeasureReferenceFixture.scaleDate else Demo.today(this@MainActivity)
         val custom=measurementCustomRange.takeIf{measurementDays==0}
@@ -2038,25 +2094,30 @@ class MainActivity : ComponentActivity(), DemoSession {
         val latest=points.lastOrNull()
         val prior=if(demoSession&&metric==BodyTrendMetric.WEIGHT&&measurementDays==7)
             history.lastOrNull{it.date==rangeEnd.minusDays(7)}?:points.firstOrNull() else points.firstOrNull()
+        val delta=if(points.size>1&&latest!=null&&prior!=null)bodyTrendChange(metric,latest.value,prior.value,demoSession) else null
+        val headline=latest?.let{bodyTrendValue(metric,it.value,demoSession)}?:"—"
         val adjacentMetric=metric in listOf(BodyTrendMetric.WEIGHT,BodyTrendMetric.MANUAL_WEIGHT,BodyTrendMetric.BMI)
-        val stackSummary=resources.configuration.fontScale>1.3f||resources.configuration.screenWidthDp<300
+        // Long units and categorical values use a stacked summary instead of
+        // squeezing the value or its chip against the coverage badge.
+        val stackSummary=resources.configuration.fontScale>1.3f||resources.configuration.screenWidthDp<300||
+            metric.isCategory||headline.length>11||(delta?.length?:0)>15
         val summary=row().apply{
             gravity=Gravity.START or Gravity.CENTER_VERTICAL
             if(stackSummary)orientation=LinearLayout.VERTICAL
         }
         val compactSummary=resources.configuration.fontScale>1.15f||resources.configuration.screenWidthDp<350||!adjacentMetric
-        // Weight and BMI use wrap content so the badge stays beside the number,
-        // not at the far edge of the independently sized recorded-days badge.
         val wrapValue=adjacentMetric||stackSummary
-        summary.addView(s24Text(latest?.let{bodyTrendValue(metric,it.value,demoSession)}?:"—",if(metric.isCategory)18f else if(compactSummary)25f else 30f,bold=true),
+        summary.addView(s24Text(headline,if(metric.isCategory)18f else if(compactSummary)25f else 30f,bold=true),
             LinearLayout.LayoutParams(if(wrapValue)-2 else 0,-2,if(wrapValue)0f else 1f).apply{if(!stackSummary)marginEnd=dp(6)})
-        if(points.size>1&&latest!=null&&prior!=null){
-            val delta=bodyTrendChange(metric,latest.value,prior.value,demoSession)
+        if(delta!=null&&latest!=null&&prior!=null){
             val color=trendDeltaColor(metric,latest.value,prior.value,profileAge)
+            val caption=if(demoSession&&metric==BodyTrendMetric.WEIGHT&&measurementDays==7)"vs. 7 days ago" else "Range change"
             summary.addView(col().apply{
-                addView(s24Text(delta,13.5f,bold=true).apply{setTextColor(color);background=if(FitTrackTheme.isDark(this@MainActivity)&&color==palette.success)s24Surface(14,0xff1f3d34.toInt(),0xff19362d.toInt(),0xff36594a.toInt()) else FitTrackUi.round(this@MainActivity,palette.elevated,14);setPadding(dp(7),dp(3),dp(7),dp(3))})
-                addView(s24Text(if(demoSession&&metric==BodyTrendMetric.WEIGHT&&measurementDays==7)"vs. 7 days ago" else "Range change",11f,true).apply{gravity=Gravity.CENTER})
-            },LinearLayout.LayoutParams(if(metric.isCategory&&!stackSummary)0 else -2,-2,if(metric.isCategory&&!stackSummary)1f else 0f).apply{if(stackSummary)topMargin=dp(5)})
+                addView(s24ChangeChip(delta,color,13.5f).apply{
+                    contentDescription="Range change · "+bodyTrendSpokenChange(delta)
+                },LinearLayout.LayoutParams(-2,-2))
+                addView(s24Text(caption,11f,true).apply{gravity=Gravity.CENTER})
+            },LinearLayout.LayoutParams(-2,-2).apply{if(stackSummary)topMargin=dp(5)})
         }
         values.addView(summary);top.addView(values,if(wideChartHeader)LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-1,-2))
         val badge=row().apply{
@@ -2069,6 +2130,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         top.addView(badge,LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5);topMargin=dp(4);if(!wideChartHeader)gravity=Gravity.START})
         chartCard.addView(top)
         metric.detail?.let{chartCard.addView(s24Text(it,12f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})}
+        if(delta?.contains(" pp")==true)chartCard.addView(s24Text("pp = percentage points",11f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
         if(points.isEmpty())chartCard.addView(s24Text("No recorded values in this range.",13f,true).apply{gravity=Gravity.CENTER;minimumHeight=dp(200)})
         else{
             val chart=MeasurementTrendChart(this,points,metric.title,palette,
@@ -2115,11 +2177,11 @@ class MainActivity : ComponentActivity(), DemoSession {
                         else s24Text(current,if(item.isCategory||current.length>7)labelSize+1 else numberSize,bold=true)
                     addView(valueView,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
                     if(point==null)addView(s24Text("Not recorded",11.5f,true))
-                    else if(delta!=null&&previous!=null)addView(s24Text(delta,11.5f,true).apply{setTextColor(trendDeltaColor(item,point.value,previous.value,profileAge))},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                    else if(delta!=null&&previous!=null)addView(s24ChangeChip(delta,trendDeltaColor(item,point.value,previous.value,profileAge)),LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(2)})
                     status?.let{addView(s24Text(it,11.5f,true,bold=true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})}
-                    if(point!=null&&item.detail!=null&&(item!=BodyTrendMetric.MUSCLE_RATE||demoSession))addView(s24Text(if(item.isCategory)"BMI-based" else if(item in listOf(BodyTrendMetric.STANDARD_WEIGHT,BodyTrendMetric.WEIGHT_CONTROL,BodyTrendMetric.OBESITY_INDEX))"BMI 22 reference" else if(item==BodyTrendMetric.MUSCLE_MASS&&demoSession)"Demo sample" else "Calculated",10.5f,true))
                     val label=if(item==BodyTrendMetric.WEIGHT)"Scale weight" else item.title
-                    contentDescription="$label, ${if(point==null)"not recorded" else current}"+(delta?.let{", $it"}?:"")+(status?.let{", BMI screening: $it"}?:"")
+                    contentDescription="$label, ${if(point==null)"not recorded" else current}"+(delta?.let{", "+bodyTrendSpokenChange(it)}?:"")+
+                        (status?.let{", BMI screening: $it"}?:"")+(item.detail?.takeIf{point!=null}?.let{", $it"}?:"")
                     isSelected=on;isFocusable=true;isClickable=true
                     setOnClickListener{measurementMetric=item.title;render()}
                 }
@@ -5152,12 +5214,94 @@ class MainActivity : ComponentActivity(), DemoSession {
         listGroup("Data & reports",listOf(
             Destination("cloud_upload","Devices & data sync","Sources & permissions",palette.accent){open("Data sync")},
             Destination("analytics","Reports","Trends & summaries",sage){open("Reports")},
+            Destination("export","AI Share","Share a local progress summary",palette.accent){aiShareRange()},
             Destination("export","Data export & backup","Private local records",s24Violet){dataManagementMenu()}
         ))
         listGroup("Preferences",listOf(
             Destination("bell","Reminders","Local daily alerts",amber){open("Reminders")},
             Destination("settings","Settings","Privacy & more",palette.accent){open("Settings")}
         ))
+    }
+    private fun aiShareRange(){
+        val options=AiShareReport.Range.values()
+        AlertDialog.Builder(this).setTitle("AI Share")
+            .setItems(options.map{it.label}.toTypedArray()){_,index->aiSharePreview(options[index])}
+            .setNegativeButton("Cancel",null).show()
+    }
+    private fun aiSharePreview(range:AiShareReport.Range){
+        val end=Demo.today(this)
+        val start=range.start(end)
+        val days=(java.time.temporal.ChronoUnit.DAYS.between(start,end)+1).toInt()
+        val points=mutableListOf<AiShareReport.Series>()
+        val totalNames=setOf("Steps","Calories","Protein intake","Sleep","Water intake (L)","Exercise (minutes)")
+        (ScaleHistory.units.keys+analyticKeys.keys).distinct().forEach{name->
+            val label=if(name in ScaleHistory.units)"Scale $name" else name
+            points+=AiShareReport.Series(label,unitFor(name),reportSeries(name,days,end),name in totalNames)
+        }
+        for((key,label) in listOf("carbs" to "Carbohydrate intake","fat" to "Fat intake","fiber" to "Fiber intake")){
+            val dailyValues=(0 until days).mapNotNull{offset->
+                val date=start.plusDays(offset.toLong())
+                timelineDailyReading(date,key)?.first?.let{date to it}
+            }
+            points+=AiShareReport.Series(label,"g",dailyValues,true)
+        }
+        val history=TapeHistory.read(getSharedPreferences("fittrack_body_measurements",MODE_PRIVATE))
+        HumanBodyMesh.Region.values().forEach{region->
+            val key=region.key?:return@forEach
+            val values=TapeHistory.regionReadings(history,key).mapNotNull{entry->
+                if(entry.timestamp<=0L)return@mapNotNull null
+                val date=Instant.ofEpochMilli(entry.timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
+                entry.values[key]?.toDouble()?.let{date to it}
+            }
+            points+=AiShareReport.Series("Tape "+region.label,"cm",values)
+        }
+        val workouts=data.logs().filter{it.kind=="exercise"}.mapNotNull{log->
+            val date=runCatching{LocalDate.parse(log.date)}.getOrNull()?:return@mapNotNull null
+            val value=log.values["exerciseMinutes"]?.takeIf{it.isFinite()&&it>=0}?:return@mapNotNull null
+            if(date !in start..end)return@mapNotNull null
+            Triple(AiShareReport.safeLabel(log.title),date,value)
+        }.groupBy{it.first}
+        workouts.forEach{(title,records)->
+            val daily=records.groupBy{it.second}.map{(date,items)->date to items.sumOf{it.third}}
+            points+=AiShareReport.Series("Manual workout: $title","min",daily,true)
+        }
+        val habits=reportHabitPeriods(end,days).map{(habit,period)->
+            AiShareReport.HabitSummary(AiShareReport.safeLabel(habit.name),period.days.map{
+                AiShareReport.HabitDay(it.date,it.state.name,it.recordedAmount)
+            },if(habit.isQuantitative)AiShareReport.safeLabel(habit.customUnit) else "")
+        }
+        val report=AiShareReport.build(range,end,demoSession,points,habits)
+        val body=col().apply{
+            setPadding(dp(18),dp(10),dp(18),dp(8))
+            addView(uiText(if(demoSession)"DEMO / SAMPLE DATA ONLY" else "Private health summary",15f,bold=true))
+            addView(uiText("${range.label} · $start – $end",14f,bold=true))
+            addView(uiText("Includes steps, workouts, nutrition, sleep, water, weight, composition, circumference and habit outcomes. Habit names and workout titles are included. Review the full text before sharing; nothing is sent automatically. Only available saved records are included; missing days are not zero.",13f,true))
+            addView(ScrollView(this@MainActivity).apply{
+                isFillViewport=true
+                addView(uiText(report,12.5f).apply{setTextIsSelectable(true)})
+            },LinearLayout.LayoutParams(-1,dp(240)).apply{topMargin=dp(10)})
+            addView(action("Copy summary"){
+                val clipboard=getSystemService(android.content.ClipboardManager::class.java)
+                val clip=android.content.ClipData.newPlainText("FitTrack AI summary",report)
+                if(android.os.Build.VERSION.SDK_INT>=33){
+                    clip.description.extras=android.os.PersistableBundle().apply{
+                        putBoolean("android.content.extra.IS_SENSITIVE",true)
+                    }
+                }
+                clipboard?.setPrimaryClip(clip)
+                toast(if(clipboard!=null)"Summary copied. Paste into ChatGPT." else "Clipboard unavailable")
+            },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        }
+        AlertDialog.Builder(this).setTitle("AI Share preview").setView(body)
+            .setNegativeButton("Cancel",null).setNeutralButton("Change range"){_,_->aiShareRange()}
+            .setPositiveButton("Share with ChatGPT"){_,_->
+                val send=Intent(Intent.ACTION_SEND).apply{
+                    type="text/plain"
+                    putExtra(Intent.EXTRA_TEXT,report)
+                }
+                runCatching{startActivity(Intent.createChooser(send,"Choose ChatGPT"))}
+                    .onFailure{toast("No sharing app available")}
+            }.show()
     }
     private fun dataManagementMenu(){
         val dialog=AlertDialog.Builder(this).setTitle("Data export & backup").setNegativeButton("Close",null).create()
@@ -5984,8 +6128,22 @@ class MainActivity : ComponentActivity(), DemoSession {
             amount==0.0&&date<today->"Missed goal · Recorded zero"
             else->"Recorded below goal"
         }
+        val partialTint=if(FitTrackTheme.isDark(this))android.graphics.Color.rgb(239,195,127)
+            else android.graphics.Color.rgb(139,85,21)
+        fun symbol(state:String):String=when{
+            state=="Future day"->""
+            state=="No record"||state.startsWith("Missed goal")->"×"
+            state=="Recorded"||state=="Goal met"->"✓"
+            else->"◐"
+        }
+        fun markerTint(symbol:String)=when(symbol){
+            "✓"->if(goal==null)palette.accent else palette.success
+            "×"->palette.missed
+            "◐"->partialTint
+            else->palette.secondaryText
+        }
         fun marker(symbol:String):View{
-            val tint=when(symbol){"✓"->palette.success;"×"->palette.missed;"◐","•"->palette.accent;else->palette.secondaryText}
+            val tint=markerTint(symbol)
             return if(symbol=="✓")FrameLayout(this@MainActivity).apply{
                 background=FitTrackUi.round(this@MainActivity,tint,20)
                 addView(smallIcon("check",palette.background,12),FrameLayout.LayoutParams(dp(13),dp(13),Gravity.CENTER))
@@ -6023,14 +6181,10 @@ class MainActivity : ComponentActivity(), DemoSession {
                                 gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                             },LinearLayout.LayoutParams(-1,nutritionScaledHeight(20)))
                             if(!future){
-                                val symbol=when{
-                                    amount==null->"—"
-                                    goal==null->"•"
-                                    state=="Goal met"->"✓"
-                                    state.startsWith("Missed goal")->"×"
-                                    else->"◐"
-                                }
-                                val tint=when(symbol){"✓"->palette.success;"×"->palette.missed;"◐","•"->palette.accent;else->palette.secondaryText}
+                                val symbol=symbol(state)
+                                // Missing observations remain unknown (the amount stays —). The
+                                // X is only a visual no-record marker, never fabricated zero duration.
+                                val tint=if(amount==null)palette.secondaryText else markerTint(symbol)
                                 addView(uiText(amount?.let(::s24Amount)?:"—",11f,bold=true).apply{
                                     gravity=Gravity.CENTER;setTextColor(tint);maxLines=1
                                     if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(9,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)
@@ -6038,7 +6192,8 @@ class MainActivity : ComponentActivity(), DemoSession {
                                 },LinearLayout.LayoutParams(-1,nutritionScaledHeight(20)))
                                 addView(marker(symbol),LinearLayout.LayoutParams(dp(17),dp(17)).apply{topMargin=dp(3)})
                             }
-                            contentDescription=dateLabel(date)+" · "+(amount?.let{s24Minutes(it)+" · "}?: "")+state
+                            contentDescription=dateLabel(date)+" · "+(amount?.let{s24Minutes(it)+" · "}?: "")+state+
+                                if(future)"" else " · "+symbol(state)
                             isSelected=selected
                             if(!future){isClickable=true;isFocusable=true;setOnClickListener{day=date;render()}}else isEnabled=false
                         }
@@ -6047,13 +6202,15 @@ class MainActivity : ComponentActivity(), DemoSession {
                 }
                 addView(line)
             }
-            val keys=if(goal==null)listOf("•" to "Recorded","—" to "No records")
-                else listOf("✓" to "Goal met","◐" to "Below goal","×" to "Recorded zero","—" to "Unknown")
+            val keys=if(goal==null)listOf("✓" to "Recorded","×" to "No record")
+                else listOf("✓" to "Goal met","◐" to "Below goal","×" to "Recorded zero","×" to "No record")
             keys.chunked(if(nutritionStacked())1 else 2).forEach{pair->
                 val legend=row()
                 pair.forEach{(symbol,name)->
                     val item=row().apply{
                         gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(27)
+                        contentDescription="Workout calendar legend · $symbol $name"
+                        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
                         addView(marker(symbol),LinearLayout.LayoutParams(dp(17),dp(17)).apply{marginEnd=dp(5)})
                         addView(uiText(name,11.5f,true),LinearLayout.LayoutParams(0,-2,1f))
                     }

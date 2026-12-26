@@ -9,11 +9,11 @@ import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 
 class PrivateArtistBodyTest {
-    private fun fixture(invalidRegion:Boolean=false, trailing:Boolean=false):ByteArray {
+    private fun fixture(invalidRegion:Boolean=false, trailing:Boolean=false,version:Int=1,invalidGroup:Boolean=false):ByteArray {
         val bytes=ByteArrayOutputStream()
         DataOutputStream(GZIPOutputStream(bytes)).use { out ->
-            out.writeInt(PrivateArtistBody.MAGIC);out.writeInt(1)
-            out.writeInt(42);out.writeInt(14);out.writeInt(3)
+            out.writeInt(PrivateArtistBody.MAGIC);out.writeInt(version)
+            out.writeInt(42);out.writeInt(if(version==2)16 else 14);out.writeInt(3)
             repeat(3){ template ->
                 floatArrayOf(40f,100f,80f+template*10f,105f,35f,17f,60f,40f).forEach(out::writeFloat)
                 repeat(14){region->
@@ -28,7 +28,13 @@ class PrivateArtistBodyTest {
             repeat(14){region->
                 repeat(3){out.writeInt(region*3+it)}
                 out.writeByte(if(invalidRegion&&region==0)99 else region)
-                out.writeByte(if(region==3)2 else 0)
+                out.writeByte(if(region==3)2 else if(region==9&&version==2)if(invalidGroup)8 else 7 else 0)
+            }
+            if(version==2){
+                // Shared synthetic topology gives a same-region subgroup seam
+                // and a region boundary at the same three vertices.
+                repeat(3){out.writeInt(27+it)};out.writeByte(9);out.writeByte(6)
+                repeat(3){out.writeInt(27+it)};out.writeByte(10);out.writeByte(1)
             }
             if(trailing)out.writeByte(7)
         }
@@ -65,6 +71,27 @@ class PrivateArtistBodyTest {
         assertArrayEquals(base.subgroups!!,changed.subgroups!!,0f)
         assertTrue(changed.vertices.all{it.isFinite()})
         assertEquals(HumanBodyMesh.Region.values().toSet(),HumanBodyMesh.hotspotAnchors(changed.vertices,true).keys)
+    }
+
+    @Test fun versionTwoContoursPreserveIdsAndSmoothBoundaries() {
+        val old=read()
+        assertEquals(1,old.formatVersion)
+        assertNull(old.build(HumanBodyMesh.Inputs()).sculptTints)
+        val model=read(fixture(version=2))
+        assertEquals(2,model.formatVersion)
+        assertEquals(7,model.subgroupLabels(HumanBodyMesh.Region.THIGH)?.size)
+        val mesh=model.build(HumanBodyMesh.Inputs(178f))
+        assertEquals(48,mesh.vertexCount)
+        val tint=requireNotNull(mesh.sculptTints)
+        assertEquals(mesh.vertexCount*4,tint.size)
+        assertEquals(7f,mesh.subgroups!![27],0f)
+        assertEquals(6f,mesh.subgroups!![42],0f)
+        assertEquals(170,tint[27*4+3].toInt() and 255)
+        assertEquals(85,tint[45*4+3].toInt() and 255)
+        assertTrue(runCatching{read(fixture(version=2,invalidGroup=true))}.isFailure)
+        val fitted=model.build(HumanBodyMesh.Inputs(165f,mapOf("waist" to 78f),referenceForm=true))
+        assertArrayEquals(tint,fitted.sculptTints!!)
+        assertTrue(fitted.vertices.all{it.isFinite()})
     }
 
     @Test fun invalidPackNeverReplacesGoodPack() {

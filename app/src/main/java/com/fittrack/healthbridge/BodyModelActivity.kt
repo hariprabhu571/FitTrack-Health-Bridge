@@ -66,10 +66,6 @@ class BodyModelActivity : Activity(), DemoSession {
     private lateinit var root: LinearLayout
     private lateinit var container: FrameLayout
     private lateinit var hotspots: BodyHotspots
-    private lateinit var atlasButton:Button
-    private lateinit var atlasNotice:TextView
-    private var atlasEnabled=false
-    private var requestedAtlas=false
     private lateinit var info: TextView
     private lateinit var status: TextView
     private lateinit var comparisonTabs: List<Button>
@@ -136,11 +132,11 @@ class BodyModelActivity : Activity(), DemoSession {
         }
         ui.add(root,segment,7)
 
-        // Large central real 3D mesh, with only the selected measurement callout.
+        // Taller full-body sculpt; Reference adds an adaptive anatomical label overview.
         val modelColumn=ui.col().apply{gravity=Gravity.CENTER_HORIZONTAL}
         container=FrameLayout(this)
         container.addView(ui.floorGlow(),FrameLayout.LayoutParams(-1,dp(30),Gravity.BOTTOM))
-        val modelHeight=if(resources.configuration.screenWidthDp<350)405 else 460
+        val modelHeight=if(resources.configuration.screenWidthDp<350)540 else 585
         modelColumn.addView(container,LinearLayout.LayoutParams(-1,dp(modelHeight)))
         status=label("Preparing offline body model…",12f,true).apply{
             gravity=Gravity.CENTER;setPadding(dp(5),dp(8),dp(5),dp(8))
@@ -148,25 +144,12 @@ class BodyModelActivity : Activity(), DemoSession {
         hotspots=BodyHotspots()
         container.addView(hotspots,FrameLayout.LayoutParams(-1,-1))
         container.addView(status,FrameLayout.LayoutParams(-1,-1))
-        // Single-line TextView.setSingleLine resets its minimum-height mode to one line.
-        // Keep the reference caption typography, but explicitly reserve its clickable height.
-        val largeCaption=resources.configuration.fontScale>1.15f ||
-            (getSystemService(ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
-        val captionHeight=if(largeCaption)48 else 30
-        val caption=label("Select region",12f,true).apply{
-            gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            if(!largeCaption){setPadding(0,dp(5),0,0);maxLines=2}
-            maxLines=2
-            minHeight=dp(captionHeight)
-            contentDescription="Select region";isClickable=true;isFocusable=true;setOnClickListener{showRegions()}
+        val selectAreas=action("Select areas","Select areas"){showRegions()}.apply{
+            textSize=14f
         }
-        atlasButton=action("Muscle atlas","Show muscle atlas"){toggleAtlas()}.apply{
-            setOnLongClickListener{showModelCredits();true}
-        }
-        val viewActions=ui.row().apply{gravity=Gravity.CENTER_VERTICAL}
-        viewActions.addView(caption,weighted().apply{height=dp(48)})
-        viewActions.addView(atlasButton,weighted().apply{height=dp(48)})
-        modelColumn.addView(viewActions,LinearLayout.LayoutParams(-1,-2))
+        modelColumn.addView(selectAreas,LinearLayout.LayoutParams(-1,dp(48)).apply{
+            topMargin=dp(4);marginStart=dp(2);marginEnd=dp(2)
+        })
         ui.add(root,modelColumn,8)
         detailCard=ui.card(12,10).apply{visibility=View.GONE}
         info=label("",14f).apply { setTypeface(null,Typeface.BOLD); accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -251,12 +234,6 @@ class BodyModelActivity : Activity(), DemoSession {
         }
         ui.add(root,datesCard,10)
         ui.add(root,ratioCard,8)
-        atlasNotice=label("Illustrative muscle guide, not body scan.",11f,true).apply{gravity=Gravity.CENTER;setPadding(dp(9),dp(4),dp(9),0)}
-        atlasNotice.isClickable=true;atlasNotice.isFocusable=true
-        atlasNotice.setOnClickListener{if(!reference)showModelCredits()}
-        ui.add(root,atlasNotice,8)
-        ui.add(root,action("Model credits","Model credits"){showModelCredits()},5)
-        updateAtlasButton()
         refreshVisibleMetrics={refreshTables()}
         root.setPadding(0,0,0,dp(12))
         ui.shell(root)
@@ -293,39 +270,14 @@ class BodyModelActivity : Activity(), DemoSession {
     private fun applyComparison(showPrevious:Boolean,showReference:Boolean){
         if(showReference&&adultReference()==null){showReferenceInfo();return}
         closeEditor()
-        // The existing shape comparison remains exactly that: an illustrative
-        // morph. The optional anatomical atlas is static, not a personal scan.
-        atlasEnabled=false
         previous=showPrevious
         reference=showReference
-        updateAtlasButton()
+        modelView?.refreshComparison()
         updateComparisonButton()
         refreshModel()
         refreshTables()
     }
 
-    private fun toggleAtlas(){
-        if(unavailable)return
-        closeEditor()
-        atlasEnabled=!atlasEnabled
-        updateAtlasButton()
-        refreshModel()
-    }
-    private fun updateAtlasButton(){
-        if(!::atlasButton.isInitialized||!::atlasNotice.isInitialized)return
-        atlasButton.text=if(atlasEnabled)"Body shape" else "Muscle atlas"
-        atlasButton.contentDescription=if(atlasEnabled)"Show body shape" else "Show muscle atlas"
-        atlasButton.isSelected=atlasEnabled
-        atlasButton.setTextColor(if(atlasEnabled)palette.background else palette.text)
-        atlasButton.background=controlPill(atlasEnabled,6,12)
-        atlasNotice.text=when{
-            atlasEnabled->"Muscle atlas: illustrative adult male reference, not a scan. Tape values remain your recorded measurements; muscles are not measured."
-            reference->"Reference form"
-            activeArtist!=null->"Offline body model · tape-based shape"
-            else->"Illustrative muscle guide, not body scan."
-        }
-        atlasNotice.contentDescription=atlasNotice.text
-    }
     private fun showModelCredits(){
         AlertDialog.Builder(this).setTitle("Model credits").setMessage(
             (if(activeArtist!=null)"Body shape: privately imported, user-provided artist model. Stored only on this device, excluded from backup.\n\n"
@@ -341,10 +293,14 @@ class BodyModelActivity : Activity(), DemoSession {
         return AdultBodyReference.from(profile.getInt("age",0),profile.getInt("height",0).toFloat())
     }
 
+    private fun referenceEstimate():ReferenceAnthropometry.Result?{
+        val profile=getSharedPreferences("hb411_profile",MODE_PRIVATE)
+        return ReferenceAnthropometry.estimate(profile.getInt("age",0),profile.getInt("height",0).toFloat(),profile.getInt("sex",-1))
+    }
+
     private fun referencePerimeters():Map<String,Float>{
         if(!reference)return emptyMap()
-        val adult=adultReference()?:return emptyMap()
-        return activeArtist?.referencePerimeters(adult).orEmpty()
+        return referenceEstimate()?.perimeters().orEmpty()
     }
 
     private fun showReferenceInfo(){
@@ -352,7 +308,7 @@ class BodyModelActivity : Activity(), DemoSession {
         val message=if(adult==null)
             "Reference comparison requires profile age 20 or older and a recorded height. Set these in Profile."
         else String.format(Locale.US,
-            "BMI 22 comparison: %.1f kg, using your recorded height. CDC adult healthy BMI category is 18.5 to less than 25 (%.1f to less than %.1f kg at this height).\n\nReference tape values estimate the original sculpt contours scaled to your height. They are not medically prescribed, measured on you, or inferred from BMI. Current and Previous use your saved tape readings.",
+            "BMI 22 comparison: %.1f kg, using your recorded height. CDC adult healthy BMI category is 18.5 to less than 25 (%.1f to less than %.1f kg at this height).\n\nReference values are estimated from measured ANSUR II U.S. Army participants using profile age, height, sex and BMI 22 comparison weight, not your current weight. Upper arm is flexed, chest is measured with a deep breath, waist at the navel. Estimates are population comparisons, not prescribed goals; tape technique and body composition vary. Current and Previous use your saved tape readings.",
             adult.comparisonKg,adult.healthyLowerKg,adult.healthyUpperExclusiveKg)
         AlertDialog.Builder(this).setTitle("About Reference").setMessage(message)
             .setPositiveButton("Done",null).show().also{FitScreen.tint(this,it)}
@@ -388,8 +344,7 @@ class BodyModelActivity : Activity(), DemoSession {
                 importingModel=false
                 if(imported.isSuccess){
                     // The validated pack is remembered in noBackupFilesDir across restarts.
-                    atlasEnabled=false;requestedInputs=null
-                    updateAtlasButton()
+                    requestedInputs=null
                     Toast.makeText(this,"Body model imported",Toast.LENGTH_SHORT).show()
                     refreshModel()
                 }else{
@@ -544,28 +499,26 @@ class BodyModelActivity : Activity(), DemoSession {
 
     private fun refreshModel() {
         currentInputs=readInputs()
-        updateAtlasButton()
-        val input=if(reference) currentInputs.copy(circumferences=emptyMap()) else previewInputs ?: currentInputs
+        val input=if(reference) currentInputs.copy(circumferences=referencePerimeters(),referenceForm=true) else previewInputs ?: currentInputs
         updateInfo()
         requestMesh(input)
     }
 
     private fun requestMesh(input:HumanBodyMesh.Inputs, showLoading:Boolean=true) {
-        val atlas=atlasEnabled
-        if (unavailable || importingModel || (requestedInputs==input&&requestedAtlas==atlas) || modelView==null) return
-        requestedInputs=input;requestedAtlas=atlas
+        if (unavailable || importingModel || requestedInputs==input || modelView==null) return
+        requestedInputs=input
         val token=++revision
         status.text="Preparing offline body model…"
         status.visibility=if(showLoading) View.VISIBLE else View.GONE
         meshExecutor.execute {
             if(token!=revision)return@execute
             try {
-                val candidate=if(atlas)null else privateModelStore.load()
+                val candidate=privateModelStore.load()
                 // A missing, corrupted, or unsupported private model does not
                 // disable the existing on-device body view or tape measurement UI.
                 val artistMesh=candidate?.let{runCatching{it.build(input)}.getOrNull()}
                 val artist=candidate?.takeIf{artistMesh!=null}
-                val mesh=if(atlas)AnatomyReferenceMesh.build() else artistMesh?:HumanBodyMesh.build(input)
+                val mesh=artistMesh?:HumanBodyMesh.build(input)
                 runOnUiThread {
                     if (isDestroyed || token!=revision || unavailable || importingModel) return@runOnUiThread
                     val changed=(activeArtist!=null)!=(artist!=null)
@@ -574,18 +527,16 @@ class BodyModelActivity : Activity(), DemoSession {
                     modelView?.updateMesh(mesh)
                     if(changed)modelView?.selectRegion(selected)
                     modelView?.contentDescription=when{
-                        atlas->"Interactive body model. Rotate by dragging. Actual muscle atlas reference with 148 visible superficial muscle structures. Drag to rotate · Pinch to zoom · Tap a region."
-                        artist!=null->"Interactive body model. Rotate by dragging. Private sculpt. Drag to rotate · Pinch to zoom · Tap a region. Use Select region for accessible labels."
-                        else->"Interactive body model. Rotate by dragging. Drag to rotate · Pinch to zoom · Tap a region. Use Select region for accessible labels."
+                        artist!=null->"Interactive body model. Rotate by dragging. Private sculpt. Drag to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
+                        else->"Interactive body model. Rotate by dragging. Drag to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
                     }
-                    updateAtlasButton();updateInfo();refreshVisibleMetrics?.invoke()
+                    updateInfo();refreshVisibleMetrics?.invoke()
                     status.visibility=View.GONE
                 }
             } catch (_: Exception) {
                 runOnUiThread {
                     if(!isDestroyed && token==revision && !importingModel){
-                        if(atlas){atlasEnabled=false;requestedInputs=null;updateAtlasButton();Toast.makeText(this@BodyModelActivity,"Muscle atlas unavailable; showing body shape",Toast.LENGTH_SHORT).show();refreshModel()}
-                        else showFallback("The 3D model could not be prepared.")
+                        showFallback("The 3D model could not be prepared.")
                     }
                 }
             }
@@ -598,7 +549,6 @@ class BodyModelActivity : Activity(), DemoSession {
             unavailable=true
             modelView?.visibility=View.GONE
             hotspots.visibility=View.GONE
-            atlasButton.isEnabled=false
             renderControls.forEach { it.isEnabled=false }
             status.text="$message\nYou can still select regions to view your saved measurements."
             status.visibility=View.VISIBLE
@@ -624,11 +574,11 @@ class BodyModelActivity : Activity(), DemoSession {
 
     private fun updateInfo() {
         val region=selected
-        val heading=if(reference) "Reference" else if(previous)"Previous measurements" else if(currentInputs.circumferences.isEmpty())"Reference · no measurements" else "Current measurements"
+        val heading=if(reference) "Reference" else if(previous)"Previous measurements" else if(currentInputs.circumferences.isEmpty())"Current · no measurements" else "Current measurements"
         editButton.visibility=if(region?.key!=null && !previous && !reference) View.VISIBLE else View.GONE
         editButton.text=if(editorOpen) "Close editor" else "Edit tape value"
         editButton.contentDescription=editButton.text
-        historyButton.visibility=if(region?.key!=null&&(!reference||activeArtist==null)) View.VISIBLE else View.GONE
+        historyButton.visibility=if(region?.key!=null&&!reference) View.VISIBLE else View.GONE
         if(::hotspots.isInitialized)hotspots.showSelection(region)
         detailCard.visibility=if(region!=null||unavailable)View.VISIBLE else View.GONE
         if(region==null) {
@@ -639,7 +589,7 @@ class BodyModelActivity : Activity(), DemoSession {
         val value=region.key?.let { (previewInputs?:currentInputs).circumferences[it] }
         val measurement=when {
             region.key==null -> "No corresponding tape input"
-            reference -> region.key?.let{referencePerimeters()[it]}?.let{"Reference estimate: "+formatCm(it)}?:"Reference geometry (not a previous measurement)"
+            reference -> region.key?.let{referenceEstimate()?.estimates?.get(it)}?.let{e->"Reference estimate: "+formatCm(e.cm)+(if(region==HumanBodyMesh.Region.UPPER_ARM)" (flexed)" else "")+" · Typical survey band "+formatCm(e.lowCm)+"–"+formatCm(e.highCm)}?:"Reference estimate unavailable for this profile or region"
             previewInputs!=null -> value?.let { "Preview · "+formatCm(it) } ?: "Preview · No circumference"
             value!=null -> {
                 val saved=TapeHistory.current(tapePrefs,previous)
@@ -656,9 +606,9 @@ class BodyModelActivity : Activity(), DemoSession {
             val delta=value-prior
             if(delta==0f) " · unchanged" else String.format(Locale.US," · %+.1f cm",delta)
         }else ""
-        val legend=if(activeArtist!=null)PrivateArtistBody.subgroupNames[region]?.mapIndexed{i,name->
-            name+" ("+listOf("rose","blue","ochre")[i]+")"
-        }?.joinToString(" · ")?.let{"\n"+it}.orEmpty()else ""
+        val legend=activeArtist?.subgroupLabels(region)?.mapIndexed{i,name->
+            name+" ("+PrivateArtistBody.subgroupPaletteNames[i]+")"
+        }?.joinToString(" · ")?.let{"\n"+it}.orEmpty()
         info.text="${region.label} · $heading\n$measurement$comparison$legend"
     }
 
@@ -674,7 +624,7 @@ class BodyModelActivity : Activity(), DemoSession {
     private fun hotspotValue(region:HumanBodyMesh.Region):HotspotValue{
         if(reference){
             val estimate=region.key?.let{referencePerimeters()[it]}
-            return if(estimate!=null)HotspotValue(formatCm(estimate),"Reference estimate")
+            return if(estimate!=null)HotspotValue(formatCm(estimate),if(region==HumanBodyMesh.Region.UPPER_ARM)"Reference estimate · flexed" else "Reference estimate")
                 else HotspotValue("—","Reference form")
         }
         if(region.key==null)return HotspotValue("—","No tape input")
@@ -686,12 +636,16 @@ class BodyModelActivity : Activity(), DemoSession {
         return HotspotValue(formatCm(value),change?.let{String.format(Locale.US,"%+.1f%%",it)}?:"No previous reading")
     }
 
-    /** Native accessible hotspots track the actual displayed mesh projection.
-     * Non-marker gestures pass through to the real model's rotation/pinch/pick. */
+    /** Native labels are anchored to the actual displayed mesh projection.
+     * Current/Previous stay uncluttered. Reference overview shows every area.
+     * Non-marker gestures pass through to the real model for touch rotation/pinch/pick. */
     private inner class BodyHotspots:FrameLayout(this@BodyModelActivity){
-        private val regions=listOf(HumanBodyMesh.Region.CHEST,HumanBodyMesh.Region.UPPER_ARM,HumanBodyMesh.Region.WAIST,HumanBodyMesh.Region.HIP,HumanBodyMesh.Region.THIGH)
-        private val leftRegions=setOf(HumanBodyMesh.Region.CHEST,HumanBodyMesh.Region.HIP,HumanBodyMesh.Region.NECK)
+        private val regions=HumanBodyMesh.Region.values().toList()
+        private val preferredLeft=setOf(HumanBodyMesh.Region.HEAD,HumanBodyMesh.Region.SHOULDERS,
+            HumanBodyMesh.Region.CHEST,HumanBodyMesh.Region.WAIST,HumanBodyMesh.Region.HIP,
+            HumanBodyMesh.Region.THIGH,HumanBodyMesh.Region.FOOT)
         private val buttons=mutableMapOf<HumanBodyMesh.Region,TextView>()
+        private val markerLeft=mutableMapOf<HumanBodyMesh.Region,Boolean>()
         private var anchors:Map<HumanBodyMesh.Region,PointF> = emptyMap()
         private var chosen:HumanBodyMesh.Region?=null
         private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -708,16 +662,18 @@ class BodyModelActivity : Activity(), DemoSession {
         private val calloutChange=label("",12f,true).apply{setTextColor(palette.accent)}
         private fun hScale(value:Int)=dp((value*resources.configuration.fontScale.coerceAtLeast(1f)).toInt())
         init{
-            setWillNotDraw(false);clipChildren=false;clipToPadding=false
+            setWillNotDraw(false);clipChildren=true;clipToPadding=true
             regions.forEach{region->
                 val button=label(region.label,12f).apply{
                     typeface=FitTrackUi.sans(this@BodyModelActivity,true);gravity=Gravity.CENTER
-                    background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,16,palette.divider)
-                    contentDescription="Select "+region.label+" hotspot";isClickable=true;isFocusable=true
+                    includeFontPadding=false;maxLines=2;setPadding(dp(3),dp(2),dp(3),dp(2))
+                    if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(10,12,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                    background=FitTrackUi.ripple(this@BodyModelActivity,palette.surface,12,palette.divider)
+                    contentDescription=region.label+" reference label";isClickable=true;isFocusable=true
                     setOnClickListener{select(region)};visibility=View.INVISIBLE
                 }
                 buttons[region]=button
-                addView(button,FrameLayout.LayoutParams(dp(80),hScale(48),Gravity.TOP or Gravity.LEFT))
+                addView(button,FrameLayout.LayoutParams(dp(84),hScale(46),Gravity.TOP or Gravity.LEFT))
             }
             callout.addView(calloutName,LinearLayout.LayoutParams(-1,-2))
             callout.addView(calloutNumber,LinearLayout.LayoutParams(-1,hScale(32)))
@@ -727,10 +683,19 @@ class BodyModelActivity : Activity(), DemoSession {
         fun updateAnchors(values:Map<HumanBodyMesh.Region,PointF>){anchors=values;layoutMarkers()}
         fun showSelection(region:HumanBodyMesh.Region?){
             val old=chosen
-            chosen=region?.takeIf{it.key!=null||activeArtist!=null}
+            chosen=region
+            if(reference){
+                val estimates=referencePerimeters()
+                buttons.forEach{(area,button)->
+                    val cm=area.key?.let{estimates[it]}?.takeIf{it.isFinite()&&it>0f}
+                    button.text=area.label+(cm?.let{"\n"+formatCm(it)}?:"")
+                    button.contentDescription=area.label+" reference label"+(cm?.let{" · "+formatCm(it)}?:"")
+                }
+            }
             chosen?.let{
                 val value=hotspotValue(it)
                 calloutName.text=it.label;calloutNumber.text=value.value;calloutChange.text=value.change
+                calloutNumber.visibility=if(value.value=="—")View.GONE else View.VISIBLE
                 callout.contentDescription=it.label+" selected measurement · "+value.value+" · "+value.change+" · Clear selection"
             }
             layoutMarkers()
@@ -743,24 +708,50 @@ class BodyModelActivity : Activity(), DemoSession {
         private fun layoutMarkers(){
             if(width<=0||height<=0)return
             val current=chosen
-            val visible=(regions+listOfNotNull(current)).distinct().filter{r->anchors[r]?.let{it.x in 0f..1f&&it.y in 0f..1f}==true}
+            // Close-up intentionally hides the overview labels; Reset/Clear
+            // restores all 14 in Reference. Current and Previous never show
+            // unselected labels or arrows.
+            val wanted=when{current!=null->listOf(current);reference->regions;else->emptyList()}
+            val visible=wanted.filter{r->anchors[r]?.let{it.x in 0f..1f&&it.y in 0f..1f}==true}
             buttons.forEach{(region,v)->v.visibility=if(region in visible&&current!=region)View.VISIBLE else View.INVISIBLE}
             callout.visibility=if(current!=null&&current in visible)View.VISIBLE else View.INVISIBLE
+            markerLeft.clear()
+            // Split by actual projected x (limbs switch sides as body rotates),
+            // then evenly balance columns with stable anatomical tie-breakers.
+            val leftSet=if(visible.size==1){
+                val r=visible.first();val x=anchors.getValue(r).x
+                if(x<.44f||(x<=.56f&&r in preferredLeft))setOf(r)else emptySet()
+            } else visible.sortedWith(compareBy<HumanBodyMesh.Region>{
+                anchors.getValue(it).x+(if(it in preferredLeft)-.055f else .055f)
+            }.thenBy{it.ordinal}).take((visible.size+1)/2).toSet()
+            val margin=dp(3)
+            val gap=dp(4)
             for(left in listOf(true,false)){
-                val side=visible.filter{(it in leftRegions)==left}.sortedBy{anchors.getValue(it).y}
-                var nextY=dp(3).toFloat()
-                val positions=mutableListOf<Float>()
-                for(region in side){
-                    val boxHeight=if(region==current)hScale(90) else hScale(48)
-                    val start=(anchors.getValue(region).y*height-boxHeight/2f).coerceAtLeast(nextY)
-                    positions.add(start);nextY=start+boxHeight+dp(4)
-                }
-                val excess=(nextY-dp(4)-height+dp(3)).coerceAtLeast(0f)
+                val side=visible.filter{(it in leftSet)==left}.sortedBy{anchors.getValue(it).y}
+                if(side.isEmpty())continue
+                val available=(height-2*margin-gap*(side.size-1)).coerceAtLeast(side.size)
+                val cap=available/side.size
+                val heights=side.map{if(it==current)minOf(hScale(if(calloutNumber.visibility==View.VISIBLE)90 else 65),cap)
+                    else minOf(hScale(46),cap)}
+                var nextY=margin.toFloat()
                 side.forEachIndexed{index,region->
                     val view=if(region==current)callout else buttons.getValue(region)
-                    val boxWidth=if(region==current)dp(118) else dp(80)
-                    view.translationX=if(left)dp(3).toFloat() else (width-boxWidth-dp(3)).toFloat()
-                    view.translationY=(positions[index]-excess).coerceAtLeast(dp(3).toFloat())
+                    val boxWidth=if(region==current)minOf(dp(118),width/3)
+                        else minOf(dp(84),(width*.24f).toInt().coerceAtLeast(dp(60)))
+                    val boxHeight=heights[index]
+                    val params=view.layoutParams as FrameLayout.LayoutParams
+                    if(params.width!=boxWidth||params.height!=boxHeight){
+                        params.width=boxWidth;params.height=boxHeight;view.layoutParams=params
+                    }
+                    // Reserve all remaining boxes before positioning this one,
+                    // so even dense side/back anchors cannot overlap or clip.
+                    val remaining=heights.drop(index+1).sum()+gap*(side.size-index-1)
+                    val lastY=(height-margin-boxHeight-remaining).toFloat().coerceAtLeast(nextY)
+                    val top=(anchors.getValue(region).y*height-boxHeight/2f).coerceIn(nextY,lastY)
+                    view.translationX=if(left)margin.toFloat() else (width-boxWidth-margin).toFloat()
+                    view.translationY=top
+                    markerLeft[region]=left
+                    nextY=top+boxHeight+gap
                 }
             }
             invalidate()
@@ -768,13 +759,12 @@ class BodyModelActivity : Activity(), DemoSession {
         override fun onDraw(canvas:Canvas){
             super.onDraw(canvas)
             val current=chosen
-            for(region in (regions+listOfNotNull(current)).distinct()){
+            for((region,left) in markerLeft){
                 val box=if(region==current)callout else buttons[region]?:continue
                 if(box.visibility!=View.VISIBLE)continue
                 val target=anchors[region]?:continue
-                val left=region in leftRegions
-                val boxWidth=if(region==current)dp(118) else dp(80)
-                val boxHeight=if(region==current)hScale(90) else hScale(48)
+                val boxWidth=box.layoutParams.width
+                val boxHeight=box.layoutParams.height
                 val endX=box.translationX+(if(left)boxWidth else 0)
                 val endY=box.translationY+boxHeight/2f
                 val x=target.x*width;val y=target.y*height
@@ -789,15 +779,14 @@ class BodyModelActivity : Activity(), DemoSession {
     }
 
     private fun showRegions() {
-        val values=HumanBodyMesh.Region.values().filter{activeArtist!=null||it.ordinal<12}
-        val dialog=AlertDialog.Builder(this).setTitle("Anatomical region")
-            .setItems(values.map { region ->
-                region.label
-            }.toTypedArray()) { _,position -> select(values[position]) }
-            // Discoverable at the existing top control without adding a permanent button.
-            .setNeutralButton(if(activeArtist==null)"Import body model" else "Model options"){_,_->
-                if(activeArtist==null)pickPrivateBodyModel()else showModelCredits()
-            }.show()
+        val values=HumanBodyMesh.Region.values().toList()
+        val dialog=AlertDialog.Builder(this).setTitle("Select areas")
+            .setItems(values.map{it.label}.toTypedArray()){_,position->select(values[position])}
+            // Keep import and full legal attribution discoverable without
+            // exposing an old atlas mode or permanent credits footer.
+            .setNeutralButton("Model options"){_,_->showModelCredits()}
+            .setPositiveButton("Import body model"){_,_->pickPrivateBodyModel()}
+            .show()
         FitScreen.tint(this,dialog)
     }
 
@@ -987,14 +976,16 @@ class BodyModelActivity : Activity(), DemoSession {
             setPreserveEGLContextOnPause(true)
             setRenderer(scene)
             renderMode=RENDERMODE_WHEN_DIRTY
-            contentDescription="Interactive body model. Rotate by dragging. Drag to rotate · Pinch to zoom · Tap a region. Use Select region for accessible labels."
+            contentDescription="Interactive body model. Rotate by dragging. Drag to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
             isClickable=true
         }
         private fun refresh() {
             val y=yaw; val p=pitch; val z=zoom;val focus=focusRegion
-            queueEvent { scene.yaw=y; scene.pitch=p; scene.zoom=z;scene.focus=focus }
+            val referenceOverview=reference&&focus==null
+            queueEvent { scene.yaw=y; scene.pitch=p; scene.zoom=z;scene.focus=focus;scene.referenceOverview=referenceOverview }
             requestRender()
         }
+        fun refreshComparison(){refresh()}
         private var rotationAnim:android.animation.ValueAnimator?=null
         fun setAngle(value:Float){
             rotationAnim?.cancel()
@@ -1006,12 +997,20 @@ class BodyModelActivity : Activity(), DemoSession {
             }
         }
         fun reset() { rotationAnim?.cancel();choose(null);yaw=0f; pitch=0f; zoom=1f;refresh();zoomLabel.text="100%";showAngle(0f) }
-        fun adjustZoom(factor: Float) { zoom=(zoom*factor).coerceIn(.7f,2.4f); refresh();zoomLabel.text="${(zoom*100f).toInt()}%" }
+        fun adjustZoom(factor: Float) { zoom=(zoom*factor).coerceIn(.7f,5f); refresh();zoomLabel.text="${(zoom*100f).toInt()}%" }
         fun updateMesh(mesh: HumanBodyMesh.Mesh) { queueEvent { scene.updateMesh(mesh) }; requestRender() }
         fun selectRegion(region: HumanBodyMesh.Region?) {
-            val next=region?.takeIf{it.key!=null||activeArtist!=null}
+            val next=region
             val old=focusRegion
-            if(old==null&&next!=null){zoomBeforeSelection=zoom;zoom=maxOf(zoom,1.45f)}
+            if(next!=null&&old!=next){
+                if(old==null)zoomBeforeSelection=zoom
+                zoom=when(next){
+                    HumanBodyMesh.Region.HEAD,HumanBodyMesh.Region.NECK,HumanBodyMesh.Region.WRIST,
+                    HumanBodyMesh.Region.HAND,HumanBodyMesh.Region.FOOT->4.2f
+                    HumanBodyMesh.Region.SHOULDERS,HumanBodyMesh.Region.CHEST,HumanBodyMesh.Region.BACK->3f
+                    else->3.3f
+                }
+            }
             if(old!=null&&next==null){zoom=zoomBeforeSelection?:1f;zoomBeforeSelection=null}
             focusRegion=next
             zoomLabel.text="${(zoom*100f).toInt()}%"
@@ -1042,7 +1041,13 @@ class BodyModelActivity : Activity(), DemoSession {
                 }
                 MotionEvent.ACTION_UP -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
-                    if(!moved) { performClick(); choose(scene.pick(event.x,event.y,width,height)) }
+                    if(!moved) {
+                        performClick()
+                        val hit=scene.pick(event.x,event.y,width,height)
+                        val angle=((yaw%360f)+360f)%360f
+                        choose(if(activeArtist==null&&hit==HumanBodyMesh.Region.CHEST&&angle in 135f..225f)
+                            HumanBodyMesh.Region.BACK else hit)
+                    }
                 }
                 MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
             }
@@ -1061,6 +1066,7 @@ class BodyModelActivity : Activity(), DemoSession {
         private var clothingBuffer: FloatBuffer?=null
         private var atlasColorBuffer:FloatBuffer?=null
         private var subgroupBuffer:FloatBuffer?=null
+        private var sculptTintBuffer:ByteBuffer?=null
         private var mesh: HumanBodyMesh.Mesh?=null
         var yaw=0f; var pitch=0f; var zoom=1f; var selected=-100f
         private val projection=FloatArray(16); private val model=FloatArray(16); private val mvp=FloatArray(16)
@@ -1068,6 +1074,7 @@ class BodyModelActivity : Activity(), DemoSession {
         @Volatile private var picking: Picking?=null
         private var markerPositions:Map<HumanBodyMesh.Region,FloatArray> = emptyMap()
         var focus:HumanBodyMesh.Region?=null
+        var referenceOverview=false
 
         override fun onSurfaceCreated(gl: GL10?,config: EGLConfig?) {
             try {
@@ -1083,11 +1090,33 @@ class BodyModelActivity : Activity(), DemoSession {
         }
         fun updateMesh(value: HumanBodyMesh.Mesh) {
             mesh=value
-            markerPositions=HumanBodyMesh.hotspotAnchors(value.vertices,value.subgroups!=null)
+            markerPositions=HumanBodyMesh.hotspotAnchors(value.vertices,true).toMutableMap().apply{
+                // Older bundled topology lacks dedicated shoulders/back IDs.
+                // Derive those landmarks from real upper-arm and posterior
+                // chest vertices only; no fixed screen-space points.
+                fun missingAnchor(target:HumanBodyMesh.Region,from:HumanBodyMesh.Region,
+                    include:(Float,Float,Float)->Boolean){
+                    if(containsKey(target))return
+                    val sum=FloatArray(3);var count=0
+                    for(i in value.vertices.indices step 7){
+                        if(value.vertices[i+6].toInt()!=from.ordinal)continue
+                        val x=value.vertices[i];val y=value.vertices[i+1];val z=value.vertices[i+2]
+                        if(!include(x,y,z)||!x.isFinite()||!y.isFinite()||!z.isFinite())continue
+                        sum[0]+=x;sum[1]+=y;sum[2]+=z;count++
+                    }
+                    if(count>0)put(target,floatArrayOf(sum[0]/count,sum[1]/count,sum[2]/count,1f))
+                }
+                missingAnchor(HumanBodyMesh.Region.SHOULDERS,HumanBodyMesh.Region.UPPER_ARM){x,y,_->x>0f&&y>.45f}
+                missingAnchor(HumanBodyMesh.Region.BACK,HumanBodyMesh.Region.CHEST){_,_,z->z<0f}
+            }
             vertexBuffer=fillBuffer(vertexBuffer,value.vertices)
             clothingBuffer=fillBuffer(clothingBuffer,value.clothing)
             atlasColorBuffer=value.atlasColors?.let{fillBuffer(atlasColorBuffer,it)}
             subgroupBuffer=value.subgroups?.let{fillBuffer(subgroupBuffer,it)}
+            sculptTintBuffer=value.sculptTints?.let{rgba->
+                val tint=sculptTintBuffer?.takeIf{it.capacity()>=rgba.size}?:ByteBuffer.allocateDirect(rgba.size)
+                tint.clear();tint.put(rgba);tint.flip();tint
+            }
         }
         private fun fillBuffer(existing:FloatBuffer?,values:FloatArray):FloatBuffer {
             val buffer=existing?.takeIf{it.capacity()>=values.size}
@@ -1102,7 +1131,9 @@ class BodyModelActivity : Activity(), DemoSession {
             val cloth=clothingBuffer ?: return
             if(program==0) return
             val aspect=viewportWidth.toFloat()/viewportHeight
-            val yExtent=maxOf(.995f,.40f/aspect)/zoom
+            // Preserve proportions while leaving modest gutters for the
+            // full-body reference labels. Selected close-ups use the whole viewport.
+            val yExtent=maxOf(.995f,.40f/aspect)*(if(referenceOverview)1.13f else 1f)/zoom
             val xExtent=yExtent*aspect
             Matrix.orthoM(projection,0,-xExtent,xExtent,-yExtent,yExtent,.1f,10f)
             Matrix.setIdentityM(model,0)
@@ -1121,6 +1152,7 @@ class BodyModelActivity : Activity(), DemoSession {
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSelected"),selected)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uAtlas"),if(atlasColorBuffer!=null)1f else 0f)
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSculpt"),if(subgroupBuffer!=null)1f else 0f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uSmoothContour"),if(sculptTintBuffer!=null)1f else 0f)
             GLES20.glUniform3f(GLES20.glGetUniformLocation(program,"uAccent"),Color.red(colors.accent)/255f,Color.green(colors.accent)/255f,Color.blue(colors.accent)/255f)
             val position=GLES20.glGetAttribLocation(program,"aPosition")
             val normal=GLES20.glGetAttribLocation(program,"aNormal")
@@ -1128,6 +1160,7 @@ class BodyModelActivity : Activity(), DemoSession {
             val clothing=GLES20.glGetAttribLocation(program,"aClothing")
             val atlasColor=GLES20.glGetAttribLocation(program,"aAtlasColor")
             val subgroup=GLES20.glGetAttribLocation(program,"aSubgroup")
+            val sculptTint=GLES20.glGetAttribLocation(program,"aSculptTint")
             buffer.position(0)
             GLES20.glVertexAttribPointer(position,3,GLES20.GL_FLOAT,false,28,buffer)
             buffer.position(3)
@@ -1144,7 +1177,11 @@ class BodyModelActivity : Activity(), DemoSession {
             subgroupBuffer?.let{groups->
                 groups.position(0);GLES20.glVertexAttribPointer(subgroup,1,GLES20.GL_FLOAT,false,4,groups);GLES20.glEnableVertexAttribArray(subgroup)
             }?:run{GLES20.glDisableVertexAttribArray(subgroup);GLES20.glVertexAttrib1f(subgroup,0f)}
+            sculptTintBuffer?.let{tint->
+                tint.position(0);GLES20.glVertexAttribPointer(sculptTint,4,GLES20.GL_UNSIGNED_BYTE,true,4,tint);GLES20.glEnableVertexAttribArray(sculptTint)
+            }?:run{GLES20.glDisableVertexAttribArray(sculptTint);GLES20.glVertexAttrib4f(sculptTint,0f,0f,0f,1f)}
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,body.vertexCount)
+            GLES20.glDisableVertexAttribArray(sculptTint)
             GLES20.glDisableVertexAttribArray(subgroup)
             GLES20.glDisableVertexAttribArray(atlasColor)
             GLES20.glDisableVertexAttribArray(clothing)
@@ -1179,6 +1216,7 @@ class BodyModelActivity : Activity(), DemoSession {
                 attribute float aClothing;
                 attribute vec3 aAtlasColor;
                 attribute float aSubgroup;
+                attribute vec4 aSculptTint;
                 uniform mat4 uMvp;
                 uniform mat4 uModel;
                 varying mediump vec3 vNormal;
@@ -1187,9 +1225,11 @@ class BodyModelActivity : Activity(), DemoSession {
                 varying mediump vec3 vLocal;
                 varying mediump vec3 vAtlasColor;
                 varying mediump float vSubgroup;
+                varying mediump vec4 vSculptTint;
                 void main() {
                     vAtlasColor=aAtlasColor;
                     vSubgroup=aSubgroup;
+                    vSculptTint=aSculptTint;
                     vLocal = aPosition;
                     gl_Position = uMvp * vec4(aPosition,1.0);
                     vNormal = normalize((uModel * vec4(aNormal,0.0)).xyz);
@@ -1205,8 +1245,10 @@ class BodyModelActivity : Activity(), DemoSession {
                 varying mediump vec3 vLocal;
                 varying mediump vec3 vAtlasColor;
                 varying mediump float vSubgroup;
+                varying mediump vec4 vSculptTint;
                 uniform float uAtlas;
                 uniform float uSculpt;
+                uniform float uSmoothContour;
                 uniform float uSelected;
                 uniform vec3 uAccent;
                 float area(vec2 p,vec2 center,vec2 radii) {
@@ -1250,7 +1292,12 @@ class BodyModelActivity : Activity(), DemoSession {
                             if(abs(vSubgroup-1.0)<.25)tint=vec3(.69,.41,.38);
                             else if(abs(vSubgroup-2.0)<.25)tint=vec3(.40,.55,.73);
                             else if(abs(vSubgroup-3.0)<.25)tint=vec3(.70,.58,.32);
-                            material=mix(material,tint,.76);
+                            else if(abs(vSubgroup-4.0)<.25)tint=vec3(.32,.67,.64);
+                            else if(abs(vSubgroup-5.0)<.25)tint=vec3(.60,.46,.75);
+                            else if(abs(vSubgroup-6.0)<.25)tint=vec3(.50,.66,.37);
+                            else if(abs(vSubgroup-7.0)<.25)tint=vec3(.76,.47,.28);
+                            if(uSmoothContour>0.5)material=mix(material,vSculptTint.rgb,.76*vSculptTint.a);
+                            else material=mix(material,tint,.76);
                         }
                     }else if(abs(vRegion-uSelected)<0.25)material=mix(material,uAccent,.62);
                     gl_FragColor = vec4(material*shade,1.0);

@@ -27,16 +27,17 @@ object HumanBodyMesh {
 
     /** Interleaved x/y/z, smooth normal x/y/z, and anatomical region id. */
     data class Mesh(val vertices: FloatArray, val clothing: FloatArray,val atlasColors:FloatArray?=null,
-                    val subgroups:FloatArray?=null) {
+                    val subgroups:FloatArray?=null, val sculptTints:ByteArray?=null) {
         init {
             require(vertices.size % 7 == 0 && clothing.size == vertices.size / 7 &&
                 (atlasColors==null||atlasColors.size==vertices.size/7*3) &&
-                (subgroups==null||subgroups.size==vertices.size/7))
+                (subgroups==null||subgroups.size==vertices.size/7) &&
+                (sculptTints==null||sculptTints.size==vertices.size/7*4))
         }
         val vertexCount: Int get() = vertices.size / 7
     }
 
-    data class Inputs(val heightCm: Float = 173f, val circumferences: Map<String, Float> = emptyMap()) {
+    data class Inputs(val heightCm: Float = 173f, val circumferences: Map<String, Float> = emptyMap(), val referenceForm:Boolean=false) {
         fun factor(region: Region): Float {
             val key = region.key ?: return 1f
             val entered = circumferences[key] ?: return 1f
