@@ -40,6 +40,8 @@ jobs:
         run: python3 -m unittest discover -s scripts -p test_workout_theme_assets.py
       - name: Test paused exercise rendering oracle and rejection fixtures
         run: python3 -m unittest discover -s scripts -p test_workout_render_oracle.py
+      - name: Test lossless framebuffer PNG transport and corruption rejection
+        run: python3 -m unittest discover -s scripts -p test_framebuffer_png.py
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/fittrack-workout-bootstrap
@@ -241,6 +243,16 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ensure the pinned lossless framebuffer decoder
+        shell: bash
+        run: |
+          pin=$(grep -xE 'Pillow==[0-9]+(\.[0-9]+)+' scripts/workout_theme_requirements.txt)
+          if ! python3 -c 'import importlib.metadata, sys; assert importlib.metadata.version("Pillow") == sys.argv[1]' "${pin#Pillow==}"; then
+            python3 -m pip install --disable-pip-version-check --only-binary=:all: "$pin"
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: fittrack-hb411-debug
@@ -348,6 +360,16 @@ jobs:
         mode: [offline, published]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ensure the pinned lossless framebuffer decoder
+        shell: bash
+        run: |
+          pin=$(grep -xE 'Pillow==[0-9]+(\.[0-9]+)+' scripts/workout_theme_requirements.txt)
+          if ! python3 -c 'import importlib.metadata, sys; assert importlib.metadata.version("Pillow") == sys.argv[1]' "${pin#Pillow==}"; then
+            python3 -m pip install --disable-pip-version-check --only-binary=:all: "$pin"
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: fittrack-hb411-debug

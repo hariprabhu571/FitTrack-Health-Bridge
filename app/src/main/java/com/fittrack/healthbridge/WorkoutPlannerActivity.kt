@@ -404,21 +404,48 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private class GuideZoomView(context:android.content.Context,private val blueprintEnabled:Boolean):ImageView(context){
         private val pictureMatrix=android.graphics.Matrix()
         private var zoom=1f;private var x=0f;private var y=0f
+        private var frozenSource:android.graphics.drawable.BitmapDrawable?=null
+        private var canonicalFit:android.graphics.drawable.BitmapDrawable?=null
+        private var canonicalWidth=0;private var canonicalHeight=0
         var onZoomChanged:(Int)->Unit={}
         init{scaleType=ScaleType.MATRIX}
+        private fun pausedFit(source:android.graphics.drawable.BitmapDrawable):android.graphics.drawable.BitmapDrawable?{
+            canonicalFit?.let{if(canonicalWidth==width&&canonicalHeight==height)return it}
+            // Rasterize the actual immutable paused pose once, including its
+            // transparent fit margins. Both the initial paused fit and Reset
+            // use these same full-viewport pixels at an identity transform.
+            // This avoids GPU resampling rounding when returning from zoom.
+            val fitted=runCatching{
+                val frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888).apply{density=Bitmap.DENSITY_NONE}
+                val ink=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+                android.graphics.Canvas(frame).drawBitmap(source.bitmap,pictureMatrix,ink)
+                android.graphics.drawable.BitmapDrawable(resources,frame).apply{setFilterBitmap(false)}
+            }.getOrNull()
+            if(fitted!=null){canonicalFit=fitted;canonicalWidth=width;canonicalHeight=height}
+            return fitted
+        }
         private fun renderMatrix(center:Boolean=false){
-            val image=drawable?:return
+            // At fit the displayed bitmap can have viewport dimensions;
+            // all actual zoom/pan geometry must still use the intrinsic pose.
+            val source=frozenSource
+            val image=source?:drawable?:return
             val w=image.intrinsicWidth;val h=image.intrinsicHeight
             if(w<=0||h<=0||width<=0||height<=0)return
             val scale=minOf(width.toFloat()/w,height.toFloat()/h)*zoom
             val dw=w*scale;val dh=h*scale
             x=if(center||dw<=width)(width-dw)/2f else x.coerceIn(width-dw,0f)
             y=if(center||dh<=height)(height-dh)/2f else y.coerceIn(height-dh,0f)
-            pictureMatrix.setScale(scale,scale);pictureMatrix.postTranslate(x,y);imageMatrix=pictureMatrix
+            pictureMatrix.setScale(scale,scale);pictureMatrix.postTranslate(x,y)
+            val exactFit=if(source!=null&&zoom==1f)pausedFit(source)else null
+            if(exactFit!=null){
+                if(drawable!==exactFit)setImageDrawable(exactFit)
+                pictureMatrix.reset()
+            }else if(drawable!==image)setImageDrawable(image)
+            imageMatrix=pictureMatrix
         }
         /** Keep a real decoded pose independent of the animation renderer while
-         * paused. Matrix changes may rebuild hardware display lists, so zoom
-         * and reset operate on this immutable full-size frame until Play. */
+         * paused. Zoom uses intrinsic pixels; fit and Reset share one canonical
+         * raster. Play restores the native live decoder. */
         fun freezeFrame(animated:AnimatedImageDrawable){
             animated.stop()
             val snapshot=runCatching{
@@ -433,20 +460,17 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
                     }finally{animated.bounds=old}
                 }
             }.getOrNull()
-            // Rasterize the frozen pose in software at both fit and zoom.
-            // Hardware texture sampling can round identical fit transforms
-            // differently after zooming; pin the paused renderer to one path.
-            // Play immediately restores the regular hardware/default layer.
-            // Blueprint RenderEffect needs the hardware/default layer. The same
-            // immutable decoded pose is still held and the fit matrix is identical.
+            // Blueprint RenderEffect needs hardware/default compositing;
+            // canonical fit pixels already have the correct 1:1 geometry.
             setLayerType(if(blueprintEnabled)View.LAYER_TYPE_NONE else View.LAYER_TYPE_SOFTWARE,null)
-            if(snapshot!=null){
-                setImageDrawable(android.graphics.drawable.BitmapDrawable(resources,snapshot).apply{setFilterBitmap(true)})
-            }
-            // If capture failed, keep the stopped decoder on that same layer.
+            canonicalFit=null;canonicalWidth=0;canonicalHeight=0
+            frozenSource=snapshot?.let{android.graphics.drawable.BitmapDrawable(resources,it).apply{setFilterBitmap(true)}}
+            // If capture failed, keep the stopped decoder on the same layer.
+            if(frozenSource==null&&drawable!==animated)setImageDrawable(animated)
             renderMatrix()
         }
         fun showLiveFrame(animated:AnimatedImageDrawable){
+            canonicalFit=null;canonicalWidth=0;canonicalHeight=0;frozenSource=null
             setLayerType(View.LAYER_TYPE_NONE,null)
             if(drawable!==animated)setImageDrawable(animated)
             renderMatrix()

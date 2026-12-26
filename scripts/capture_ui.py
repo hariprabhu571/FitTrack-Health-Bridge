@@ -16,6 +16,7 @@ import struct
 import time
 import xml.etree.ElementTree as ET
 from workout_render_oracle import assert_same_paused_fit, meaningful_channel_changes
+from framebuffer_png import decode_png_rgba, PNGTransportError
 
 PACKAGE = "com.fittrack.healthbridge"
 OUT = pathlib.Path("ui-screenshots")
@@ -246,30 +247,36 @@ def assert_header_visual_balance(root):
     print("Header actual glyph bounds/center",visual,flush=True)
 
 
-def validated_raw_screencap():
-    """Retry only unusable/truncated read-only framebuffer transport data.
+def validated_framebuffer_screencap():
+    """Read the same framebuffer via lossless PNG, retrying only transport.
 
-    Never replay UI actions, mask pixels, or retry a valid frame whose
-    comparison failed. Every accepted capture has the actual full payload.
+    Never replay an input or compare a partial frame. Full decoded RGBA and
+    exact display dimensions are validated before the existing pixel oracle.
     """
-    reason="No raw screencap payload"
+    match=re.findall(r"\d+x\d+",read_shell("wm size"))
+    assert match,"Cannot verify Android framebuffer dimensions"
+    expected=tuple(map(int,match[-1].split("x")))
+    reason="No PNG framebuffer payload"
     for attempt in range(3):
-        pixels=adb("exec-out","screencap",stdout=subprocess.PIPE).stdout
-        if len(pixels)>=12:
-            width,height,fmt=struct.unpack_from("<3I",pixels)
-            offset=len(pixels)-width*height*4
-            if width>0 and height>0 and fmt in (1,2,5) and offset in (12,16):
-                return pixels,width,height,offset
-            reason=f"Invalid raw screencap: {width}x{height} fmt={fmt}, bytes={len(pixels)}, header={offset}"
-        else:
-            reason=f"Missing/truncated raw screencap: {len(pixels)} bytes"
-        print(f"{reason}; read-only capture attempt {attempt+1}/3",flush=True)
-        if attempt<2:time.sleep(.15)
+        try:
+            png=adb("exec-out","screencap","-p",stdout=subprocess.PIPE,timeout=25).stdout
+            pixels,width,height=decode_png_rgba(png,expected)
+            return pixels,width,height,0
+        except (PNGTransportError,subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
+            reason=str(exc)
+            print(f"Invalid/incomplete PNG framebuffer: {reason}; read-only capture attempt {attempt+1}/3",flush=True)
+            if attempt<2:
+                # Wait for ADB transport to reconnect; never send an input,
+                # repeat a test action or suppress a real assertion failure.
+                try:adb("wait-for-device",timeout=10)
+                except (subprocess.CalledProcessError,subprocess.TimeoutExpired):pass
+                time.sleep(.15)
     raise AssertionError(reason)
+
 
 def raw_header_strip(top, bottom):
     """Read actual framebuffer pixels, not accessibility clipping alone."""
-    pixels,width,height,offset=validated_raw_screencap()
+    pixels,width,height,offset=validated_framebuffer_screencap()
     assert 0<=top<bottom<=height,(width,height,top,bottom)
     return pixels[offset+top*width*4:offset+bottom*width*4]
 
@@ -722,7 +729,7 @@ def airplane_mode(enabled):
 def animation_pixels(bounds):
     """Read only the animated ImageView's actual framebuffer region."""
     x1,y1,x2,y2=bounds
-    pixels,width,height,offset=validated_raw_screencap()
+    pixels,width,height,offset=validated_framebuffer_screencap()
     assert 0<=x1<x2<=width and 0<=y1<y2<=height,(bounds,width,height)
     return b"".join(pixels[offset+(y*width+x1)*4:offset+(y*width+x2)*4]
                     for y in range(y1,y2))
