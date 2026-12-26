@@ -479,7 +479,7 @@ def import_synthetic_body_model(root):
     tap_node(file_node)
     for _ in range(12):
         root=wait_ui()
-        if visible_match(root,"Private sculpt. Drag to rotate"):break
+        if visible_match(root,"Private sculpt. Drag to rotate") is not None:break
     require(root,"Private sculpt. Drag to rotate")
     shell("rm -f /sdcard/Download/"+name)
     return root
@@ -854,7 +854,7 @@ def tour(root,theme,section="full"):
             root=scroll_until(root,"Reference form",up=True)
             go("Reference form");root,_=wait_body_model(root)
             require(root,"Waist selected measurement · 80.0 cm · Reference estimate")
-            root=scroll_until(root,"Reference weight",up=True)
+            root=scroll_until(root,"Reference weight")
             require(root,"69.7 kg")
             back()
             # Leave/relaunch the process to verify app-private persisted import.
@@ -867,7 +867,21 @@ def tour(root,theme,section="full"):
             go("Select region");go("Waist")
             require(root,"Waist selected measurement · 116.0 cm")
             root=scroll_until(root,"History")
-            go("History");require(root,"116.0");require(root,"88.0");back()
+            go("History");require(root,"116.0")
+            # Older readings are below the native history dialog's visible viewport.
+            for attempt in range(16):
+                if visible_match(root,"88.0 cm") is not None:break
+                if attempt==15:break
+                scroll=next((n for n in root.iter("node")
+                             if n.get("class")=="android.widget.ScrollView"
+                             and n.get("scrollable")=="true"),None)
+                assert scroll is not None,"Older waist history not reachable"
+                x1,y1,x2,y2=map(int,re.findall(r"\d+",scroll.get("bounds")))
+                x=(x1+x2)//2
+                shell(f"input swipe {x} {y1+int(.8*(y2-y1))} {x} {y1+int(.2*(y2-y1))} 390")
+                root=wait_ui()
+            assert visible_match(root,"88.0 cm") is not None,"Original waist tape missing after private import"
+            back()
             print("Private FTAB picker, reference estimate, restart persistence and unchanged tape history passed.",flush=True)
             back()
     if contains_section("quick"):
