@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.ColorFilter
+import android.graphics.SurfaceTexture
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -20,10 +21,12 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
 import android.graphics.Typeface
+import android.opengl.EGL14
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.Bundle
+import android.os.HandlerThread
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -39,6 +42,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.TextureView
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -67,6 +71,11 @@ class BodyModelActivity : Activity(), DemoSession {
     private lateinit var container: FrameLayout
     private lateinit var hotspots: BodyHotspots
     private lateinit var info: TextView
+    private lateinit var detailMode: TextView
+    private lateinit var detailValue: TextView
+    private lateinit var detailMeta: TextView
+    private lateinit var detailChange: TextView
+    private lateinit var muscleLabels: LinearLayout
     private lateinit var status: TextView
     private lateinit var comparisonTabs: List<Button>
     private lateinit var ratioCard: LinearLayout
@@ -152,14 +161,27 @@ class BodyModelActivity : Activity(), DemoSession {
         })
         ui.add(root,modelColumn,8)
         detailCard=ui.card(12,10).apply{visibility=View.GONE}
-        info=label("",14f).apply { setTypeface(null,Typeface.BOLD); accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        info=label("",18f).apply { typeface=FitTrackUi.sans(this@BodyModelActivity,true); accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        detailMode=label("",12f,true)
+        detailValue=label("",27f).apply{typeface=FitTrackUi.sans(this@BodyModelActivity,true)}
+        detailMeta=label("",12f,true)
+        detailChange=label("",12f).apply{setTextColor(palette.accent)}
+        muscleLabels=ui.col()
         ui.add(detailCard,info)
-        editButton=action("Edit tape value"){if(editorOpen)closeEditor() else openEditor()}.apply{visibility=View.GONE}
+        ui.add(detailCard,detailMode,2)
+        ui.add(detailCard,detailValue,7)
+        ui.add(detailCard,detailMeta,2)
+        ui.add(detailCard,detailChange,3)
+        ui.add(detailCard,muscleLabels,6)
+        editButton=action("Edit","Edit tape value"){if(editorOpen)closeEditor() else openEditor()}.apply{visibility=View.GONE}
         historyButton=action("History"){showRegionHistory()}.apply{visibility=View.GONE}
+        val doneButton=action("Done","Clear selection"){select(null)}
         val selectionActions=ui.row()
-        selectionActions.addView(editButton,weighted())
-        selectionActions.addView(historyButton,weighted())
-        ui.add(detailCard,selectionActions,6)
+        listOf(editButton,historyButton,doneButton).forEach{button->
+            button.minHeight=dp(44);button.textSize=12.5f
+            selectionActions.addView(button,weighted().apply{height=dp(44)})
+        }
+        ui.add(detailCard,selectionActions,8)
         editRow=ui.col().apply{visibility=View.GONE}
         editor=EditText(this).apply{
             inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -185,7 +207,6 @@ class BodyModelActivity : Activity(), DemoSession {
         ui.add(editRow,editActions,4)
         ui.add(detailCard,editRow)
         ui.add(detailCard,label("No regional fat measurement",11f,true),8)
-        ui.add(detailCard,action("Done","Clear selection"){select(null)},5)
         ratioCard=ui.card(12,12).apply{
             // The approved demo's extra sample target caption fits the same reference panel.
             val vertical=if(Demo.enabled(this@BodyModelActivity))12 else 16
@@ -296,6 +317,26 @@ class BodyModelActivity : Activity(), DemoSession {
     private fun referenceEstimate():ReferenceAnthropometry.Result?{
         val profile=getSharedPreferences("hb411_profile",MODE_PRIVATE)
         return ReferenceAnthropometry.estimate(profile.getInt("age",0),profile.getInt("height",0).toFloat(),profile.getInt("sex",-1))
+    }
+
+    // Extra survey dimensions are display only: they never enter the tape
+    // circumference schema or the sculpt's morph input.
+    private fun referenceKey(region:HumanBodyMesh.Region):String?=region.key?:when(region){
+        HumanBodyMesh.Region.SHOULDERS->"shoulders"
+        HumanBodyMesh.Region.BACK->"back"
+        HumanBodyMesh.Region.FOREARM->"forearm"
+        HumanBodyMesh.Region.HAND->"hand"
+        HumanBodyMesh.Region.FOOT->"foot"
+        else->null
+    }
+    private fun referenceDimension(region:HumanBodyMesh.Region):String=when(region){
+        HumanBodyMesh.Region.SHOULDERS->"Shoulder circumference"
+        HumanBodyMesh.Region.BACK->"Back width (interscye)"
+        HumanBodyMesh.Region.FOREARM->"Forearm circumference (flexed)"
+        HumanBodyMesh.Region.HAND->"Hand length"
+        HumanBodyMesh.Region.FOOT->"Foot length"
+        HumanBodyMesh.Region.UPPER_ARM->"Upper arm circumference (flexed)"
+        else->region.label+" circumference"
     }
 
     private fun referencePerimeters():Map<String,Float>{
@@ -527,8 +568,8 @@ class BodyModelActivity : Activity(), DemoSession {
                     modelView?.updateMesh(mesh)
                     if(changed)modelView?.selectRegion(selected)
                     modelView?.contentDescription=when{
-                        artist!=null->"Interactive body model. Rotate by dragging. Private sculpt. Drag to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
-                        else->"Interactive body model. Rotate by dragging. Drag to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
+                        artist!=null->"Interactive body model. Rotate by dragging horizontally. Private sculpt. Drag horizontally to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
+                        else->"Interactive body model. Rotate by dragging horizontally. Drag horizontally to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
                     }
                     updateInfo();refreshVisibleMetrics?.invoke()
                     status.visibility=View.GONE
@@ -556,7 +597,9 @@ class BodyModelActivity : Activity(), DemoSession {
         }
     }
 
-    private fun select(region: HumanBodyMesh.Region?) {
+    private fun select(requested: HumanBodyMesh.Region?) {
+        // The head remains geometry for the silhouette, never a selectable area.
+        val region=requested?.takeUnless{it==HumanBodyMesh.Region.HEAD}
         if(selected!=region && editorOpen)closeEditor()
         selected=region
         if(!unavailable) modelView?.selectRegion(region)
@@ -576,40 +619,81 @@ class BodyModelActivity : Activity(), DemoSession {
         val region=selected
         val heading=if(reference) "Reference" else if(previous)"Previous measurements" else if(currentInputs.circumferences.isEmpty())"Current · no measurements" else "Current measurements"
         editButton.visibility=if(region?.key!=null && !previous && !reference) View.VISIBLE else View.GONE
-        editButton.text=if(editorOpen) "Close editor" else "Edit tape value"
-        editButton.contentDescription=editButton.text
+        editButton.text=if(editorOpen) "Close" else "Edit"
+        editButton.contentDescription=if(editorOpen)"Close editor" else "Edit tape value"
         historyButton.visibility=if(region?.key!=null&&!reference) View.VISIBLE else View.GONE
         if(::hotspots.isInitialized)hotspots.showSelection(region)
         detailCard.visibility=if(region!=null||unavailable)View.VISIBLE else View.GONE
-        if(region==null) {
-            val hint=if(unavailable)"Select a region for saved measurements" else "Drag to rotate · Pinch to zoom · Tap a region"
-            info.text="$heading\n$hint"
-            return
+        info.text=region?.label?:heading
+        detailMode.text=if(region==null)"Select a region for saved measurements" else heading
+        detailValue.visibility=View.GONE
+        detailMeta.visibility=View.GONE
+        detailChange.visibility=View.GONE
+        muscleLabels.removeAllViews()
+        muscleLabels.visibility=View.GONE
+        if(region==null)return
+        val value=region.key?.let { (previewInputs?:currentInputs).circumferences[it] }?.takeIf{it.isFinite()&&it>0f}
+        fun primary(text:String,description:String=text){
+            detailValue.text=text
+            detailValue.contentDescription=description
+            detailValue.visibility=View.VISIBLE
         }
-        val value=region.key?.let { (previewInputs?:currentInputs).circumferences[it] }
-        val measurement=when {
-            region.key==null -> "No corresponding tape input"
-            reference -> region.key?.let{referenceEstimate()?.estimates?.get(it)}?.let{e->"Reference estimate: "+formatCm(e.cm)+(if(region==HumanBodyMesh.Region.UPPER_ARM)" (flexed)" else "")+" · Typical survey band "+formatCm(e.lowCm)+"–"+formatCm(e.highCm)}?:"Reference estimate unavailable for this profile or region"
-            previewInputs!=null -> value?.let { "Preview · "+formatCm(it) } ?: "Preview · No circumference"
+        fun meta(text:String){
+            detailMeta.text=text
+            detailMeta.visibility=View.VISIBLE
+        }
+        fun change(text:String){
+            detailChange.text=text
+            detailChange.visibility=View.VISIBLE
+        }
+        when {
+            reference -> {
+                val estimate=referenceKey(region)?.let{referenceEstimate()?.estimates?.get(it)}
+                if(estimate!=null){
+                    val formatted=formatCm(estimate.cm)
+                    primary(formatted,"Reference estimate: "+formatted)
+                    meta(referenceDimension(region)+" · Reference estimate")
+                    change("Typical survey band "+formatCm(estimate.lowCm)+"–"+formatCm(estimate.highCm))
+                } else meta("Reference estimate unavailable for this profile or region")
+            }
+            region.key==null -> meta("No corresponding tape input")
+            previewInputs!=null -> {
+                if(value!=null)primary(formatCm(value),"Preview · "+formatCm(value))
+                meta(if(value!=null)"Preview only" else "Preview · No circumference")
+            }
             value!=null -> {
                 val saved=TapeHistory.current(tapePrefs,previous)
-                val firstRecorded=region.key?.let { key ->
-                    TapeHistory.regionReadings(TapeHistory.read(tapePrefs).filter{it.timestamp<=saved.timestamp},key)
-                        .firstOrNull()?.takeIf { it.values[key]==value }?.timestamp
-                }?:saved.timestamp
-                "Saved circumference: "+formatCm(value)+" · "+dateText(firstRecorded)
+                val firstRecorded=TapeHistory.regionReadings(TapeHistory.read(tapePrefs).filter{it.timestamp<=saved.timestamp},region.key)
+                    .firstOrNull()?.takeIf { it.values[region.key]==value }?.timestamp ?:saved.timestamp
+                primary(formatCm(value),"Saved circumference: "+formatCm(value))
+                meta("Saved circumference · "+dateText(firstRecorded))
+                previousRegionValue(region)?.let{prior->
+                    val delta=value-prior
+                    change(if(delta==0f)"Unchanged from previous" else String.format(Locale.US,"%+.1f cm from previous",delta))
+                }
             }
-            else -> "No circumference entered; generic reference shape"
+            else -> meta("No circumference entered; generic reference shape")
         }
-        val prior=previousRegionValue(region)
-        val comparison=if(prior!=null&&value!=null&&previewInputs==null){
-            val delta=value-prior
-            if(delta==0f) " · unchanged" else String.format(Locale.US," · %+.1f cm",delta)
-        }else ""
-        val legend=activeArtist?.subgroupLabels(region)?.mapIndexed{i,name->
-            name+" ("+PrivateArtistBody.subgroupPaletteNames[i]+")"
-        }?.joinToString(" · ")?.let{"\n"+it}.orEmpty()
-        info.text="${region.label} · $heading\n$measurement$comparison$legend"
+        activeArtist?.subgroupLabels(region)?.takeIf{it.isNotEmpty()}?.let{names->
+            muscleLabels.visibility=View.VISIBLE
+            ui.add(muscleLabels,label("Muscle areas",11f,true))
+            val colors=intArrayOf(0xffb06861.toInt(),0xff668cba.toInt(),0xffb39452.toInt(),0xff52aba3.toInt(),0xff9975bf.toInt(),0xff80a85e.toInt(),0xffc27847.toInt())
+            names.chunked(2).forEachIndexed{rowIndex,pair->
+                val row=ui.row()
+                pair.forEachIndexed{column,name->
+                    val index=rowIndex*2+column
+                    val item=ui.row().apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(3),dp(4),dp(3))}
+                    item.addView(View(this).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(colors[index])}},
+                        LinearLayout.LayoutParams(dp(8),dp(8)).apply{marginEnd=dp(5)})
+                    item.addView(label(name,11.5f).apply{
+                        contentDescription=name+" ("+PrivateArtistBody.subgroupPaletteNames[index]+")"
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                    row.addView(item,LinearLayout.LayoutParams(0,-2,1f))
+                }
+                if(pair.size==1)row.addView(View(this),LinearLayout.LayoutParams(0,0,1f))
+                ui.add(muscleLabels,row,2)
+            }
+        }
     }
 
     private fun previousRegionValue(region:HumanBodyMesh.Region):Float?{
@@ -623,8 +707,13 @@ class BodyModelActivity : Activity(), DemoSession {
     private data class HotspotValue(val value:String,val change:String)
     private fun hotspotValue(region:HumanBodyMesh.Region):HotspotValue{
         if(reference){
-            val estimate=region.key?.let{referencePerimeters()[it]}
-            return if(estimate!=null)HotspotValue(formatCm(estimate),if(region==HumanBodyMesh.Region.UPPER_ARM)"Reference estimate · flexed" else "Reference estimate")
+            val estimate=referenceKey(region)?.let{referenceEstimate()?.estimates?.get(it)?.cm}
+            return if(estimate!=null)HotspotValue(formatCm(estimate),when(region){
+                HumanBodyMesh.Region.BACK->"Reference width"
+                HumanBodyMesh.Region.HAND,HumanBodyMesh.Region.FOOT->"Reference length"
+                HumanBodyMesh.Region.UPPER_ARM,HumanBodyMesh.Region.FOREARM->"Reference estimate · flexed"
+                else->"Reference estimate"
+            })
                 else HotspotValue("—","Reference form")
         }
         if(region.key==null)return HotspotValue("—","No tape input")
@@ -640,7 +729,7 @@ class BodyModelActivity : Activity(), DemoSession {
      * Current/Previous stay uncluttered. Reference overview shows every area.
      * Non-marker gestures pass through to the real model for touch rotation/pinch/pick. */
     private inner class BodyHotspots:FrameLayout(this@BodyModelActivity){
-        private val regions=HumanBodyMesh.Region.values().toList()
+        private val regions=HumanBodyMesh.Region.values().filter{it!=HumanBodyMesh.Region.HEAD}
         private val preferredLeft=setOf(HumanBodyMesh.Region.HEAD,HumanBodyMesh.Region.SHOULDERS,
             HumanBodyMesh.Region.CHEST,HumanBodyMesh.Region.WAIST,HumanBodyMesh.Region.HIP,
             HumanBodyMesh.Region.THIGH,HumanBodyMesh.Region.FOOT)
@@ -685,9 +774,9 @@ class BodyModelActivity : Activity(), DemoSession {
             val old=chosen
             chosen=region
             if(reference){
-                val estimates=referencePerimeters()
+                val estimates=referenceEstimate()?.estimates.orEmpty()
                 buttons.forEach{(area,button)->
-                    val cm=area.key?.let{estimates[it]}?.takeIf{it.isFinite()&&it>0f}
+                    val cm=referenceKey(area)?.let{estimates[it]?.cm}?.takeIf{it.isFinite()&&it>0f}
                     button.text=area.label+(cm?.let{"\n"+formatCm(it)}?:"")
                     button.contentDescription=area.label+" reference label"+(cm?.let{" · "+formatCm(it)}?:"")
                 }
@@ -709,7 +798,7 @@ class BodyModelActivity : Activity(), DemoSession {
             if(width<=0||height<=0)return
             val current=chosen
             // Close-up intentionally hides the overview labels; Reset/Clear
-            // restores all 14 in Reference. Current and Previous never show
+            // restores all selectable areas in Reference. Current and Previous never show
             // unselected labels or arrows.
             val wanted=when{current!=null->listOf(current);reference->regions;else->emptyList()}
             val visible=wanted.filter{r->anchors[r]?.let{it.x in 0f..1f&&it.y in 0f..1f}==true}
@@ -779,7 +868,7 @@ class BodyModelActivity : Activity(), DemoSession {
     }
 
     private fun showRegions() {
-        val values=HumanBodyMesh.Region.values().toList()
+        val values=HumanBodyMesh.Region.values().filter{it!=HumanBodyMesh.Region.HEAD}
         val dialog=AlertDialog.Builder(this).setTitle("Select areas")
             .setItems(values.map{it.label}.toTypedArray()){_,position->select(values[position])}
             // Keep import and full legal attribution discoverable without
@@ -943,13 +1032,92 @@ class BodyModelActivity : Activity(), DemoSession {
         revision++
         stopPreviewTask()
         meshExecutor.shutdownNow()
+        modelView?.dispose()
         super.onDestroy()
     }
 
     private inner class ModelView(
         private val scene: ModelRenderer,
         private val choose: (HumanBodyMesh.Region?) -> Unit
-    ) : GLSurfaceView(this@BodyModelActivity) {
+    ) : TextureView(this@BodyModelActivity), TextureView.SurfaceTextureListener {
+        // SurfaceView punches a separate compositor hole into the window, which
+        // can appear opaque black on some devices even with alpha EGL buffers.
+        // TextureView instead composites the RGBA image with the native parent.
+        private val worker=HandlerThread("FitTrackBodyGL").apply{start()}
+        private val gl=Handler(worker.looper)
+        private var eglDisplay=EGL14.EGL_NO_DISPLAY
+        private var eglContext=EGL14.EGL_NO_CONTEXT
+        private var eglSurface=EGL14.EGL_NO_SURFACE
+        private var paused=true
+        @Volatile private var closed=false
+        private val draw=Runnable{
+            if(!paused&&!closed&&eglSurface!=EGL14.EGL_NO_SURFACE){
+                scene.onDrawFrame(null)
+                if(!EGL14.eglSwapBuffers(eglDisplay,eglSurface)) {
+                    runOnUiThread{if(!isDestroyed)showFallback("Unable to display the offline 3D model.")}
+                }
+            }
+        }
+        private fun queueEvent(run:()->Unit){if(!closed)gl.post(run)}
+        private fun requestRender(){if(!closed){gl.removeCallbacks(draw);gl.post(draw)}}
+        fun onResume(){queueEvent{paused=false};requestRender()}
+        fun onPause(){queueEvent{paused=true};gl.removeCallbacks(draw)}
+        fun dispose(){
+            if(closed)return
+            closed=true
+            gl.removeCallbacks(draw)
+            gl.post{releaseEgl();worker.quitSafely()}
+        }
+        private fun releaseEgl(){
+            if(eglDisplay!=EGL14.EGL_NO_DISPLAY){
+                EGL14.eglMakeCurrent(eglDisplay,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
+                if(eglSurface!=EGL14.EGL_NO_SURFACE)EGL14.eglDestroySurface(eglDisplay,eglSurface)
+                if(eglContext!=EGL14.EGL_NO_CONTEXT)EGL14.eglDestroyContext(eglDisplay,eglContext)
+                EGL14.eglTerminate(eglDisplay);EGL14.eglReleaseThread()
+            }
+            eglDisplay=EGL14.EGL_NO_DISPLAY
+            eglSurface=EGL14.EGL_NO_SURFACE
+            eglContext=EGL14.EGL_NO_CONTEXT
+        }
+        private fun createEgl(surface:SurfaceTexture,w:Int,h:Int){
+            releaseEgl()
+            try{
+                eglDisplay=EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+                check(eglDisplay!=EGL14.EGL_NO_DISPLAY)
+                check(EGL14.eglInitialize(eglDisplay,IntArray(1),0,IntArray(1),0))
+                val attributes=intArrayOf(EGL14.EGL_RED_SIZE,8,EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,
+                    EGL14.EGL_ALPHA_SIZE,8,EGL14.EGL_DEPTH_SIZE,16,EGL14.EGL_RENDERABLE_TYPE,EGL14.EGL_OPENGL_ES2_BIT,
+                    EGL14.EGL_SURFACE_TYPE,EGL14.EGL_WINDOW_BIT,EGL14.EGL_NONE)
+                val configs=arrayOfNulls<android.opengl.EGLConfig>(1)
+                val count=IntArray(1)
+                check(EGL14.eglChooseConfig(eglDisplay,attributes,0,configs,0,1,count,0)&&count[0]>0)
+                val config=requireNotNull(configs[0])
+                eglContext=EGL14.eglCreateContext(eglDisplay,config,EGL14.EGL_NO_CONTEXT,
+                    intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION,2,EGL14.EGL_NONE),0)
+                check(eglContext!=EGL14.EGL_NO_CONTEXT)
+                eglSurface=EGL14.eglCreateWindowSurface(eglDisplay,config,surface,intArrayOf(EGL14.EGL_NONE),0)
+                check(eglSurface!=EGL14.EGL_NO_SURFACE)
+                check(EGL14.eglMakeCurrent(eglDisplay,eglSurface,eglSurface,eglContext))
+                scene.onSurfaceCreated(null,null)
+                scene.onSurfaceChanged(null,w,h)
+                if(!paused)draw.run()
+            }catch(_:Exception){
+                releaseEgl()
+                runOnUiThread{if(!isDestroyed)showFallback("Unable to initialize the offline 3D renderer.")}
+            }
+        }
+        override fun onSurfaceTextureAvailable(surface:SurfaceTexture,width:Int,height:Int){
+            queueEvent{createEgl(surface,width,height)}
+        }
+        override fun onSurfaceTextureSizeChanged(surface:SurfaceTexture,width:Int,height:Int){
+            queueEvent{if(eglSurface!=EGL14.EGL_NO_SURFACE)scene.onSurfaceChanged(null,width,height)};requestRender()
+        }
+        override fun onSurfaceTextureDestroyed(surface:SurfaceTexture):Boolean{
+            if(closed)return true
+            queueEvent{releaseEgl();surface.release()}
+            return false // The GL worker releases after its last use.
+        }
+        override fun onSurfaceTextureUpdated(surface:SurfaceTexture){}
         private var yaw=0f
         private var pitch=0f
         private var zoom=1f
@@ -958,6 +1126,10 @@ class BodyModelActivity : Activity(), DemoSession {
         private var downX=0f; private var downY=0f
         private var previousX=0f; private var previousY=0f
         private var moved=false
+        // Model claims horizontal drags and multi-touch only; a vertical swipe
+        // remains available to the surrounding page scroll.
+        private var horizontalDrag=false
+        private var multiTouch=false
         private val slop=ViewConfiguration.get(context).scaledTouchSlop
         private val scale=ScaleGestureDetector(context,object: ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
@@ -967,16 +1139,9 @@ class BodyModelActivity : Activity(), DemoSession {
             }
         })
         init {
-            // Place the real GL surface under the native sibling markers and callout.
-            setZOrderOnTop(false)
-            setZOrderMediaOverlay(true)
-            holder.setFormat(PixelFormat.TRANSLUCENT)
-            setEGLContextClientVersion(2)
-            setEGLConfigChooser(8,8,8,8,16,0)
-            setPreserveEGLContextOnPause(true)
-            setRenderer(scene)
-            renderMode=RENDERMODE_WHEN_DIRTY
-            contentDescription="Interactive body model. Rotate by dragging. Drag to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
+            isOpaque=false
+            surfaceTextureListener=this
+            contentDescription="Interactive body model. Rotate by dragging horizontally. Drag horizontally to rotate · Pinch to zoom · Tap a region. Use Select areas for accessible labels."
             isClickable=true
         }
         private fun refresh() {
@@ -1022,13 +1187,22 @@ class BodyModelActivity : Activity(), DemoSession {
             scale.onTouchEvent(event)
             when(event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    rotationAnim?.cancel();downX=event.x; downY=event.y; previousX=event.x; previousY=event.y; moved=false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    rotationAnim?.cancel();downX=event.x; downY=event.y; previousX=event.x; previousY=event.y
+                    moved=false;horizontalDrag=false;multiTouch=false
                 }
-                MotionEvent.ACTION_POINTER_DOWN -> moved=true
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    moved=true;multiTouch=true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    if(abs(event.x-downX)>slop || abs(event.y-downY)>slop) moved=true
-                    if(event.pointerCount==1 && !scale.isInProgress && moved) {
+                    val dx=abs(event.x-downX);val dy=abs(event.y-downY)
+                    if(!moved&&(dx>slop||dy>slop)){
+                        moved=true
+                        horizontalDrag=dx>dy
+                        parent?.requestDisallowInterceptTouchEvent(horizontalDrag)
+                    }
+                    if(event.pointerCount==1 && !scale.isInProgress && horizontalDrag && !multiTouch) {
                         yaw=(yaw+(event.x-previousX)*.32f)%360f
                         pitch=(pitch+(event.y-previousY)*.20f).coerceIn(-32f,32f)
                         showAngle(null);refresh()
@@ -1199,6 +1373,7 @@ class BodyModelActivity : Activity(), DemoSession {
         fun pick(x: Float,y: Float,width: Int,height: Int): HumanBodyMesh.Region? {
             val frame=picking ?: return null
             return HumanBodyMesh.pickRegion(frame.vertices,frame.matrix,x,y,width,height)
+                ?.takeUnless{it==HumanBodyMesh.Region.HEAD}
         }
 
         private fun compile(type: Int,source: String): Int {
@@ -1296,7 +1471,7 @@ class BodyModelActivity : Activity(), DemoSession {
                             else if(abs(vSubgroup-5.0)<.25)tint=vec3(.60,.46,.75);
                             else if(abs(vSubgroup-6.0)<.25)tint=vec3(.50,.66,.37);
                             else if(abs(vSubgroup-7.0)<.25)tint=vec3(.76,.47,.28);
-                            if(uSmoothContour>0.5)material=mix(material,vSculptTint.rgb,.76*vSculptTint.a);
+                            if(uSmoothContour>0.5)material=mix(material,vSculptTint.rgb,.80*smoothstep(0.08,0.86,vSculptTint.a));
                             else material=mix(material,tint,.76);
                         }
                     }else if(abs(vRegion-uSelected)<0.25)material=mix(material,uAccent,.62);
@@ -1312,3 +1487,4 @@ class BodyModelActivity : Activity(), DemoSession {
         }
     }
 }
+

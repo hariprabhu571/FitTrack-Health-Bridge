@@ -31,6 +31,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned artwork preprocessing dependencies
+        run: python3 -m pip install --disable-pip-version-check -r scripts/workout_theme_requirements.txt
+      - name: Test safe exercise background derivation
+        run: python3 -m unittest discover -s scripts -p test_workout_theme_assets.py
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fittrack-workout-derivatives
+          key: workout-derivatives-02e4fd1a-${{ hashFiles('scripts/theme_workout_assets.py', 'scripts/workout_theme_requirements.txt', 'scripts/workout_media_manifest.json') }}
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/fittrack-workout-source
@@ -50,6 +61,7 @@ jobs:
       - name: Unit tests and APK builds
         env:
           FITTRACK_EXERCISE_CACHE_ROOT: ${{ runner.temp }}/fittrack-workout-source
+          FITTRACK_EXERCISE_DERIVATIVE_CACHE_ROOT: ${{ runner.temp }}/fittrack-workout-derivatives
           FITTRACK_KEYSTORE_PATH: ${{ runner.temp }}/fittrack-release.jks
           FITTRACK_KEYSTORE_PASSWORD: ${{ secrets.FITTRACK_KEYSTORE_PASSWORD }}
           FITTRACK_KEY_ALIAS: ${{ secrets.FITTRACK_KEY_ALIAS }}
@@ -75,7 +87,7 @@ jobs:
           print(f"Release variant ran {count} tests; required {expected}; failures={failed}; skipped={skipped}")
           PYTEST
       - name: Verify complete offline workout catalog in release APK
-        run: python3 scripts/verify_workout_apk.py app/build/outputs/apk/release/app-release.apk
+        run: python3 scripts/verify_workout_apk.py app/build/outputs/apk/release/app-release.apk --derivative-manifest app/build/generated/workoutAssets/workout/derivative-manifest.json
       # Pinned signed build 49 is the compatibility baseline until its artifact expires.
       # Rotate this reference only to a verified release and update the checksum together.
       - uses: actions/download-artifact@v4
@@ -200,13 +212,13 @@ jobs:
   ui-screenshots:
     needs: [test-and-build, prepare-emulator]
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: ${{ (matrix.section == 'workout-session' || matrix.section == 'workout-persistence' || matrix.section == 'body') && 30 || 18 }}
     strategy:
       fail-fast: false
-      max-parallel: 19
+      max-parallel: 23
       matrix:
         suite: [dark, light]
-        section: [measure, body, quick, habits, analytics, profile, sync, home, workout]
+        section: [measure, body, quick, habits, analytics, profile, sync, home, workout-library, workout-session, workout-persistence]
         include:
           - suite: upgrade-history
             section: full

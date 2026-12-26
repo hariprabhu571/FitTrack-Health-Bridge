@@ -73,11 +73,11 @@ def capture_page(page, manifest):
     elif page=="06":
         go("Habits");go("Details Hit protein goal (130 g)");expected=["Habit Detail","130 g","Fixed status colors"]
     elif page=="07":
-        go("Quick add");ui.assert_quick_actions(root);expected=["Close quick add","Meal","Water","Workout","Sleep","Timeline","Goals & Plan"]
+        go("Quick add");ui.assert_quick_actions(root);expected=["Close quick add","Meal","Water","Workout Stats","Workout","Sleep","Timeline","Goals & Plan"]
     elif page=="08":
         quick("Water");expected=["Today's Intake","Edit water goal","75% of goal","Log custom water amount","Water Log","3 individual entries"]
     elif page=="09":
-        quick("Workout");expected=["Today's Workout","Duration goal","Weekly Recorded Minutes","Add Workout","Session details"]
+        quick("Workout Stats");expected=["Today's Workout","Duration goal","Weekly Recorded Minutes","Add Workout","Session details"]
     elif page=="10":
         quick("Meal");expected=["Energy","Protein","Target 130.0 g"]
     elif page=="11":
@@ -89,7 +89,7 @@ def capture_page(page, manifest):
         # Current mode intentionally has no permanent hotspots or retired footer.
         # The approved replacement is a functional Select areas control.
         ui.assert_body_callouts(root)
-        expected=["Interactive body model. Rotate by dragging","Select areas","Measurement Set","Waist-to-Hip Ratio"]
+        expected=["Interactive body model. Rotate by dragging horizontally.","Select areas","Measurement Set","Waist-to-Hip Ratio"]
     elif page=="14":
         profile("Body measurements");expected=["Waist","Save measurements","History (Recent)"]
     elif page=="15":
@@ -138,6 +138,10 @@ def capture_page(page, manifest):
         root=ui.scroll_to_control(root,"History")
         ui.require(root,"Edit tape value")
         ui.require(root,"History")
+        root=ui.scroll_until(root,"Current measurements",up=True)
+        ui.require(root,"Current measurements")
+        root=ui.scroll_until(root,"Saved circumference: 86.0 cm")
+        ui.require(root,"Saved circumference: 86.0 cm")
     if page=="calories-history":
         root=ui.scroll_to_control(root,"Monthly",up=True);go("Monthly")
         for text in ("Monthly overview","Days with records"):

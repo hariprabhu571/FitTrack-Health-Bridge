@@ -1,6 +1,5 @@
 package com.fittrack.healthbridge
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -52,6 +51,8 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private val timerHandler=Handler(Looper.getMainLooper())
     private var resumed=false
     private var guide:AnimatedImageDrawable?=null
+    private var zoomGuide:AnimatedImageDrawable?=null
+    private var zoomDialog:android.app.Dialog?=null
     private var guideWanted=false
     private var elapsedText:TextView?=null
     private var timerText:TextView?=null
@@ -68,14 +69,14 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private var limit=20
     private var activeMove=0
     private var sessionId=""
-    private var historyRange=30
+    private var historyDate:LocalDate?=null
     private val dateFormat=DateTimeFormatter.ofPattern("EEE, d MMM yyyy",Locale.US)
     private val timerTick=object:Runnable{
         override fun run(){
             if(!resumed||page!="active")return
             store.draft()?.let{d->
-                elapsedText?.text=clock(((System.currentTimeMillis()-d.startedMs).coerceAtLeast(0)/1000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-                timerText?.text=clock(d.rest.remaining(System.currentTimeMillis()))
+                elapsedText?.text=exerciseClockText(d)
+                timerText?.text=restClockText(d)
             }
             timerHandler.postDelayed(this,500)
         }
@@ -90,7 +91,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             fromBuilder=b.getBoolean("fromBuilder");detailExerciseId=b.getString("detailExerciseId","")
             selectedRoutineId=b.getString("selectedRoutineId","");editingId=b.getString("editingId","");editingName=b.getString("editingName","")
             editingMoves=runCatching{WorkoutDomain.objects(org.json.JSONArray(b.getString("editingMoves","[]"))).map(WorkoutDomain.Move::from)}.getOrDefault(emptyList())
-            sessionId=b.getString("sessionId","");historyRange=b.getInt("historyRange",30)
+            sessionId=b.getString("sessionId","");historyDate=b.getString("historyDate")?.let{runCatching{LocalDate.parse(it)}.getOrNull()}
         }?:run{
             sessionId=intent.getStringExtra(EXTRA_SESSION).orEmpty()
             if(sessionId.isNotBlank())page="session"
@@ -104,11 +105,11 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         out.putBoolean("fromBuilder",fromBuilder);out.putString("detailExerciseId",detailExerciseId)
         out.putString("selectedRoutineId",selectedRoutineId);out.putString("editingId",editingId);out.putString("editingName",editingName)
         out.putString("editingMoves",org.json.JSONArray(editingMoves.map{it.toJson()}).toString())
-        out.putString("sessionId",sessionId);out.putInt("historyRange",historyRange)
+        out.putString("sessionId",sessionId);out.putString("historyDate",historyDate?.toString())
     }
-    override fun onResume(){super.onResume();resumed=true;if(guideWanted)guide?.start();startTicker()}
-    override fun onPause(){resumed=false;guide?.stop();timerHandler.removeCallbacks(timerTick);super.onPause()}
-    override fun onDestroy(){guide?.stop();timerHandler.removeCallbacks(timerTick);thumbs.evictAll();super.onDestroy()}
+    override fun onResume(){super.onResume();resumed=true;if(guideWanted)(zoomGuide?:guide)?.start();startTicker()}
+    override fun onPause(){resumed=false;guide?.stop();zoomGuide?.stop();timerHandler.removeCallbacks(timerTick);super.onPause()}
+    override fun onDestroy(){resumed=false;zoomGuide?.stop();zoomDialog?.dismiss();guide?.stop();timerHandler.removeCallbacks(timerTick);thumbs.evictAll();super.onDestroy()}
     @Deprecated("Activity system callback") override fun onBackPressed(){back()}
     private fun startTicker(){timerHandler.removeCallbacks(timerTick);if(resumed&&page=="active")timerHandler.post(timerTick)}
     private fun back(){
@@ -125,7 +126,14 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private fun dp(n:Int)=FitTrackUi.dp(this,n)
     private fun col()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-    private fun label(s:String,size:Float=15f,muted:Boolean=false,bold:Boolean=false)=FitTrackUi.label(this,s,size,muted,bold)
+    private fun label(s:String,size:Float=15f,muted:Boolean=false,bold:Boolean=false)=FitTrackUi.label(this,s,size,muted,bold).apply{
+        // Mirror MainActivity.s24Text: common app chrome/body typography, preserving large numeric styles.
+        includeFontPadding=false;setPadding(0,0,0,0)
+        if(size<=18f)typeface=android.graphics.Typeface.create("sans-serif",if(bold)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+    }
+    private fun pageTitle(s:String)=label(s,30f).apply{
+        typeface=FitTrackUi.editorial(this@WorkoutPlannerActivity)
+    }
     private fun accent(s:String,size:Float=13f)=label(s,size,bold=true).apply{setTextColor(palette.accent)}
     private fun add(parent:LinearLayout,v:View,top:Int=8){parent.addView(v,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(top)})}
     private fun card(elevated:Boolean=false)=col().apply{
@@ -146,9 +154,9 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private fun divider(parent:LinearLayout){add(parent,View(this).apply{setBackgroundColor(palette.divider)},7);parent.getChildAt(parent.childCount-1).layoutParams.height=dp(1)}
     private fun textInput(hint:String,value:String="",numeric:Boolean=false)=EditText(this).apply{
         this.hint=hint;setText(value);contentDescription=hint;setTextColor(palette.text);setHintTextColor(palette.secondaryText)
-        textSize=15f;typeface=FitTrackUi.sans(this@WorkoutPlannerActivity);minHeight=dp(48)
+        textSize=15f;minHeight=dp(48)
         inputType=if(numeric)InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        setSingleLine(true);setPadding(dp(12),dp(7),dp(12),dp(7))
+        setSingleLine(true);typeface=android.graphics.Typeface.create("sans-serif",android.graphics.Typeface.NORMAL);setPadding(dp(12),dp(7),dp(12),dp(7))
         background=FitTrackUi.round(this@WorkoutPlannerActivity,palette.elevated,10,palette.divider)
     }
     private fun dialog(title:String,body:LinearLayout,positive:String,save:(AlertDialog)->Unit){
@@ -180,7 +188,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             val body=col()
             add(body,label("Workout could not be opened",22f,bold=true))
             add(body,label("The bundled catalog or local records could not be read. Existing workout data has not been changed.",14f,true))
-            add(body,action("Back to recorded activity"){finish()})
+            add(body,action("Back"){finish()})
             chrome("Workout",body)
         }
         startTicker()
@@ -194,7 +202,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         val titleBar=row().apply{
             setPadding(dp(6),dp(1),dp(6),dp(8))
             addView(FitTrackUi.iconButton(this@WorkoutPlannerActivity,"back","Back"){back()},LinearLayout.LayoutParams(dp(42),dp(48)))
-            val text=col().apply{addView(label(title,25f,bold=true));subtitle?.let{addView(label(it,13f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})}}
+            val text=col().apply{addView(pageTitle(title));subtitle?.let{addView(label(it,12f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})}}
             addView(text,LinearLayout.LayoutParams(0,-2,1f))
         }
         root.addView(titleBar)
@@ -219,8 +227,10 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         return frame
     }
     private fun animationPanel(ex:WorkoutDomain.Exercise):LinearLayout=card(true).apply{
-        addView(accent("Exercise guide"))
-        val frame=FrameLayout(this@WorkoutPlannerActivity)
+        val header=row()
+        header.addView(accent("Exercise guide"),LinearLayout.LayoutParams(0,-2,1f))
+        addView(header)
+        val frame=FrameLayout(this@WorkoutPlannerActivity).apply{setBackgroundColor(palette.elevated)}
         val image=ImageView(this@WorkoutPlannerActivity).apply{scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Exercise illustration: "+ex.name;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES}
         frame.addView(image,FrameLayout.LayoutParams(-1,-1))
         val drawable=runCatching{ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets,ex.webp)){decoder,info,_->
@@ -229,23 +239,151 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         }}.getOrNull()
         if(drawable!=null)image.setImageDrawable(drawable)
         else frame.addView(label("Exercise illustration unavailable",14f,true).apply{gravity=Gravity.CENTER},FrameLayout.LayoutParams(-1,-1))
-        addView(frame,LinearLayout.LayoutParams(-1,dp(190)).apply{topMargin=dp(5)})
+        addView(frame,LinearLayout.LayoutParams(-1,dp(216)).apply{topMargin=dp(3)})
         if(drawable is AnimatedImageDrawable){
             image.contentDescription="Exercise animation · "+ex.id
             guide=drawable;drawable.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE
-            guideWanted=ValueAnimator.areAnimatorsEnabled()
-            if(resumed&&guideWanted)drawable.start()
-            lateinit var toggle:TextView
-            toggle=action(if(guideWanted)"Pause animation" else "Play animation",small=true){
+            guideWanted=true
+            if(resumed)drawable.start()
+            val control=playbackIcon{
                 guideWanted=!guideWanted
                 if(guideWanted&&resumed)drawable.start()else drawable.stop()
-                toggle.text=if(guideWanted)"Pause animation" else "Play animation";toggle.contentDescription=toggle.text
-            };add(this,toggle,4)
+            }
+            header.addView(control,LinearLayout.LayoutParams(dp(48),dp(48)))
+            image.isClickable=true;image.isFocusable=true;image.setOnClickListener{openGuideZoom(ex,control)}
         }
-        add(this,label("Illustration by Laurent Wu · CC BY 4.0",11f,true),6)
+        add(this,label("Illustration by Laurent Wu · CC BY 4.0",10.5f,true).apply{
+            gravity=Gravity.CENTER_VERTICAL;minHeight=dp(40)
+            contentDescription="Illustration by Laurent Wu · CC BY 4.0 · View license and source"
+            isFocusable=true;isClickable=true;setOnClickListener{credits()}
+        },2)
     }
-    private fun statRow(stats:List<Pair<String,String>>)=row().apply{
-        stats.forEach{(value,title)->addView(col().apply{addView(label(value,19f,bold=true));addView(label(title,11.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})}
+    private fun refreshPlaybackIcon(control:FrameLayout){
+        control.contentDescription=if(guideWanted)"Pause animation" else "Play animation"
+        control.getChildAt(0)?.invalidate()
+    }
+    private fun playbackIcon(onTap:()->Unit)=FrameLayout(this).apply{
+        val glyph=object:View(this@WorkoutPlannerActivity){
+            override fun onDraw(canvas:android.graphics.Canvas){
+                super.onDraw(canvas);val scale=minOf(width,height)/24f
+                val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=palette.accent}
+                canvas.save();canvas.translate((width-24*scale)/2f,(height-24*scale)/2f);canvas.scale(scale,scale)
+                if(guideWanted){
+                    canvas.drawRoundRect(7f,5f,10f,19f,1f,1f,pen);canvas.drawRoundRect(14f,5f,17f,19f,1f,1f,pen)
+                }else{
+                    val triangle=android.graphics.Path().apply{moveTo(8f,4f);lineTo(20f,12f);lineTo(8f,20f);close()}
+                    canvas.drawPath(triangle,pen)
+                }
+                canvas.restore()
+            }
+        }.apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        background=FitTrackUi.ripple(this@WorkoutPlannerActivity,android.graphics.Color.TRANSPARENT,22)
+        isFocusable=true;isClickable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        addView(glyph,FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER))
+        refreshPlaybackIcon(this)
+        setOnClickListener{onTap();refreshPlaybackIcon(this)}
+    }
+    /** Full-screen guide owns exactly one active decoder; it does not rebuild
+     * the underlying workout page or suspend either workout stopwatch. */
+    private fun openGuideZoom(ex:WorkoutDomain.Exercise,mainControl:FrameLayout){
+        if(zoomDialog!=null)return
+        guide?.stop()
+        val decoded=runCatching{ImageDecoder.decodeDrawable(ImageDecoder.createSource(assets,ex.webp)){decoder,info,_->
+            val size=info.size;val maxSide=maxOf(size.width,size.height)
+            if(maxSide>1600)decoder.setTargetSize((size.width.toDouble()*1600/maxSide).toInt(),(size.height.toDouble()*1600/maxSide).toInt())
+        }}.getOrNull() as? AnimatedImageDrawable
+        if(decoded==null){if(resumed&&guideWanted)guide?.start();toast("Full-screen guide unavailable");return}
+        decoded.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE
+        val modal=android.app.Dialog(this)
+        modal.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);modal.setCancelable(true);modal.setCanceledOnTouchOutside(false)
+        zoomGuide=decoded;zoomDialog=modal
+        val layout=col().apply{setBackgroundColor(palette.background);setPadding(dp(9),dp(6),dp(9),dp(10))}
+        val header=row()
+        header.addView(FitTrackUi.iconButton(this,"back","Close zoom"){modal.dismiss()},LinearLayout.LayoutParams(dp(48),dp(48)))
+        header.addView(label(ex.name,19f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(playbackIcon{guideWanted=!guideWanted;if(resumed&&guideWanted)decoded.start()else decoded.stop()},LinearLayout.LayoutParams(dp(48),dp(48)))
+        layout.addView(header)
+        val viewer=GuideZoomView(this).apply{
+            setBackgroundColor(palette.elevated);setImageDrawable(decoded);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;isFocusable=true
+            contentDescription="Fullscreen exercise animation · ${ex.id} · Zoom 100%"
+        }
+        layout.addView(viewer,LinearLayout.LayoutParams(-1,0,1f))
+        val percent=label("Zoom 100%",12f,true,true).apply{gravity=Gravity.CENTER}
+        viewer.onZoomChanged={value->
+            percent.text="Zoom $value%";viewer.contentDescription="Fullscreen exercise animation · ${ex.id} · Zoom $value%"
+        }
+        add(layout,percent,4)
+        val controls=row()
+        controls.addView(action("Zoom out",small=true){viewer.zoomBy(.8f)},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+        controls.addView(action("Reset zoom",small=true){viewer.resetZoom()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+        controls.addView(action("Zoom in",small=true){viewer.zoomBy(1.25f)},LinearLayout.LayoutParams(0,-2,1f))
+        add(layout,controls,6)
+        add(layout,label("Illustration by Laurent Wu · CC BY 4.0",10.5f,true).apply{gravity=Gravity.CENTER},5)
+        modal.setContentView(layout)
+        modal.setOnDismissListener{
+            decoded.stop();if(zoomDialog===modal){
+                zoomGuide=null;zoomDialog=null;refreshPlaybackIcon(mainControl)
+                if(resumed&&guideWanted)guide?.start()
+            }
+        }
+        runCatching{
+            modal.show();modal.window?.apply{
+                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(palette.background))
+                setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            if(resumed&&guideWanted)decoded.start()
+        }.onFailure{
+            decoded.stop();runCatching{modal.dismiss()}
+            zoomGuide=null;zoomDialog=null;if(resumed&&guideWanted)guide?.start();toast("Full-screen guide unavailable")
+        }
+    }
+    /** Matrix-based fit, bounded pinch zoom and pan. Reset always restores the
+     * full un-cropped frame; the original animated drawable remains live. */
+    private class GuideZoomView(context:android.content.Context):ImageView(context){
+        private val pictureMatrix=android.graphics.Matrix()
+        private var zoom=1f;private var x=0f;private var y=0f
+        var onZoomChanged:(Int)->Unit={}
+        init{scaleType=ScaleType.MATRIX}
+        private fun renderMatrix(center:Boolean=false){
+            val image=drawable?:return
+            val w=image.intrinsicWidth;val h=image.intrinsicHeight
+            if(w<=0||h<=0||width<=0||height<=0)return
+            val scale=minOf(width.toFloat()/w,height.toFloat()/h)*zoom
+            val dw=w*scale;val dh=h*scale
+            x=if(center||dw<=width)(width-dw)/2f else x.coerceIn(width-dw,0f)
+            y=if(center||dh<=height)(height-dh)/2f else y.coerceIn(height-dh,0f)
+            pictureMatrix.setScale(scale,scale);pictureMatrix.postTranslate(x,y);imageMatrix=pictureMatrix
+        }
+        fun resetZoom(){zoom=1f;renderMatrix(true);onZoomChanged(100)}
+        fun zoomBy(factor:Float,focusX:Float=width/2f,focusY:Float=height/2f){
+            val next=(zoom*factor).coerceIn(1f,4f);val ratio=next/zoom
+            x=(x-focusX)*ratio+focusX;y=(y-focusY)*ratio+focusY;zoom=next
+            renderMatrix(zoom==1f);onZoomChanged(kotlin.math.round(zoom*100).toInt())
+        }
+        private val pinch=android.view.ScaleGestureDetector(context,object:android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            override fun onScale(detector:android.view.ScaleGestureDetector):Boolean{
+                zoomBy(detector.scaleFactor,detector.focusX,detector.focusY);return true
+            }
+        })
+        private val pan=android.view.GestureDetector(context,object:android.view.GestureDetector.SimpleOnGestureListener(){
+            override fun onDown(e:android.view.MotionEvent)=true
+            override fun onScroll(e1:android.view.MotionEvent?,e2:android.view.MotionEvent,distanceX:Float,distanceY:Float):Boolean{
+                if(!pinch.isInProgress&&e2.pointerCount==1&&zoom>1f){x-=distanceX;y-=distanceY;renderMatrix()};return true
+            }
+            override fun onDoubleTap(e:android.view.MotionEvent):Boolean{resetZoom();return true}
+        })
+        override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);renderMatrix(true)}
+        override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
+            pinch.onTouchEvent(event);pan.onTouchEvent(event);return true
+        }
+    }
+    private fun statRow(stats:List<Pair<String,String>>,centered:Boolean=false)=row().apply{
+        stats.forEach{(value,title)->addView(col().apply{
+            if(centered)gravity=Gravity.CENTER_HORIZONTAL
+            addView(label(value,if(centered)24f else 19f,bold=true).apply{if(centered)gravity=Gravity.CENTER})
+            addView(label(title,11.5f,true).apply{if(centered)gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(if(centered)2 else 3)})
+        },LinearLayout.LayoutParams(0,-2,1f).apply{if(!centered)marginEnd=dp(4)})}
     }
     private fun minutesText(v:Double)=WorkoutDomain.fmt(v)+" min"
     private fun existingDay(date:LocalDate):Pair<Double?,String>{
@@ -262,53 +400,89 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             add(body,card(true).apply{
                 addView(accent("WORKOUT IN PROGRESS"));add(this,label(d.plan.name,23f,bold=true),5)
                 add(this,label("${d.entries.size} / ${d.plan.totalSets} sets logged",14f,true),6)
-                add(this,action("Resume workout",true){activeMove=0;page="active";show()},10)
+                add(this,action("Resume workout",true){page="active";show()},10)
             },3)
         }else if(selected!=null){
             add(body,card(true).apply{
-                addView(accent("READY TO TRAIN"));add(this,label(selected.name,24f,bold=true),4)
-                add(this,statRow(listOf(selected.moves.size.toString() to "Exercises",selected.totalSets.toString() to "Sets",selected.estimatedMinutes.toString() to "Est. min")),12)
-                add(this,action("Start workout",true){start(selected)},12)
+                setPadding(dp(13),dp(8),dp(13),dp(9))
+                addView(accent("READY TO TRAIN",12f));add(this,label(selected.name,22f,bold=true),3)
+                add(this,statRow(listOf(selected.moves.size.toString() to "Exercises",selected.totalSets.toString() to "Sets",selected.estimatedMinutes.toString() to "Est. active min"),centered=true),8)
+                add(this,action("Start workout",true){start(selected)},8)
             },3)
         }else{
             add(body,card(true).apply{
-                addView(accent("READY TO TRAIN"));add(this,label("Build your first routine",23f,bold=true),6)
-                add(this,label("Choose your exercises, sets and rest time, then record what you actually complete.",14f,true),8)
-                add(this,action("Create routine",true){newRoutine()},12)
+                setPadding(dp(13),dp(8),dp(13),dp(9))
+                addView(accent("READY TO TRAIN",12f));add(this,label("Build your first routine",22f,bold=true),4)
+                add(this,label("Choose your exercises and sets, then record what you actually complete.",13f,true),6)
+                add(this,action("Create routine",true){newRoutine()},8)
             },3)
         }
-        add(body,section("Workout calendar","View history"){page="history";show()},14)
         add(body,card().apply{
+            setPadding(dp(9),dp(6),dp(9),dp(8))
             val today=Demo.today(this@WorkoutPlannerActivity)
-            addView(label("Last 7 days",15f,bold=true))
+            val calendarHeader=row()
+            calendarHeader.addView(col().apply{
+                addView(label("Workout calendar",16f,bold=true))
+                addView(label("Last 7 days",11f,true))
+            },LinearLayout.LayoutParams(0,-2,1f))
+            calendarHeader.addView(label("History",13f,bold=true).apply{
+                gravity=Gravity.CENTER;minHeight=dp(48);setPadding(dp(8),0,dp(5),0)
+                setTextColor(palette.accent);background=FitTrackUi.ripple(this@WorkoutPlannerActivity,android.graphics.Color.TRANSPARENT,10)
+                contentDescription="History";isFocusable=true;isClickable=true;setOnClickListener{historyDate=Demo.today(this@WorkoutPlannerActivity);page="history";show()}
+            },LinearLayout.LayoutParams(-2,-2))
+            addView(calendarHeader)
             val days=(6 downTo 0).map{today.minusDays(it.toLong())}
-            val week= row()
-            days.forEach{date->
+            val week=row()
+            days.forEachIndexed{index,date->
                 val (value,source)=existingDay(date)
+                val recorded=value!=null&&value>0
                 val tile=col().apply{
-                    gravity=Gravity.CENTER;background=FitTrackUi.ripple(this@WorkoutPlannerActivity,if(value!=null&&value>0)palette.elevated else palette.surface,9,if(date==today)palette.accent else palette.divider)
-                    setPadding(dp(1),dp(5),dp(1),dp(5));minimumHeight=dp(53)
-                    addView(label(date.dayOfWeek.name.take(1),11f,true));addView(label(date.dayOfMonth.toString(),13f,bold=true))
-                    addView(label(if(value!=null&&value>0)"✓" else if(value==null)"—" else "0",14f,bold=true).apply{setTextColor(if(value!=null&&value>0)palette.success else palette.secondaryText)})
+                    gravity=Gravity.CENTER;background=FitTrackUi.ripple(this@WorkoutPlannerActivity,if(recorded)palette.elevated else palette.surface,8,if(date==today)palette.accent else palette.divider)
+                    setPadding(dp(1),dp(2),dp(1),dp(2));minimumHeight=dp(48)
+                    addView(label(date.format(DateTimeFormatter.ofPattern("EEE",Locale.US)),10.5f,true).apply{maxLines=1})
+                    addView(label(date.dayOfMonth.toString(),13f,bold=true))
+                    addView(label(if(recorded)"✓" else if(value==null)"—" else "0",if(recorded)16.5f else 13f,bold=true).apply{setTextColor(if(recorded)palette.success else palette.secondaryText)})
                     contentDescription=date.format(dateFormat)+": "+(value?.let{minutesText(it)+" · "+source}?:"No record")
                     isFocusable=true;isClickable=true;setOnClickListener{toast(contentDescription.toString())}
                 }
-                week.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})
+                week.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{if(index<days.lastIndex)marginEnd=dp(3)})
             }
-            add(this,week,8);add(this,label("Checked: recorded · —: no data · 0: recorded zero",12f,true),7)
-        },4)
+            add(this,week,2)
+        },12)
         add(body,section("My routines","+ Create routine"){newRoutine()},14)
         if(routines.isEmpty())add(body,label("No saved routines yet. Create your own; suggested plans are not recorded as workouts.",13f,true),4)
         routines.forEach{r->
+            val picked=selectedRoutineId==r.id
             add(body,card().apply{
+                setPadding(dp(10),dp(7),dp(5),dp(7))
                 val line=row()
-                line.addView(thumb(r.moves.first().exerciseId),LinearLayout.LayoutParams(dp(66),dp(66)).apply{marginEnd=dp(10)})
-                line.addView(col().apply{addView(label(r.name,17f,bold=true));add(this,label("${r.moves.size} exercises · ${r.totalSets} sets",13f,true),4);add(this,accent("~${r.estimatedMinutes} min"),4)},LinearLayout.LayoutParams(0,-2,1f))
-                line.addView(action("Edit",small=true){editRoutine(r)},LinearLayout.LayoutParams(-2,-2))
+                line.addView(thumb(r.moves.first().exerciseId),LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginEnd=dp(9)})
+                line.addView(col().apply{
+                    addView(label(r.name,16f,bold=true))
+                    add(this,label("${r.moves.size} exercises · ${r.totalSets} sets",12f,true),3)
+                    add(this,accent("~${r.estimatedMinutes} active min",12f),3)
+                },LinearLayout.LayoutParams(0,-2,1f))
+                line.addView(FitTrackUi.iconButton(this@WorkoutPlannerActivity,"edit","Edit routine: ${r.name}"){editRoutine(r)},LinearLayout.LayoutParams(dp(48),dp(48)))
+                line.addView(object:FrameLayout(this@WorkoutPlannerActivity){
+                    override fun onInitializeAccessibilityNodeInfo(info:android.view.accessibility.AccessibilityNodeInfo){
+                        super.onInitializeAccessibilityNodeInfo(info)
+                        info.className=android.widget.RadioButton::class.java.name
+                        info.isCheckable=true;info.isChecked=picked;info.isSelected=picked
+                    }
+                }.apply{
+                    background=FitTrackUi.ripple(this@WorkoutPlannerActivity,android.graphics.Color.TRANSPARENT,24)
+                    contentDescription=if(picked)"Selected routine: ${r.name}" else "Select routine: ${r.name}"
+                    isSelected=picked;isFocusable=true;isClickable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                    val indicator=FrameLayout(this@WorkoutPlannerActivity).apply{
+                        background=FitTrackUi.round(this@WorkoutPlannerActivity,if(picked)palette.accent else palette.surface,14,if(picked)palette.accent else palette.divider)
+                        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        if(picked)addView(FitTrackUi.icon(this@WorkoutPlannerActivity,"check",palette.background),FrameLayout.LayoutParams(dp(19),dp(19),Gravity.CENTER))
+                    }
+                    addView(indicator,FrameLayout.LayoutParams(dp(25),dp(25),Gravity.CENTER))
+                    setOnClickListener{if(!picked){selectedRoutineId=r.id;show()}}
+                },LinearLayout.LayoutParams(dp(48),dp(48)))
                 addView(line)
-                add(this,action(if(selectedRoutineId==r.id)"Selected routine" else "Select routine",small=true){selectedRoutineId=r.id;show()},5)
-                add(this,action("Delete routine",small=true){confirm("Delete routine?","Saved session history will stay. An active workout retains its own plan.","Delete"){saved(store.deleteRoutine(r.id)){show()}}},5)
-            },8)
+            },6)
         }
         if(routines.isEmpty()){
             add(body,section("Suggested routines"),12)
@@ -319,7 +493,6 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             }
         }
         add(body,action("Exercise library"){fromBuilder=false;resetLibrary();page="library";show()},10)
-        add(body,action("Recorded activity · Daily / Monthly"){finish()},8)
         chrome("Workout",body,subtitle="Train with purpose. Track every set.")
     }
     private fun resetLibrary(){query="";muscle=null;equipment=null;limit=20}
@@ -354,7 +527,6 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             }
             if(matches.size>limit)add(results,action("Load more exercises"){limit+=20;populate()},8)
             if(matches.isEmpty())add(results,label("No matching exercises. Try a different search or filter.",14f,true),10)
-            add(results,action("Catalog credits",small=true){credits()},10)
         }
         fun choose(title:String,values:List<String>,selection:String?,set:(String?)->Unit){
             val labels=listOf("All")+values.map(WorkoutDomain::label)
@@ -375,8 +547,14 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         chrome("Exercise library",body,subtitle="1,157 exercises · Stored on this phone")
     }
     private fun credits(){
-        val text=assets.open("workout/attribution.txt").bufferedReader().use{it.readText()}
-        AlertDialog.Builder(this).setTitle("Exercise catalog credits").setMessage(text).setPositiveButton("Done",null).show().also{FitScreen.tint(this,it)}
+        val attribution=assets.open("workout/attribution.txt").bufferedReader().use{it.readText()}
+        val legal=label(attribution,13f).apply{
+            setPadding(dp(18),dp(8),dp(18),dp(12));setLinkTextColor(palette.accent)
+            android.text.util.Linkify.addLinks(this,android.text.util.Linkify.WEB_URLS)
+            movementMethod=android.text.method.LinkMovementMethod.getInstance()
+        }
+        AlertDialog.Builder(this).setTitle("Exercise illustration license").setView(ScrollView(this).apply{addView(legal)})
+            .setPositiveButton("Done",null).show().also{FitScreen.tint(this,it)}
     }
     private fun detail(){
         val ex=byId.getValue(detailExerciseId);val body=col()
@@ -391,7 +569,6 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         ex.steps.forEachIndexed{i,s->add(body,card().apply{addView(label("${i+1}. $s",14f))},6)}
         if(ex.tips.isNotEmpty()){add(body,section("Technique tips"),13);ex.tips.forEach{add(body,label("• $it",14f,true),6)}}
         add(body,label("Illustrative exercise guidance; use a comfortable range and stop if you experience pain.",12f,true),9)
-        add(body,action("Catalog credits",small=true){credits()},7)
         chrome(ex.name,body,if(fromBuilder)action("Add to routine",true){addExercise(ex)}else null)
     }
     private fun addExercise(ex:WorkoutDomain.Exercise){
@@ -408,7 +585,7 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         })
         add(body,card().apply{addView(accent("ROUTINE NAME"));add(this,nameField,5)},3)
         val estimates=runCatching{WorkoutDomain.Routine(editingId,editingName.trim(),editingMoves).estimatedMinutes}.getOrNull()
-        add(body,card(true).apply{addView(statRow(listOf(editingMoves.size.toString() to "Exercises",editingMoves.sumOf{it.sets}.toString() to "Total sets",(estimates?.toString()?:"—") to "Est. min")))},9)
+        add(body,card(true).apply{addView(statRow(listOf(editingMoves.size.toString() to "Exercises",editingMoves.sumOf{it.sets}.toString() to "Total sets",(estimates?.toString()?:"—") to "Est. active min")))},9)
         add(body,section("Exercises","+ Add exercise"){fromBuilder=true;resetLibrary();page="library";show()},12)
         if(editingMoves.isEmpty())add(body,label("Add movements from the exercise library to build your plan.",14f,true),6)
         editingMoves.forEachIndexed{index,move->
@@ -417,13 +594,20 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
                 line.addView(thumb(move.exerciseId),LinearLayout.LayoutParams(dp(62),dp(62)).apply{marginEnd=dp(9)})
                 line.addView(col().apply{addView(label(move.name,16f,bold=true));add(this,label("Tap Edit to customize",12f,true),4)},LinearLayout.LayoutParams(0,-2,1f))
                 line.addView(action("Edit",small=true){editMove(index)},LinearLayout.LayoutParams(-2,-2));addView(line)
-                divider(this);add(this,label("${move.sets} sets · ${move.targetsText()} · ${move.restSeconds}s rest",14f,bold=true),7)
+                divider(this);add(this,label("${move.sets} sets · ${move.targetsText()}",14f,bold=true),7)
                 val controls=row()
                 controls.addView(action("↑",small=true){moveRoutinePosition(index,-1)}.apply{contentDescription="Move ${move.name} up";isEnabled=index>0},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginEnd=dp(6)})
                 controls.addView(action("↓",small=true){moveRoutinePosition(index,1)}.apply{contentDescription="Move ${move.name} down";isEnabled=index<editingMoves.lastIndex},LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginEnd=dp(6)})
                 controls.addView(action("Remove",small=true){editingMoves=editingMoves.filterIndexed{i,_->i!=index};show()}.apply{contentDescription="Remove ${move.name}"},LinearLayout.LayoutParams(0,-2,1f))
                 add(this,controls,5)
             },7)
+        }
+        if(store.routines().any{it.id==editingId}){
+            add(body,action("Delete routine",small=true){
+                confirm("Delete routine?","Saved session history will stay. An active workout retains its own plan.","Delete"){
+                    saved(store.deleteRoutine(editingId)){page="home";show()}
+                }
+            },12)
         }
         val save=action("Save routine",true){
             val name=editingName.trim()
@@ -438,18 +622,15 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
     private fun editMove(index:Int){
         val old=editingMoves[index];val box=col()
         val sets=textInput("Sets",old.sets.toString(),true)
-        val rest=textInput("Rest seconds",old.restSeconds.toString(),true)
         add(box,label("Sets",14f,bold=true),2);add(box,sets,3)
         val inputs=old.measures.associateWith{k->textInput(WorkoutDomain.metricLabel(k),WorkoutDomain.fmt(old.targets.getValue(k)),true).also{add(box,label(WorkoutDomain.metricLabel(k),14f,bold=true),9);add(box,it,3)}}
-        add(box,label("Rest seconds",14f,bold=true),9);add(box,rest,3)
         add(box,label("Targets are only a plan, not recorded exercise results.",12f,true),6)
         dialog("Edit "+old.name,box,"Save exercise"){d->
-            val n=sets.text.toString().toIntOrNull();val r=rest.text.toString().toIntOrNull()
+            val n=sets.text.toString().toIntOrNull()
             if(n==null||n !in 1..30){sets.error="1–30 sets";return@dialog}
-            if(r==null||r !in 0..3600){rest.error="0–3600 seconds";return@dialog}
             val values=readValues(inputs)?:return@dialog
             if(editingMoves.sumOf{it.sets}-old.sets+n>500){sets.error="Routine limit 500 sets";return@dialog}
-            editingMoves=editingMoves.mapIndexed{i,m->if(i==index)m.copy(sets=n,targets=values,restSeconds=r)else m};d.dismiss();show()
+            editingMoves=editingMoves.mapIndexed{i,m->if(i==index)m.copy(sets=n,targets=values)else m};d.dismiss();show()
         }
     }
     private fun readValues(inputs:Map<String,EditText>):Map<String,Double>?{
@@ -465,20 +646,102 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
         val draft=WorkoutDomain.Draft(WorkoutDomain.uuid(),r,System.currentTimeMillis(),Demo.today(this))
         saved(store.saveDraft(draft)){activeMove=0;page="active";show()}
     }
+    private fun exerciseClockText(d:WorkoutDomain.Draft,now:Long=System.currentTimeMillis())=
+        clock((d.exerciseTiming.elapsed(d.exerciseTiming.activeIndex,now)/1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    private fun restClockText(d:WorkoutDomain.Draft,now:Long=System.currentTimeMillis())=
+        clock((d.exerciseTiming.restElapsed(d.exerciseTiming.activeIndex,now)/1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    private fun toggleExerciseRest(){
+        val current=store.draft()?:return
+        saved(store.saveDraft(current.toggleExerciseRest(System.currentTimeMillis()))){show()}
+    }
+    private fun changeActiveExercise(index:Int){
+        val current=store.draft()?:return
+        if(index !in current.plan.moves.indices||index==current.exerciseTiming.activeIndex)return
+        saved(store.saveDraft(current.activateExercise(index,System.currentTimeMillis()))){show()}
+    }
+    private fun deleteDraftSet(moveIndex:Int,setIndex:Int){
+        val current=store.draft()?:return
+        val move=current.plan.moves.getOrNull(moveIndex)?:return
+        if(move.sets<=1||setIndex !in 0 until move.sets)return
+        val recorded=current.entries.any{it.moveIndex==moveIndex&&it.setIndex==setIndex}
+        val message=if(recorded)"This removes the recorded values for this set from the active workout. Later sets move up; saved workout history stays unchanged."
+            else "This removes only this planned set from the active workout. Later sets move up; saved workout history stays unchanged."
+        confirm("Delete set ${setIndex+1}?",message,"Delete set"){
+            val latest=store.draft()
+            if(latest!=current){toast("Workout changed; please reopen the set.")}
+            else saved(store.saveDraft(current.deleteSet(moveIndex,setIndex))){show()}
+        }
+    }
+    private fun deleteSetIcon(index:Int,enabled:Boolean,onTap:()->Unit)=FrameLayout(this).apply{
+        background=FitTrackUi.ripple(this@WorkoutPlannerActivity,android.graphics.Color.TRANSPARENT,22)
+        contentDescription="Delete set ${index+1}";isEnabled=enabled;isFocusable=true;isClickable=enabled
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        val glyph=object:View(this@WorkoutPlannerActivity){
+            override fun onDraw(canvas:android.graphics.Canvas){
+                super.onDraw(canvas);val scale=minOf(width,height)/24f
+                val pen=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+                    color=if(enabled)palette.missed else palette.divider;style=android.graphics.Paint.Style.STROKE
+                    strokeWidth=1.7f;strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND
+                }
+                canvas.save();canvas.translate((width-24*scale)/2f,(height-24*scale)/2f);canvas.scale(scale,scale)
+                val body=android.graphics.Path().apply{moveTo(6f,8f);lineTo(7.5f,21f);lineTo(16.5f,21f);lineTo(18f,8f)}
+                canvas.drawPath(body,pen);canvas.drawLine(4.5f,6f,19.5f,6f,pen)
+                val handle=android.graphics.Path().apply{moveTo(9f,6f);lineTo(9f,3f);lineTo(15f,3f);lineTo(15f,6f)}
+                canvas.drawPath(handle,pen);canvas.drawLine(10f,11f,10.5f,17.5f,pen);canvas.drawLine(14f,11f,13.5f,17.5f,pen)
+                canvas.restore()
+            }
+        }.apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        addView(glyph,FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER))
+        if(enabled)setOnClickListener{onTap()}
+    }
     private fun active(){
-        val d=store.draft()?:run{page="home";home();return}
-        activeMove=activeMove.coerceIn(0,d.plan.moves.lastIndex)
+        var d=store.draft()?:run{page="home";home();return}
+        if(d.exerciseTiming.startedMs==0L){
+            // Upgrade a pre-exercise-timer draft without assigning old untracked time to a movement.
+            val migrated=d.activateExercise(activeMove.coerceIn(0,d.plan.moves.lastIndex),System.currentTimeMillis())
+            if(!store.saveDraft(migrated)){toast("Could not save the exercise timer. Existing workout data is unchanged.");page="home";home();return}
+            d=migrated
+        }
+        activeMove=d.exerciseTiming.activeIndex
         val move=d.plan.moves[activeMove];val body=col()
         val summary=card(true)
         val line=row()
-        elapsedText=label(clock(((System.currentTimeMillis()-d.startedMs).coerceAtLeast(0)/1000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()),24f,bold=true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
-        line.addView(col().apply{addView(label("ELAPSED",11f,true,true));add(this,elapsedText!!,4)},LinearLayout.LayoutParams(0,-2,1f))
-        line.addView(col().apply{addView(label("PROGRESS",11f,true,true));add(this,label("${d.entries.size} / ${d.plan.totalSets} sets",21f,bold=true),4)},LinearLayout.LayoutParams(0,-2,1f))
+        elapsedText=label(exerciseClockText(d),24f,bold=true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        line.addView(object:LinearLayout(this){
+            override fun onInitializeAccessibilityNodeInfo(info:android.view.accessibility.AccessibilityNodeInfo){
+                super.onInitializeAccessibilityNodeInfo(info)
+                info.contentDescription="Exercise elapsed: "+exerciseClockText(d)
+            }
+        }.apply{
+            orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(5),dp(8),dp(5),dp(8))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;isFocusable=true
+            addView(label("EXERCISE ELAPSED",11f,true,true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO})
+            add(this,elapsedText!!,4)
+            add(this,label("Includes rest",11f,true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},3)
+        },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(7)})
+        timerText=label(restClockText(d),24f,bold=true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+        line.addView(object:LinearLayout(this){
+            override fun onInitializeAccessibilityNodeInfo(info:android.view.accessibility.AccessibilityNodeInfo){
+                super.onInitializeAccessibilityNodeInfo(info)
+                info.className=android.widget.Button::class.java.name
+                info.contentDescription="Rest stopwatch: "+restClockText(d)+" · "+(if(d.exerciseTiming.resting())"running" else "stopped")
+            }
+        }.apply{
+            orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(5),dp(8),dp(5),dp(8))
+            background=FitTrackUi.ripple(this@WorkoutPlannerActivity,palette.surface,12,if(d.exerciseTiming.resting())palette.accent else palette.divider)
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES;isFocusable=true;isClickable=true
+            setOnClickListener{toggleExerciseRest()}
+            addView(label("REST",11f,true,true).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO})
+            add(this,timerText!!,4)
+            add(this,accent(if(d.exerciseTiming.resting())"STOP" else "START",11f).apply{gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},3)
+        },LinearLayout.LayoutParams(0,-2,1f))
         summary.addView(line)
+        add(summary,label("Progress · ${d.entries.size} / ${d.plan.totalSets} sets",12f,true,true),7)
         val progress=android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=d.plan.totalSets;this.progress=d.entries.size;progressTintList=android.content.res.ColorStateList.valueOf(palette.accent);contentDescription="Completed sets: ${d.entries.size} of ${d.plan.totalSets}"}
         add(summary,progress,7);add(body,summary,3)
         add(body,section(move.name),12)
         add(body,label("Exercise ${activeMove+1} / ${d.plan.moves.size} · ${WorkoutDomain.label(move.laterality)}",13f,true),3)
+        if(activeMove<d.plan.moves.lastIndex)add(body,label("Up next · "+d.plan.moves[activeMove+1].name,13f,true),4)
         byId[move.exerciseId]?.let{add(body,animationPanel(it),8)}
         add(body,card().apply{
             addView(label("Set tracker",18f,bold=true));add(this,label("Planned · "+move.targetsText(),13f,true),4)
@@ -495,32 +758,19 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
                     else add(this,label("Not logged",13f,true),3)
                 },LinearLayout.LayoutParams(0,-2,1f))
                 item.addView(action(if(completed==null)"Log set" else "✓ Edit",small=true){setDialog(d,activeMove,i)}.apply{contentDescription=if(completed==null)"Log set ${i+1}" else "Edit set ${i+1}"},LinearLayout.LayoutParams(-2,-2))
+                item.addView(deleteSetIcon(i,move.sets>1){deleteDraftSet(activeMove,i)},LinearLayout.LayoutParams(dp(48),dp(48)))
                 add(this,item,5)
             }
             if(move.sets<30&&d.plan.totalSets<500)add(this,action("+ Add set"){saved(store.saveDraft(d.extraSet(activeMove))){show()}},6)
         },10)
-        val now=System.currentTimeMillis()
-        add(body,card(true).apply{
-            addView(accent("REST TIMER"))
-            timerText=label(clock(d.rest.remaining(now)),28f,bold=true).apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
-            add(this,timerText!!,4)
-            val buttons=row()
-            listOf("-15s" to -15,if(d.rest.running(now))"Pause" to 0 else "Resume" to 0,"+15s" to 15).forEach{(name,delta)->
-                buttons.addView(action(name,small=true){
-                    val current=store.draft()?:return@action;val time=System.currentTimeMillis()
-                    val changed=if(delta==0){if(current.rest.running(time))current.rest.pause(time) else current.rest.resume(time)}else current.rest.adjust(time,delta)
-                    saved(store.saveDraft(current.copy(rest=changed))){show()}
-                },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})
-            }
-            add(this,buttons,6)
-            add(this,action("Skip rest",small=true){val current=store.draft()?:return@action;saved(store.saveDraft(current.copy(rest=WorkoutDomain.Rest()))){show()}},5)
-        },10)
-        val nav=two(action("Previous exercise",small=true){if(activeMove>0){activeMove--;show()}}.apply{isEnabled=activeMove>0},
-            action("Next exercise",small=true){if(activeMove<d.plan.moves.lastIndex){activeMove++;show()}}.apply{isEnabled=activeMove<d.plan.moves.lastIndex})
+        val nav=two(action("Previous exercise",small=true){if(activeMove>0)changeActiveExercise(activeMove-1)}.apply{isEnabled=activeMove>0},
+            action("Next exercise",small=true){if(activeMove<d.plan.moves.lastIndex)changeActiveExercise(activeMove+1)}.apply{isEnabled=activeMove<d.plan.moves.lastIndex})
         add(body,nav,10)
-        if(activeMove<d.plan.moves.lastIndex)add(body,label("Up next · "+d.plan.moves[activeMove+1].name,14f,true),7)
-        add(body,action("Discard workout",small=true){confirm("Discard this active workout?","Only this unfinished session and its sets are removed.","Discard"){saved(store.discardDraft(d.id)){page="home";show()}}},11)
-        chrome(d.plan.name,body,action("Finish workout",true){finishWorkout()},subtitle="Workout in progress")
+        val footer=two(
+            action("Discard workout",small=true){confirm("Discard this active workout?","Only this unfinished session and its sets are removed.","Discard"){saved(store.discardDraft(d.id)){page="home";show()}}},
+            action("Finish workout",primary=true,small=true){finishWorkout()}
+        )
+        chrome(d.plan.name,body,footer,subtitle="Workout in progress")
     }
     private fun setDialog(d:WorkoutDomain.Draft,moveIndex:Int,setIndex:Int){
         val move=d.plan.moves[moveIndex];val actual=d.entries.firstOrNull{it.moveIndex==moveIndex&&it.setIndex==setIndex}
@@ -555,50 +805,72 @@ class WorkoutPlannerActivity:Activity(),DemoSession {
             if(min==null||!min.isFinite()||min<=0||min>1440){field.error="Enter duration between 0 and 1440 minutes";return@dialog}
             val current=store.draft()
             if(current==null||current.id!=draft.id){toast("Workout changed; reopen it");dialog.dismiss();return@dialog}
-            val completed=current.finish(Demo.timestampForDate(this,current.date),min)
-            saved(store.complete(current,completed)){dialog.dismiss();sessionId=completed.id;page="session";show();toast("Workout saved")}
+            val completed=current.finish(Demo.timestampForDate(this,current.date),min,System.currentTimeMillis())
+            saved(store.complete(current,completed)){dialog.dismiss();sessionId=completed.id;historyDate=completed.date;page="session";show();toast("Workout saved")}
         }
     }
     private fun history(){
-        val body=col();val cutoff=Demo.today(this).minusDays((historyRange-1).toLong())
-        val all=store.sessions().filter{it.date>=cutoff&&it.date<=Demo.today(this)}
-        add(body,two(action(if(historyRange==7)"7 days ✓" else "7 days",small=true){historyRange=7;show()},action(if(historyRange==30)"30 days ✓" else "30 days",small=true){historyRange=30;show()}),3)
-        add(body,card(true).apply{
-            addView(statRow(listOf(all.size.toString() to "Planned sessions",minutesText(all.sumOf{it.minutes}) to "Duration",all.sumOf{it.entries.size}.toString() to "Logged sets")))
-            add(this,label("Recorded planner sessions only. Imported daily totals stay in recorded activity.",12f,true),8)
-        },8)
-        add(body,section("Completed sessions"),14)
-        if(all.isEmpty())add(body,label("No completed planner sessions in this range.",14f,true),6)
-        all.forEach{s->
+        val body=col()
+        val today=Demo.today(this)
+        val selected=(historyDate?:today).coerceAtMost(today)
+        historyDate=selected
+        add(body,row().apply{
+            minimumHeight=dp(48);setPadding(dp(12),dp(5),dp(8),dp(5))
+            background=FitTrackUi.ripple(this@WorkoutPlannerActivity,palette.surface,11,palette.divider)
+            addView(FitTrackUi.icon(this@WorkoutPlannerActivity,"calendar",palette.accent),LinearLayout.LayoutParams(dp(22),dp(22)).apply{marginEnd=dp(9)})
+            addView(label(selected.format(dateFormat),15f,bold=true),LinearLayout.LayoutParams(0,-2,1f))
+            addView(FitTrackUi.icon(this@WorkoutPlannerActivity,"chevron",palette.secondaryText),LinearLayout.LayoutParams(dp(18),dp(18)))
+            contentDescription="Select workout history date: "+selected.format(dateFormat)
+            isFocusable=true;isClickable=true;setOnClickListener{
+                val picker=android.app.DatePickerDialog(this@WorkoutPlannerActivity,{_,year,month,day->
+                    historyDate=LocalDate.of(year,month+1,day).coerceAtMost(Demo.today(this@WorkoutPlannerActivity));show()
+                },selected.year,selected.monthValue-1,selected.dayOfMonth)
+                picker.datePicker.maxDate=Demo.maxPickerDate(this@WorkoutPlannerActivity);picker.show()
+            }
+        },3)
+        val sessions=store.sessions().filter{it.date==selected}
+        val sessionIds=sessions.map{it.id}.toSet()
+        // A planner session already has a linked manual summary. Never list it twice.
+        val manual=data.logs().filter{it.kind=="exercise"&&it.date==selected.toString()&&it.id !in sessionIds&&
+            it.values["exerciseMinutes"]?.let{v->v.isFinite()&&v>0}==true}
+        val cached=FitTrackSync.days(this).optJSONObject(selected.toString())
+            ?.optDouble("exerciseMinutes")?.takeIf{it.isFinite()&&it>0}
+        if(sessions.isEmpty()&&manual.isEmpty()&&cached==null)add(body,label("No workouts recorded on this date.",14f,true),12)
+        sessions.forEach{s->
             val title=s.plan.name+" · "+s.date.format(dateFormat)
             add(body,card().apply{
-                addView(label(s.plan.name,18f,bold=true));add(this,label(s.date.format(dateFormat),13f,true),4)
-                add(this,label("${s.entries.size} logged sets · ${minutesText(s.minutes)}",14f,bold=true),6)
-                add(this,action("View session",small=true){sessionId=s.id;page="session";show()}.apply{contentDescription="View session: $title"},7)
-            },7)
-        }
-        add(body,section("Exercise progress"),14)
-        val exercises=all.flatMap{s->s.entries.map{e->s.plan.moves[e.moveIndex].exerciseId}}.distinct()
-        if(exercises.isEmpty())add(body,label("Record sets to see your exercise trends.",14f,true),6)
-        exercises.forEach{exerciseId->
-            val rows=all.asReversed().flatMap{s->s.plan.moves.mapIndexedNotNull{i,m->if(m.exerciseId==exerciseId){
-                val entries=s.entries.filter{it.moveIndex==i};if(entries.isNotEmpty())Triple(s.date,m,entries) else null
-            }else null}}
-            if(rows.isEmpty())return@forEach
-            add(body,card().apply{
-                addView(label(rows.last().second.name,16f,bold=true))
-                rows.takeLast(5).forEach{(date,move,entries)->
-                    val parts=move.measures.map{k->
-                        val nums=entries.map{it.values.getValue(k)};val v=if(k=="weight")nums.maxOrNull()!! else nums.sum()
-                        WorkoutDomain.fmt(v)+" "+WorkoutDomain.metricUnit(k)
+                val heading=row()
+                heading.addView(col().apply{
+                    addView(label(s.plan.name,17f,bold=true))
+                    add(this,label("${s.entries.size} logged sets · ${minutesText(s.minutes)}",13f,true),4)
+                },LinearLayout.LayoutParams(0,-2,1f))
+                heading.addView(FitTrackUi.iconButton(this@WorkoutPlannerActivity,"chevron","View session: $title"){sessionId=s.id;page="session";show()},LinearLayout.LayoutParams(dp(48),dp(48)))
+                addView(heading)
+                s.plan.moves.forEachIndexed{i,move->
+                    val entries=s.entries.filter{it.moveIndex==i}
+                    if(entries.isNotEmpty()){
+                        divider(this);add(this,label(move.name,15f,bold=true),7)
+                        entries.forEach{entry->add(this,label("Set ${entry.setIndex+1} · "+WorkoutDomain.setText(entry,move),13f),4)}
                     }
-                    add(this,label(date.format(DateTimeFormatter.ofPattern("d MMM",Locale.US))+" · "+entries.size+" sets · "+parts.joinToString(" · "),13f,true),5)
                 }
-                add(this,label("Weight: heaviest set; other metrics: recorded set totals.",11.5f,true),6)
             },8)
         }
-        add(body,action("All recorded activity · Daily / Monthly"){finish()},10)
-        chrome("Workout progress",body,subtitle="Your actual completed sessions")
+        manual.forEach{log->
+            add(body,card().apply{
+                addView(label(log.title.ifBlank{"Workout"},16f,bold=true))
+                add(this,label("Local workout · "+minutesText(log.values.getValue("exerciseMinutes")),13f,true),5)
+            },8)
+        }
+        // The sync cache has a daily union-duration only, not exercise or set rows.
+        // Keep it separate and never add its duration to local entries (possible overlap).
+        cached?.let{minutes->
+            add(body,card().apply{
+                addView(label(if(demoSession)"Sample workout activity" else "Health Connect workout",16f,bold=true))
+                add(this,label(minutesText(minutes)+" · Synced daily duration",13f,true),5)
+                add(this,label(if(sessions.isNotEmpty()||manual.isNotEmpty())"May overlap with local records; exercise details unavailable." else "Exercise details unavailable.",11.5f,true),4)
+            },8)
+        }
+        chrome("Workout history",body)
     }
     private fun session(){
         val s=store.session(sessionId)?:run{toast("Session no longer available");page="history";history();return}

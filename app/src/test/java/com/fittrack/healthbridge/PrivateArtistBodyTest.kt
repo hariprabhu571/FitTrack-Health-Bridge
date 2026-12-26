@@ -13,7 +13,7 @@ class PrivateArtistBodyTest {
         val bytes=ByteArrayOutputStream()
         DataOutputStream(GZIPOutputStream(bytes)).use { out ->
             out.writeInt(PrivateArtistBody.MAGIC);out.writeInt(version)
-            out.writeInt(42);out.writeInt(if(version==2)16 else 14);out.writeInt(3)
+            out.writeInt(42);out.writeInt(if(version>=2)16 else 14);out.writeInt(3)
             repeat(3){ template ->
                 floatArrayOf(40f,100f,80f+template*10f,105f,35f,17f,60f,40f).forEach(out::writeFloat)
                 repeat(14){region->
@@ -28,14 +28,15 @@ class PrivateArtistBodyTest {
             repeat(14){region->
                 repeat(3){out.writeInt(region*3+it)}
                 out.writeByte(if(invalidRegion&&region==0)99 else region)
-                out.writeByte(if(region==3)2 else if(region==9&&version==2)if(invalidGroup)8 else 7 else 0)
+                out.writeByte(if(region==3)2 else if(region==9&&version>=2)if(invalidGroup)8 else 7 else 0)
             }
-            if(version==2){
+            if(version>=2){
                 // Shared synthetic topology gives a same-region subgroup seam
                 // and a region boundary at the same three vertices.
                 repeat(3){out.writeInt(27+it)};out.writeByte(9);out.writeByte(6)
                 repeat(3){out.writeInt(27+it)};out.writeByte(10);out.writeByte(1)
             }
+            if(version>=3)repeat(42){vertex->out.writeByte(if(vertex==27)0 else if(vertex==28)128 else 255)}
             if(trailing)out.writeByte(7)
         }
         return bytes.toByteArray()
@@ -94,6 +95,22 @@ class PrivateArtistBodyTest {
         assertTrue(fitted.vertices.all{it.isFinite()})
     }
 
+    @Test fun versionThreeCoverageRetainsTopologyAndRespectsBoundaries(){
+        val v2=read(fixture(version=2)).build(HumanBodyMesh.Inputs())
+        val model=read(fixture(version=3))
+        assertEquals(3,model.formatVersion)
+        val v3=model.build(HumanBodyMesh.Inputs())
+        assertArrayEquals(v2.vertices,v3.vertices,0f)
+        assertArrayEquals(v2.subgroups!!,v3.subgroups!!,0f)
+        val tint=requireNotNull(v3.sculptTints)
+        assertEquals(0,tint[27*4+3].toInt() and 255)
+        assertEquals(85,tint[28*4+3].toInt() and 255)
+        assertEquals(43,tint[46*4+3].toInt() and 255)
+        assertTrue(runCatching{read(fixture(version=3,trailing=true))}.isFailure)
+        val fitted=model.build(HumanBodyMesh.Inputs(165f,mapOf("waist" to 78f)))
+        assertArrayEquals(tint,fitted.sculptTints!!)
+    }
+
     @Test fun invalidPackNeverReplacesGoodPack() {
         val dir=Files.createTempDirectory("private-body-test").toFile()
         try {
@@ -110,3 +127,4 @@ class PrivateArtistBodyTest {
         }finally{dir.deleteRecursively()}
     }
 }
+

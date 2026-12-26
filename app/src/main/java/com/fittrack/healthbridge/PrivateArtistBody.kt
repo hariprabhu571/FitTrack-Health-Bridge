@@ -7,20 +7,22 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Offline user-imported FTAB v1 sculpt. The application does not ship or fetch
+ * Offline user-imported FTAB sculpt (v1–v3; no bundled proprietary geometry). The application does not ship or fetch
  * the proprietary geometry. 3 templates (reference, sample-current, sample-previous)
  * share topology and source-face region/subgroup IDs. Measurements remain solely
  * in TapeHistory; these perimeters describe illustrative geometry, not body scans.
  */
 internal class PrivateArtistBody private constructor(
     private val templates:Array<Template>,private val triangles:IntArray,
-    private val regionIds:IntArray,private val groups:IntArray,internal val formatVersion:Int
+    private val regionIds:IntArray,private val groups:IntArray,internal val formatVersion:Int,
+    private val contourCoverage:ByteArray?
 ) {
     private data class Template(val baseline:FloatArray,val points:FloatArray,val normals:FloatArray)
 
     companion object {
         const val MAGIC=0x46544142
-        const val FORMAT_VERSION=2
+        const val FORMAT_VERSION=3
+        const val CONTOUR_FORMAT_VERSION=2
         const val LEGACY_FORMAT_VERSION=1
         const val BASE_HEIGHT_CM=178f
         const val MAX_COMPRESSED_BYTES=20L*1024*1024
@@ -68,7 +70,7 @@ internal class PrivateArtistBody private constructor(
             DataInputStream(GZIPInputStream(stream).buffered()).use{input->
                 require(input.readInt()==MAGIC){"Unsupported body model"}
                 val version=input.readInt()
-                require(version==LEGACY_FORMAT_VERSION||version==FORMAT_VERSION){"Unsupported body model"}
+                require(version in LEGACY_FORMAT_VERSION..FORMAT_VERSION){"Unsupported body model"}
                 val count=input.readInt()
                 val faces=input.readInt()
                 require(count in 3..MAX_VERTICES && faces in 1..MAX_TRIANGLES && input.readInt()==3){"Invalid mesh counts"}
@@ -103,9 +105,15 @@ internal class PrivateArtistBody private constructor(
                         require(it in 0..(labelsFor(version)[region]?.size?:0)){"Unknown muscle subgroup"}
                     }
                 }
+                // v3 appends authored mesh-space contour coverage. Preserve the
+                // original positions, indexed topology, region and muscle IDs;
+                // one unsigned byte per source vertex cannot expand the mesh.
+                val coverage=if(version>=FORMAT_VERSION)ByteArray(count).also{
+                    input.readFully(it);require(it.any{value->value.toInt()!=0}){"Empty contour coverage"}
+                }else null
                 require(input.read()==-1){"Unexpected model contents"}
                 require(regionIds.toSet()==HumanBodyMesh.Region.values().indices.toSet()){"Incomplete mesh regions"}
-                return PrivateArtistBody(templates,tris,regionIds,groups,version)
+                return PrivateArtistBody(templates,tris,regionIds,groups,version,coverage)
             }
         }
         private fun length(x:Float,y:Float,z:Float)=sqrt(x*x+y*y+z*z)
@@ -126,7 +134,7 @@ internal class PrivateArtistBody private constructor(
      * a selected muscle region. Cache across measurement morphs.
      */
     private val contourTints:ByteArray? by lazy {
-        if(formatVersion<FORMAT_VERSION)null else {
+        if(formatVersion<CONTOUR_FORMAT_VERSION)null else {
             val count=templates[0].points.size/3
             val offsets=IntArray(count+1)
             for(vertex in triangles)offsets[vertex+1]++
@@ -150,7 +158,8 @@ internal class PrivateArtistBody private constructor(
                 rgba[dst]=(red*255f/n+.5f).toInt().coerceIn(0,255).toByte()
                 rgba[dst+1]=(green*255f/n+.5f).toInt().coerceIn(0,255).toByte()
                 rgba[dst+2]=(blue*255f/n+.5f).toInt().coerceIn(0,255).toByte()
-                rgba[dst+3]=(255f*same/(offsets[v+1]-offsets[v])+.5f).toInt().coerceIn(0,255).toByte()
+                val coverage=contourCoverage?.get(v)?.toInt()?.and(255)?:255
+                rgba[dst+3]=(coverage.toFloat()*same/(offsets[v+1]-offsets[v])+.5f).toInt().coerceIn(0,255).toByte()
             }
             rgba
         }
@@ -276,3 +285,4 @@ internal class PrivateArtistBody private constructor(
         return normals
     }
 }
+

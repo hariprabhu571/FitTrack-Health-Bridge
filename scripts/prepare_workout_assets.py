@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse, hashlib, json, re, shutil, subprocess, tempfile
 from verify_workout_apk import verify_media, load_manifest, verify_catalog
+from theme_workout_assets import transform_catalog
 
 COMMIT = "02e4fd1a676455a4a7624d8d2d96cb8e2fd59e70"
 REPO = "https://github.com/laurentwu/open-exercises-dataset.git"
@@ -15,7 +16,7 @@ def git(cwd, *args):
 def blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
-def prepare(src, dest):
+def prepare(src, dest, derivative_cache_root=None):
     assert git(src,"rev-parse","HEAD")==COMMIT,"unexpected upstream commit"
     tree={}
     for line in git(src,"ls-tree","-r","HEAD").splitlines():
@@ -51,7 +52,10 @@ def prepare(src, dest):
         verify_catalog(catalog,manifest)
         (stage/"catalog.json").write_bytes(catalog)
         (stage/"LICENSE").write_bytes(checked("LICENSE"))
-        (stage/"attribution.txt").write_text(f"Open Exercises Dataset by Laurent Wu, licensed under CC BY 4.0.\nhttps://github.com/laurentwu/open-exercises-dataset\nhttps://creativecommons.org/licenses/by/4.0/\nPinned commit {COMMIT}.\nEnglish metadata combined for the app; WebP assets unmodified.\n",encoding="utf-8")
+        try:
+            transform_catalog(stage,derivative_cache_root)
+        except Exception as error:
+            raise RuntimeError("Verified source is intact; theme adaptation failed") from error
         if dest.exists():shutil.rmtree(dest)
         shutil.move(str(stage),str(dest))
     print(f"Verified {COUNT} animated WebP assets, {byte_count:,} bytes from {COMMIT}")
@@ -70,10 +74,11 @@ def main():
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--source",type=Path,help="optional local sparse checkout at the exact pinned commit")
     parser.add_argument("--cache-root",type=Path,help="optional build/CI cache for the source checkout")
+    parser.add_argument("--derivative-cache-root",type=Path,help="optional build-only cache of verified theme derivatives")
     args=parser.parse_args()
     dest=args.output.resolve()
     if args.source:
-        prepare(args.source.resolve(),dest)
+        prepare(args.source.resolve(),dest,args.derivative_cache_root)
     elif args.cache_root:
         # Every cached checkout is revalidated against both the pinned commit
         # and the independent SHA-256/size/animation manifest before packaging.
@@ -86,7 +91,7 @@ def main():
             fcntl.flock(lock,fcntl.LOCK_EX)
             if src.exists():
                 try:
-                    prepare(src,dest)
+                    prepare(src,dest,args.derivative_cache_root)
                     return
                 except (AssertionError, OSError, ValueError, subprocess.CalledProcessError):
                     print("Invalid cached workout checkout; discarding it and fetching pinned source")
@@ -96,12 +101,12 @@ def main():
             with tempfile.TemporaryDirectory(prefix=COMMIT+"-",dir=cache) as td:
                 stage=Path(td)/"checkout"
                 checkout(stage)
-                prepare(stage,dest)
+                prepare(stage,dest,args.derivative_cache_root)
                 stage.rename(src)
     else:
         with tempfile.TemporaryDirectory(prefix="fittrack-workout-") as td:
             src=Path(td)
             checkout(src)
-            prepare(src,dest)
+            prepare(src,dest,args.derivative_cache_root)
 
 if __name__=="__main__":main()

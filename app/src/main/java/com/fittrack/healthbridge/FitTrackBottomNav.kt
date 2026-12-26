@@ -16,9 +16,9 @@ object FitTrackBottomNav {
     private data class Item(val title:String,val icon:String)
     private val items=listOf(Item("Home","home"),Item("Habits","habitcheck"),Item("Quick add","plus"),Item("Measure","measure"),Item("Profile","profile"))
     val tabDestinations=setOf("Home","Habits","Measure","Profile")
-    val externalDestinations=tabDestinations+setOf("Quick add","Timeline","Analytics","Nutrition","Log Water","Log Workout","Log Sleep","Sleep","Habits","Manual entries","Reminders","Goals")
+    val externalDestinations=tabDestinations+setOf("Quick add","Timeline","Analytics","Nutrition","Log Water","Log Workout","Workout planner","Log Sleep","Sleep","Habits","Manual entries","Reminders","Goals")
     fun quickDestination(action:String):String=when(action){
-        "Meal"->"Nutrition";"Water"->"Log Water";"Workout"->"Log Workout";"Sleep"->"Sleep";"Habit"->"Habits"
+        "Meal"->"Nutrition";"Water"->"Log Water";"Workout Stats"->"Log Workout";"Workout"->"Workout planner";"Sleep"->"Sleep";"Habit"->"Habits"
         "Goals & Plan"->"Goals"
         else->action
     }

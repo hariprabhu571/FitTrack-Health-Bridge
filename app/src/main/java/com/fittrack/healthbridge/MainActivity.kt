@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         day=savedInstanceState?.getString("day")?.let{LocalDate.parse(it)}?:Demo.today(this@MainActivity)
         reportExportEnd=Demo.today(this@MainActivity);reportEnd=Demo.today(this@MainActivity)
         val requested=if(savedInstanceState==null) intent.getStringExtra(FitTrackBottomNav.DESTINATION)?.takeIf{it in FitTrackBottomNav.externalDestinations} else null
-        screen = savedInstanceState?.getString("page")?.takeUnless{it=="Quick add"} ?: requested?.takeUnless{it in setOf("Quick add","Habits")} ?: "Home"
+        screen = savedInstanceState?.getString("page")?.takeUnless{it=="Quick add"} ?: requested?.takeUnless{it in setOf("Quick add","Habits","Workout planner")} ?: "Home"
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (inlineMeasureActive && screen == "Measure") { cancelInlineMeasure(); return }
@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
         })
         render(true)
-        if(requested=="Quick add" || requested=="Habits") content.post{navigateDestination(requireNotNull(requested))}
+        if(requested=="Quick add" || requested=="Habits" || requested=="Workout planner") content.post{navigateDestination(requireNotNull(requested))}
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -280,6 +280,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun button(t:String, click:()->Unit) { add(content,action(t,click),10) }
     private fun link(parent:LinearLayout,t:String,click:()->Unit) { add(parent,action(t,click),6) }
     private fun navigateDestination(page:String) {
+        if(page=="Workout planner"){openWorkoutPlanner();return}
         if(page=="Quick add"){if(inlineMeasureActive)cancelInlineMeasure();showQuickActions();return}
         if(page=="Habits"){launch(HabitsActivity::class.java);return}
         if(page.startsWith("Log ")){day=Demo.today(this@MainActivity);mealPhoto=null;if(page=="Log Water")waterPeriod=0;if(page=="Log Workout")workoutPeriod=0}
@@ -1880,29 +1881,68 @@ class MainActivity : ComponentActivity(), DemoSession {
             MeasureMetricInfo.Status.NEUTRAL->palette.secondaryText
         }
         fun statusGlyph(s:MeasureMetricInfo.Status)=when(s){
-            MeasureMetricInfo.Status.IN_RANGE->"✓"
             MeasureMetricInfo.Status.CAUTION->"!"
             MeasureMetricInfo.Status.OUTSIDE->"▲"
-            MeasureMetricInfo.Status.NEUTRAL->"—"
+            else->null
         }
         val infoPanel=s24Card(12,12)
+        val metricTiles=mutableListOf<Pair<MeasureGridItem,LinearLayout>>()
+        fun refreshSelection(){
+            metricTiles.forEach{(item,tile)->
+                val selected=item.title==measureInfoSelection
+                tile.isSelected=selected
+                val stroke=if(selected)palette.accent else palette.divider
+                tile.background=if(FitTrackTheme.isDark(this))
+                    S24MetricCornerDrawable(dp(12).toFloat(),dp(1).toFloat(),stroke,
+                        if(item.icon in listOf("BMI","Body water","Weight"))0xff24404e.toInt() else 0xff3a344a.toInt())
+                    else FitTrackUi.round(this,palette.surface,12,stroke)
+            }
+        }
         fun showInfo(item:MeasureGridItem,scrollToPanel:Boolean=false){
             measureInfoSelection=item.title
+            refreshSelection()
             val info=explain(item)
             infoPanel.removeAllViews()
             fun line(value:String,size:Float=13f,muted:Boolean=true,bold:Boolean=false){
-                infoPanel.addView(s24Text(value,size,muted,bold),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+                infoPanel.addView(s24Text(value,size,muted,bold),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
             }
-            line("Body composition information",12f,true,true)
-            line(item.title,19f,false,true)
+            fun bullets(value:String,muted:Boolean){
+                // Break long descriptions at sentence and paragraph boundaries,
+                // without splitting decimal quantities or changing their meaning.
+                value.split(Regex("\\n|(?<=\\.)\\s+(?=[A-Z])")).map{it.trim()}.filter{it.isNotEmpty()}.forEach{part->
+                    val bullet=row().apply{
+                        gravity=Gravity.TOP
+                        addView(s24Text("•",12.5f,muted),LinearLayout.LayoutParams(dp(13),-2))
+                        addView(s24Text(part,12.5f,muted),LinearLayout.LayoutParams(0,-2,1f))
+                    }
+                    infoPanel.addView(bullet,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+                }
+            }
+            infoPanel.addView(s24Text("Body composition information",12f,true,true).apply{
+                contentDescription="Body composition information · "+item.title
+            })
+            line(item.title,17f,false,true)
             val value=if(connecting||item.value==null)"Not recorded" else item.value+(if(item.unit.isNotEmpty())" "+item.unit else "")
             line(value,16f,false,true)
-            infoPanel.addView(s24Text(statusGlyph(info.status)+"  "+info.label,14f,false,true).apply{setTextColor(statusTint(info.status))},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-            line(info.explanation)
-            line(info.range,13f,false)
-            if(!connecting&&item.record!=null)line((if(live)"Live reading" else if(demoSession)"Demo sample" else "Saved reading")+" · "+FitTrackDisplayFormat.scaleTimestamp(this,item.record.timestamp),12f)
-            item.note?.let{line(it,12f)}
-            infoPanel.addView(s24Text(info.source,11.5f,true).apply{android.text.util.Linkify.addLinks(this,android.text.util.Linkify.WEB_URLS)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
+            val statusText=statusGlyph(info.status)?.let{"$it  "+info.label}?:info.label
+            infoPanel.addView(s24Text(statusText,12.5f,false,true).apply{
+                setTextColor(statusTint(info.status))
+            },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+            bullets(info.explanation,true)
+            bullets(info.range,false)
+            item.note?.let{bullets(it,true)}
+            if(!connecting&&item.record!=null)line((if(live)"Live reading" else if(demoSession)"Demo sample" else "Saved reading")+" · "+FitTrackDisplayFormat.scaleTimestamp(this,item.record.timestamp),11.5f)
+            // Keep the evidence reachable without exposing a long URL in the card.
+            val sourceUrl=info.source.substringAfter(": https://","").takeIf{it.isNotBlank()}?.let{"https://"+it}
+            if(sourceUrl!=null)infoPanel.addView(s24Text("Source ↗",11.5f,false).apply{
+                setTextColor(palette.accent);gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(40)
+                contentDescription="Reference source: "+info.source.substringBefore(": https://")
+                isFocusable=true;isClickable=true
+                setOnClickListener{
+                    runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(sourceUrl)))}
+                        .onFailure{toast("Could not open reference source")}
+                }
+            },LinearLayout.LayoutParams(-1,-2))
             if(scrollToPanel)infoPanel.post{
                 val scroll=content.parent as? ScrollView ?: return@post
                 if(infoPanel.parent!==content)return@post
@@ -1915,88 +1955,93 @@ class MainActivity : ComponentActivity(), DemoSession {
         s24Place(content,col().apply{
             addView(s24Text("Body composition",16f,bold=true))
             val caption=when{
-                connecting->"Temporary placeholders • not saved"
+                connecting->"Waiting for measurement · nothing saved"
                 live->"Live reading • only available measurements shown"
                 !demoSession&&weightRecord?.metrics?.keys==setOf("Weight")->"Weight saved · body composition unavailable"
                 else->"Scale/profile estimates; calculated fields are labelled"
             }
             addView(s24Text(caption,12.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
-            if(!connecting)addView(s24Text("CDC adult BMI (20+) is a screening reference, not a diagnosis. Other vendor ranges are unverified.",11.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
+            if(!connecting)addView(s24Text("Adult BMI (20+) is screening, not a diagnosis. Other scale ranges are unverified.",11.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
         },topPx=26,insetPx=16)
         val cfg=resources.configuration
-        // Three equal tiles on the intended phone form factors, with room for
-        // freely wrapped labels and units. Only extreme accessibility/device
-        // widths reduce columns to avoid illegible text.
-        val columns=if(cfg.screenWidthDp<300||cfg.fontScale>1.5f)2 else 3
-        val labelSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)12f else 13.5f
+        // Three equal, compact phone tiles; reserve extra space for accessibility
+        // text, using two columns on narrow or very large-font layouts.
+        val columns=if(cfg.screenWidthDp<340||cfg.fontScale>1.5f)2 else 3
+        val labelSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)12f else 13f
         val numberSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)20f else 22f
-        val unitSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)13.5f else 14f
-        val cardMinimum=dp(if(cfg.fontScale>1.15f)130 else 112)
+        val unitSize=if(cfg.screenWidthDp<350||cfg.fontScale>1.15f)12.5f else 13f
+        var cardHeight=dp((104f*maxOf(1f,cfg.fontScale)+4f).toInt())
+        val cardWidth=((resources.displayMetrics.widthPixels-content.paddingLeft-content.paddingRight-2*s24Span(16)-(columns-1)*dp(7))/columns).coerceAtLeast(dp(64))
         items.chunked(columns).forEach{group->
-            val r=row().apply{gravity=Gravity.TOP;minimumHeight=cardMinimum}
+            val r=row().apply{gravity=Gravity.TOP}
             group.forEachIndexed{i,item->
-                val current=item.value ?: if(connecting&&item.unit.isNotEmpty())if(item.unit in listOf("yr","kcal/day"))"0" else "0.0"
-                    else if(connecting&&item.title in listOf("BMI","Visceral Fat Index"))"0" else "—"
-                val unit=if(current=="—")"" else item.unit
+                val current=item.value?.takeUnless{connecting}
+                val unit=if(current==null)"" else item.unit
                 val accent=if(item.icon in listOf("BMI","Body water","Weight"))palette.accent else s24Violet
-                val tile=s24Card(8,12).apply{
-                    minimumHeight=cardMinimum
-                    if(FitTrackTheme.isDark(this@MainActivity))background=S24MetricCornerDrawable(dp(12).toFloat(),dp(1).toFloat(),palette.divider,
-                        if(item.icon in listOf("BMI","Body water","Weight"))0xff24404e.toInt() else 0xff3a344a.toInt())
-                    val heading=row().apply{gravity=Gravity.CENTER_VERTICAL}
-                    heading.addView(FrameLayout(this@MainActivity).apply{
-                        background=FitTrackUi.round(this@MainActivity,palette.elevated,9)
-                        addView(s24MetricIcon(item.icon,accent),FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER))
-                    },LinearLayout.LayoutParams(dp(25),dp(25)).apply{marginEnd=dp(4)})
-                    heading.addView(s24Text(item.title,labelSize,true,bold=true),LinearLayout.LayoutParams(0,-2,1f))
-                    addView(heading)
-                    val valueView=if(unit.isNotEmpty())measureValueWithUnit(current,unit,numberSize,unitSize)
-                        else s24Text(current,if(item.unit.isEmpty()&&current.length>7)labelSize+1 else numberSize,bold=true)
-                    addView(valueView,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
-                    val metric=BodyTrendMetric.fromKey(item.title)
-                    val change=item.numericChange
-                    val delta=change?.let{bodyTrendChange(metric,it.first,it.second,demoSession)}
-                    val info=explain(item)
-                    val note=when{
-                        connecting->"Waiting"
-                        current=="—"->"Not recorded"
-                        delta!=null->delta
-                        else->null
-                    }
-                    if(delta!=null&&change!=null)addView(s24ChangeChip(delta,trendDeltaColor(metric,change.first,change.second,age),if(cfg.fontScale<=1.15f)11f else 11.5f),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
-                    else if(note!=null)addView(s24Text(note,11.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
-                    val stale=if(!live&&item.record!=null&&weightRecord!=null&&item.record!=weightRecord)FitTrackDisplayFormat.scaleTimestamp(this@MainActivity,item.record.timestamp) else null
-                    if(stale!=null)addView(s24Text(stale,11f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
-                    val infoAction=row().apply{gravity=Gravity.CENTER_VERTICAL}
-                    infoAction.addView(s24Text(statusGlyph(info.status),18f,false,true).apply{
-                        gravity=Gravity.CENTER;setTextColor(statusTint(info.status));contentDescription=item.title+" status: "+info.label
-                        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                    },LinearLayout.LayoutParams(0,dp(48),1f))
-                    infoAction.addView(s24Text("ⓘ",21f,false,true).apply{
-                        gravity=Gravity.CENTER;setTextColor(palette.accent);contentDescription="Information about "+item.title
-                        isClickable=true;isFocusable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                        background=FitTrackUi.ripple(this@MainActivity,palette.elevated,12)
-                        setOnClickListener{showInfo(item,true)}
-                    },LinearLayout.LayoutParams(dp(48),dp(48)))
-                    addView(infoAction,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
-                    val description=if(current=="—")"not recorded" else current+(if(unit.isNotEmpty())" $unit" else "")
-                    contentDescription=item.title+", "+description+
-                        (if(connecting)", temporary placeholder" else "")+
-                        (item.note?.takeIf{!connecting&&current!="—"}?.let{", $it"}?:"")+
-                        (item.screeningStatus?.takeIf{!connecting&&current!="—"}?.let{", BMI screening: $it"}?:"")+
-                        (delta?.let{", "+bodyTrendSpokenChange(it)}?:"")+(stale?.let{", Last saved $it"}?:"")+", Status: "+info.label
-                    if(!live){
-                        isClickable=true;isFocusable=true
-                        setOnClickListener{
-                            measurementMetric=item.title;measurementDays=7;measurementHistoryLimit=4;open("Trends & History")
+                val metric=BodyTrendMetric.fromKey(item.title)
+                val change=item.numericChange
+                val delta=change?.let{bodyTrendChange(metric,it.first,it.second,demoSession)}
+                    ?.replace(Regex("^(↑|↓)\\s*[+−-]\\s*")){it.groupValues[1]+" "}
+                val info=explain(item)
+                val stale=if(!live&&item.record!=null&&weightRecord!=null&&item.record!=weightRecord)FitTrackDisplayFormat.scaleTimestamp(this@MainActivity,item.record.timestamp) else null
+                val tile=s24Card(7,12).apply{
+                    // Full-width heading prevents a long word such as
+                    // Subcutaneous from being trapped beside a decorative icon.
+                    addView(s24Text(if(item.title=="Subcutaneous Fat")"Subcutaneous\nFat" else item.title,labelSize,true,bold=true).apply{
+                        minLines=2;maxLines=2;gravity=Gravity.TOP
+                    },LinearLayout.LayoutParams(-1,-2))
+                    val valueView=if(current==null)s24Text(if(connecting)"Waiting" else "Not recorded",11.5f,true,bold=true)
+                        else if(unit.isNotEmpty())measureValueWithUnit(current,unit,numberSize,unitSize)
+                        else s24Text(current,if(current.length>7)labelSize+1 else numberSize,bold=true)
+                    addView(valueView,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                    // Delta immediately beneath the value, without a chip.
+                    if(delta!=null&&change!=null)addView(s24Text(delta,10.5f,false,bold=true).apply{
+                        setTextColor(trendDeltaColor(metric,change.first,change.second,age))
+                    },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                    addView(View(this@MainActivity),LinearLayout.LayoutParams(-1,0,1f))
+                    val infoAction=row().apply{
+                        gravity=Gravity.CENTER_VERTICAL
+                        addView(s24MetricIcon(item.icon,accent).apply{
+                            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        },LinearLayout.LayoutParams(dp(18),dp(18)))
+                        statusGlyph(info.status)?.let{glyph->
+                            addView(s24Text(glyph,14f,false,true).apply{
+                                gravity=Gravity.CENTER;setTextColor(statusTint(info.status))
+                                contentDescription=item.title+" status: "+info.label
+                            },LinearLayout.LayoutParams(dp(17),dp(19)).apply{marginStart=dp(3)})
                         }
+                        addView(View(this@MainActivity),LinearLayout.LayoutParams(0,1,1f))
+                        // The entire card also has this exact action, so the
+                        // compact glyph does not force a second large button.
+                        addView(s24Text("ⓘ",17f,false,true).apply{
+                            gravity=Gravity.END or Gravity.CENTER_VERTICAL
+                            setTextColor(palette.accent);contentDescription="Information about "+item.title
+                            isClickable=true;isFocusable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                            background=null
+                            setOnClickListener{showInfo(item,true)}
+                        },LinearLayout.LayoutParams(dp(36),dp(36)))
                     }
+                    addView(infoAction,LinearLayout.LayoutParams(-1,dp(36)))
+                    val description=if(current==null)if(connecting)"waiting for reading" else "not recorded" else current+(if(unit.isNotEmpty())" $unit" else "")
+                    contentDescription=item.title+", "+description+
+                        (item.note?.takeIf{current!=null}?.let{", $it"}?:"")+
+                        (item.screeningStatus?.takeIf{current!=null}?.let{", BMI screening: $it"}?:"")+
+                        (delta?.let{", "+bodyTrendSpokenChange(it)}?:"")+(stale?.let{", Last saved $it"}?:"")+", Status: "+info.label
+                    isClickable=true;isFocusable=true
+                    setOnClickListener{showInfo(item,true)}
                 }
+                metricTiles+=item to tile
+                // Measure every tile at its available width first. Use the
+                // tallest natural content across the complete grid, rather than
+                // clipping long numerical units or labels under font scaling.
+                tile.measure(View.MeasureSpec.makeMeasureSpec(cardWidth,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+                cardHeight=maxOf(cardHeight,tile.measuredHeight)
                 r.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)marginStart=dp(7)})
             }
             repeat(columns-group.size){r.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{marginStart=dp(7)})}
-            s24Place(content,r,topPx=18,insetPx=16)
+            s24Place(content,r,topPx=12,insetPx=16)
         }
+        metricTiles.forEach{(_,tile)->tile.layoutParams=tile.layoutParams.apply{this.height=cardHeight}}
         s24Place(content,infoPanel,topPx=18,insetPx=16)
         showInfo(items.firstOrNull{it.title==measureInfoSelection}?:items.first())
     }
@@ -5981,10 +6026,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun s24Workout(){
         val today=Demo.today(this@MainActivity)
         if(day>today)day=today
-        s24PageTitle("Workout",null,size=30f,extra=nutritionAction("Planner"){openWorkoutPlanner()}.apply{
-            contentDescription="Workout planner";minimumHeight=dp(48)
-            setPadding(dp(10),dp(5),dp(10),dp(5))
-        })
+        s24PageTitle("Workout Stats",null,size=30f)
         val tabs=row().apply{background=FitTrackUi.round(this@MainActivity,palette.surface,10,palette.divider);setPadding(dp(3),dp(3),dp(3),dp(3))}
         listOf("Daily","Monthly").forEachIndexed{i,title->
             tabs.addView(nutritionAction(title){workoutPeriod=i;render()}.apply{
@@ -6027,7 +6069,6 @@ class MainActivity : ComponentActivity(), DemoSession {
         val goal=workoutGoal()
         val percent=if(minutes!=null&&goal!=null)minutes/goal*100.0 else null
         val progress=percent?.takeIf{it.isFinite()}?.coerceIn(0.0,100.0)?.let{Math.round(it).toInt()}
-        val goalText=if(goal==null)"No target" else "of "+s24Minutes(goal)
         val dailySectionTitle=if(selected==today)"Today's Workout" else "Daily Workout"
         val overview=row().apply{gravity=Gravity.CENTER_VERTICAL}
         val summary=col().apply{
@@ -6048,23 +6089,29 @@ class MainActivity : ComponentActivity(), DemoSession {
             setPadding(dp(7),dp(8),dp(7),dp(7))
             minimumHeight=nutritionScaledHeight(180)
             addView(s24Text("Duration goal",14f,bold=true).apply{gravity=Gravity.CENTER})
-            val ring=FrameLayout(this@MainActivity)
-            ring.addView(HabitNutritionCharts.Ring(this@MainActivity,progress),FrameLayout.LayoutParams(-1,-1))
             val center=col().apply{
-                gravity=Gravity.CENTER;setPadding(dp(16),dp(3),dp(16),dp(3))
-                val value=minutes?.let(::s24Minutes)?:"—"
-                addView(s24Text(value,23f,bold=true).apply{
+                gravity=Gravity.CENTER
+                addView(s24Text(minutes?.let(::s24Amount)?:"—",23f,bold=true).apply{
                     gravity=Gravity.CENTER;maxLines=1
                     if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(12,23,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                 },LinearLayout.LayoutParams(-1,nutritionScaledHeight(28)))
-                addView(s24Text(goalText,12f,true).apply{gravity=Gravity.CENTER})
+                if(minutes!=null)addView(s24Text("min",12f,true).apply{gravity=Gravity.CENTER})
             }
-            ring.addView(center,FrameLayout.LayoutParams(-1,-1))
+            // Constrain text to the circular interior rather than the full card width.
+            val ring=object:FrameLayout(this@MainActivity){
+                override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+                    val diameter=minOf(View.MeasureSpec.getSize(widthMeasureSpec),View.MeasureSpec.getSize(heightMeasureSpec))
+                    center.layoutParams.width=(diameter*.70f).toInt().coerceAtLeast(1)
+                    super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+                }
+            }
+            ring.addView(HabitNutritionCharts.Ring(this@MainActivity,progress),FrameLayout.LayoutParams(-1,-1))
+            ring.addView(center,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
             ring.contentDescription="Workout duration · "+(minutes?.let(::s24Minutes)?:"not recorded")+" · "+
                 (goal?.let{"Goal "+s24Minutes(it)}?:"No target")+
                 (percent?.takeIf{it.isFinite()}?.let{" · "+Math.round(it)+" percent of goal"}?:"")
             addView(ring,LinearLayout.LayoutParams(-1,nutritionScaledHeight(117)).apply{topMargin=dp(2)})
-            addView(s24Text(if(percent!=null&&percent.isFinite())"${Math.round(percent)}% of goal" else if(goal==null)"Set a daily target" else "No record",12f,true).apply{gravity=Gravity.CENTER})
+            addView(s24Text(goal?.let{s24Minutes(it)+" goal"}?:"Set a daily target",12f,true).apply{gravity=Gravity.CENTER})
             add(this,nutritionAction(if(goal==null)"Set goal" else "Edit goal"){editWorkoutGoal()}.apply{
                 contentDescription=if(goal==null)"Set workout goal" else "Edit workout goal"
                 minimumHeight=dp(40);textSize=13f

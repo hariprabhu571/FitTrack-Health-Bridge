@@ -1,0 +1,4 @@
+# Pinned preprocessing environment; used only at build time, never on Android.
+Pillow==13.0.0
+numpy==2.3.5
+scipy==1.17.0

@@ -23,7 +23,8 @@ object FitTrackQuickActions {
     private val items=listOf(
         Item("Meal","nutrition","Nutrition log"),
         Item("Water","water","Hydration"),
-        Item("Workout","workout","Activity log"),
+        Item("Workout Stats","workout","Activity log"),
+        Item("Workout","workout","Train with your routine"),
         Item("Sleep","moonstar","Sleep log"),
         Item("Timeline","timeline","Review your day"),
         Item("Goals & Plan","goal","Set your targets")
@@ -122,7 +123,7 @@ object FitTrackQuickActions {
             override fun onMeasure(w:Int,h:Int){
                 val available=if(View.MeasureSpec.getMode(h)==View.MeasureSpec.UNSPECIFIED)viewportHeight else View.MeasureSpec.getSize(h)
                 val maxByHeight=viewportHeight-header.measuredHeight-dock.minimumHeight-dp(32)
-                val limit=min((viewportHeight*.50f).toInt(),maxByHeight).coerceAtLeast(dp(48))
+                val limit=min((viewportHeight*.60f).toInt(),maxByHeight).coerceAtLeast(dp(48))
                 super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(min(available,limit),View.MeasureSpec.AT_MOST))
             }
         }.apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(menu)}

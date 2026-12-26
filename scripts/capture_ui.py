@@ -133,7 +133,7 @@ def require(root,text):
         raise AssertionError("Expected visible UI: "+text)
     return matches[0]
 def assert_quick_actions(root):
-    expected=("Meal","Water","Workout","Sleep","Timeline","Goals & Plan")
+    expected=("Meal","Water","Workout Stats","Workout","Sleep","Timeline","Goals & Plan")
     clickable=[n for n in root.iter("node") if n.get("clickable")=="true"]
     actions=[n for n in clickable if n.get("content-desc") in expected]
     order=tuple(n.get("content-desc") for n in sorted(actions,key=lambda n:int(re.findall(r"\d+",n.get("bounds"))[1])))
@@ -480,7 +480,7 @@ def import_synthetic_body_model(root):
     for _ in range(12):
         root=wait_ui()
         if visible_match(root,"Private sculpt. Drag to rotate") is not None:break
-    require(root,"Private sculpt. Drag to rotate")
+    require(root,"Private sculpt. Drag horizontally to rotate")
     shell("rm -f /sdcard/Download/"+name)
     return root
 
@@ -585,7 +585,7 @@ def save_legacy_workout(root):
 
 def assert_legacy_workout(root):
     root=choose(choose(root,"Home"),"Quick add")
-    root=choose(root,"Workout")
+    root=choose(root,"Workout Stats")
     root=scroll_until(root,"Legacy QA Workout, 17 min")
     matches=[n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Legacy QA Workout, 17 min,")]
     assert len(matches)==1,"Original workout detail missing or duplicated"
@@ -624,37 +624,150 @@ def animation_pixels(bounds):
                     for y in range(y1,y2))
 
 
-def assert_animation(root,exercise_id):
-    """Assert animated asset ID and meaningful actual movement while offline.
+def assert_guide_icon(root,playing):
+    """The only playback control is a compact, accessible header icon."""
+    label="Pause animation" if playing else "Play animation"
+    title=exact_control(root,"Exercise guide")
+    icon=exact_control(root,label,require_clickable=True)
+    a,b=(tuple(map(int,re.findall(r"\d+",n.get("bounds")))) for n in (title,icon))
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    assert round(44*density)-2<=b[2]-b[0]<=round(56*density)+2 and b[3]-b[1]>=round(44*density)-2,"Playback must be a compact tappable icon"
+    assert a[2]<=b[0]+2 and max(a[1],b[1])<min(a[3],b[3]),"Playback icon not at right of guide header"
+    assert not any(n.get("text") in ("Play animation","Pause animation","Catalog credits") for n in root.iter("node")),"Retired full-width guide action remains"
+    return icon
 
-    The packaged catalog/hash inventory is independently checked at build time.
-    This check exercises native decoding and rendered motion itself, not merely
-    a file name, a static poster, or the presence of a generic placeholder.
-    """
-    label="Exercise animation · "+exercise_id
+
+def full_animation_image(root,label):
+    """Reveal the enlarged actual image, including when the active header has
+    consumed part of the viewport. Do not compare a clipped sliver."""
     root=scroll_until(root,label)
-    # CI disables system animations for predictable layout. The guide still
-    # has an explicit Play action, including for reduced-motion users.
-    if visible_match(root,"Pause animation") is None:
-        root=scroll_until(root,"Play animation")
-        root=choose(root,"Play animation")
-    root=scroll_until(root,label,up=True)
-    n=exact_control(root,label)
-    bounds=tuple(map(int,re.findall(r"\d+",n.get("bounds"))))
-    assert bounds[2]-bounds[0]>120 and bounds[3]-bounds[1]>120,bounds
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    minimum=round(210*density)-2
+    for _ in range(4):
+        n=exact_control(root,label)
+        bounds=tuple(map(int,re.findall(r"\d+",n.get("bounds"))))
+        x1,y1,x2,y2=bounds
+        if x2-x1>120 and y2-y1>=minimum:return root,bounds
+        scroll=next((n for n in root.iter("node") if n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true"),None)
+        assert scroll is not None,"Expanded guide is clipped or undersized: "+str(bounds)
+        sx1,sy1,sx2,sy2=map(int,re.findall(r"\d+",scroll.get("bounds")))
+        distance=min(max(minimum-(y2-y1)+round(9*density),round(45*density)),(sy2-sy1)//2)
+        x=(sx1+sx2)//2
+        if y2>=sy2-8:
+            start=sy1+int((sy2-sy1)*.8);finish=start-distance
+        else:
+            start=sy1+int((sy2-sy1)*.2);finish=start+distance
+        shell(f"input swipe {x} {start} {x} {finish} 260")
+        root=wait_ui()
+    raise AssertionError("Expanded guide could not be fully shown: "+label)
+
+
+def assert_guide_motion(bounds,exercise_id,playing):
     assert focused(),"Unexpected overlay during exercise playback"
-    first=animation_pixels(bounds)
-    changed=0
-    # 5 captures span the full 2.9 s loop at typical ADB speed; stop once a
-    # significant rendered pose movement is observed.
-    for _ in range(5):
+    first=animation_pixels(bounds);changed=0
+    for _ in range(5 if playing else 3):
         time.sleep(.31)
         frame=animation_pixels(bounds)
         changed=max(changed,sum(a!=b for a,b in zip(first,frame)))
-        if changed>=len(first)*.005:break
-    assert changed>=len(first)*.005,"Static or frozen exercise illustration: "+exercise_id
+        if playing and changed>=len(first)*.005:break
+    if playing:
+        assert changed>=len(first)*.005,"Static or frozen exercise illustration: "+exercise_id
+    else:
+        assert changed<len(first)*.0005,"Paused exercise animation is still moving: "+exercise_id
     assert focused(),"Unexpected overlay during exercise playback"
-    print("Verified actual offline animation motion:",exercise_id,changed,"changed channel bytes",flush=True)
+    print("Verified actual offline animation motion:" if playing else "Verified paused animation:",exercise_id,changed,"changed channel bytes",flush=True)
+
+
+def assert_animation(root,exercise_id,pause_resume=False,verify_license=False):
+    """Actual offline animated WebP, autoplay, expanded preview and compact
+    playback control. Optionally prove pause/resume and visible source/license."""
+    root=scroll_until(root,"Exercise guide")
+    icon=assert_guide_icon(root,True)
+    label="Exercise animation · "+exercise_id
+    image=visible_match(root,label)
+    if image is not None:
+        assert int(re.findall(r"\d+",icon.get("bounds"))[3])<=int(re.findall(r"\d+",image.get("bounds"))[1])+2,"Playback icon is not above the preview"
+    root,bounds=full_animation_image(root,label)
+    # The first observed motion requires no user tap, even with CI system
+    # animations disabled. All five representative assets retain this proof.
+    assert_guide_motion(bounds,exercise_id,True)
+    if pause_resume:
+        root=scroll_to_control(root,"Pause animation",up=True)
+        root=choose(root,"Pause animation")
+        assert_guide_icon(root,False)
+        root,bounds=full_animation_image(root,label)
+        assert_guide_motion(bounds,exercise_id,False)
+        root=scroll_to_control(root,"Play animation",up=True)
+        root=choose(root,"Play animation")
+        assert_guide_icon(root,True)
+        root,bounds=full_animation_image(root,label)
+        assert_guide_motion(bounds,exercise_id,True)
+    credit_label="Illustration by Laurent Wu · CC BY 4.0 · View license and source"
+    root=scroll_until(root,credit_label)
+    credit=exact_control(root,credit_label,require_clickable=True)
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    credit_bounds=tuple(map(int,re.findall(r"\d+",credit.get("bounds",""))))
+    assert len(credit_bounds)==4 and credit_bounds[2]-credit_bounds[0]>100 and credit_bounds[3]-credit_bounds[1]>=round(11*density)-2,"Exercise media attribution is not legible"
+    assert not any(n.get("text") in ("Play animation","Pause animation","Catalog credits") or n.get("content-desc")=="Catalog credits" for n in root.iter("node"))
+    if verify_license:
+        root=choose(root,credit_label)
+        require(root,"Exercise illustration license")
+        require(root,"https://github.com/laurentwu/open-exercises-dataset")
+        require(root,"https://creativecommons.org/licenses/by/4.0")
+        root=native_button(root,"Done")
+    return root
+
+
+def fullscreen_image(root,exercise_id,percent):
+    label=f"Fullscreen exercise animation · {exercise_id} · Zoom {percent}%"
+    root=scroll_until(root,label)
+    n=exact_control(root,label)
+    bounds=tuple(map(int,re.findall(r"\d+",n.get("bounds"))))
+    assert len(bounds)==4 and bounds[2]-bounds[0]>120 and bounds[3]-bounds[1]>120,bounds
+    return root,bounds
+
+
+def assert_fullscreen_zoom(root,exercise_id,theme,context,from_below=False):
+    """Open the actual guide image, zoom its paused rendered frame, reset to
+    fit, resume motion, and close without replacing the underlying page."""
+    label="Exercise animation · "+exercise_id
+    root=scroll_until(root,label,up=from_below)
+    root,inline_bounds=full_animation_image(root,label)
+    image=exact_control(root,label,require_clickable=True)
+    tap_node(image)
+    root=wait_ui()
+    exact_control(root,"Close zoom",require_clickable=True)
+    exact_control(root,"Pause animation",require_clickable=True)
+    root,bounds=fullscreen_image(root,exercise_id,100)
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    assert bounds[3]-bounds[1]>inline_bounds[3]-inline_bounds[1]+round(40*density),"Full-screen preview is not larger than inline"
+    assert_guide_motion(bounds,exercise_id,True)
+    root=choose(root,"Pause animation")
+    exact_control(root,"Play animation",require_clickable=True)
+    root,bounds=fullscreen_image(root,exercise_id,100)
+    assert_guide_motion(bounds,exercise_id,False)
+    fit_pixels=animation_pixels(bounds)
+    root=choose(root,"Zoom in")
+    root,zoomed=fullscreen_image(root,exercise_id,125)
+    assert zoomed==bounds,"Zoom should transform the image, not resize the screen viewport"
+    zoom_pixels=animation_pixels(zoomed)
+    changed=sum(a!=b for a,b in zip(fit_pixels,zoom_pixels))
+    assert changed>=len(fit_pixels)*.005,"Zoom control changed its label but not the paused rendered image"
+    shot("workout-guide-fullscreen-"+context+"-"+theme,root)
+    root=choose(root,"Reset zoom")
+    root,reset=fullscreen_image(root,exercise_id,100)
+    assert reset==bounds,"Reset fit changed the full-screen viewport"
+    restored=animation_pixels(reset)
+    assert sum(a!=b for a,b in zip(fit_pixels,restored))<len(fit_pixels)*.002,"Reset fit did not restore the paused guide composition"
+    root=choose(root,"Play animation")
+    exact_control(root,"Pause animation",require_clickable=True)
+    root,bounds=fullscreen_image(root,exercise_id,100)
+    assert_guide_motion(bounds,exercise_id,True)
+    root=choose(root,"Close zoom")
+    assert not any((n.get("content-desc") or "").startswith("Fullscreen exercise animation ·") for n in root.iter("node")),"Full-screen guide remained open"
+    root=scroll_until(root,label,up=from_below)
+    root,inline_bounds=full_animation_image(root,label)
+    assert_guide_motion(inline_bounds,exercise_id,True)
     return root
 
 
@@ -672,7 +785,6 @@ WORKOUT_DEMOS=(
 def open_workout_planner(root):
     root=choose(root,"Home")
     root=choose(choose(root,"Quick add"),"Workout")
-    root=choose(root,"Workout planner")
     require(root,"Train with purpose")
     assert_shared_profile_header(root)
     return root
@@ -681,7 +793,9 @@ def open_workout_planner(root):
 def workout_search(root,name):
     root=replace_field(root,"Search exercises",name)
     root=close_input()
-    return scroll_until(root,"Exercise details: "+name)
+    root=scroll_until(root,"Exercise details: "+name)
+    assert not any(n.get("text")=="Catalog credits" or n.get("content-desc")=="Catalog credits" for n in root.iter("node"))
+    return root
 
 
 def workout_filter(root,current,title,option,cleared):
@@ -750,33 +864,159 @@ def workout_add_move(root,name):
     return choose(root,"Add exercise: "+name)
 
 
-def workout_create_routine(root,name,rower=False,customize=False):
-    root=choose(root,"Create routine")
+def workout_create_routine(root,name,rower=False,customize=False,additional=False):
+    root=choose(root,"+ Create routine" if additional else "Create routine")
     root=workout_value(root,"Routine name",name)
     root=close_input()
     root=workout_add_move(root,"Barbell Bench Press")
-    require(root,"3 sets · 0 kg · 10 reps · 90s rest")
+    exact_control(root,"3 sets · 0 kg · 10 reps")
+    assert_no_preset_rest(root)
     if customize:
         root=choose(root,"Edit")
         root=workout_value(root,"Sets","2")
         root=workout_value(root,"Weight (kg)","40")
         root=workout_value(root,"Reps","8")
-        root=workout_value(root,"Rest seconds","120")
         root=close_input()
+        assert_no_preset_rest(root)
         root=native_button(root,"Save exercise")
-        require(root,"2 sets · 40 kg · 8 reps · 120s rest")
+        exact_control(root,"2 sets · 40 kg · 8 reps")
+        assert_no_preset_rest(root)
     if rower:
         root=workout_add_move(root,"Rowing Machine")
         root=scroll_until(root,"Rowing Machine")
+        assert_no_preset_rest(root)
     return root
 
 
-def workout_record_set(root,fields):
-    root=choose(root,"Log set 1")
+def workout_elapsed(root):
+    """Read the actual current exercise timer via its dynamic accessible value."""
+    root=scroll_until(root,"Exercise elapsed:",up=True)
+    matches=[n for n in root.iter("node") if re.fullmatch(r"Exercise elapsed: \d+:[0-5]\d",n.get("content-desc") or "") and visible_match(n,"Exercise elapsed:") is not None]
+    assert len(matches)==1,"Expected one current-exercise elapsed timer"
+    minutes,seconds=map(int,re.findall(r"\d+",matches[0].get("content-desc")))
+    return root,minutes*60+seconds
+
+
+def advancing_workout_elapsed(root,previous,delay=1.3):
+    time.sleep(delay)
+    root,value=workout_elapsed(wait_ui())
+    assert value>previous,"Current exercise elapsed time stopped or reset"
+    return root,value
+
+
+def workout_rest(root):
+    """Read the tappable current-exercise Rest stopwatch and actual state."""
+    root=scroll_until(root,"Rest stopwatch:",up=True)
+    nodes=[n for n in root.iter("node") if re.fullmatch(r"Rest stopwatch: \d+:[0-5]\d · (?:running|stopped)",n.get("content-desc") or "") and n.get("clickable")=="true" and visible_match(n,"Rest stopwatch:") is not None]
+    assert len(nodes)==1,"Expected one tappable Rest stopwatch"
+    n=nodes[0]
+    minutes,seconds=map(int,re.findall(r"\d+",n.get("content-desc")))
+    return root,minutes*60+seconds,n.get("content-desc").endswith("running"),n
+
+
+def assert_workout_timer_row(root):
+    """Elapsed and tappable Rest must be adjacent, not a lower separate panel."""
+    root=scroll_until(root,"Exercise elapsed:",up=True)
+    elapsed=next(n for n in root.iter("node") if re.fullmatch(r"Exercise elapsed: \d+:[0-5]\d",n.get("content-desc") or ""))
+    root,seconds,running,rest=workout_rest(root)
+    a=tuple(map(int,re.findall(r"\d+",elapsed.get("bounds"))));b=tuple(map(int,re.findall(r"\d+",rest.get("bounds"))))
+    assert len(a)==4 and len(b)==4 and a[2]<=b[0] and max(a[1],b[1])<min(a[3],b[3]),"Exercise elapsed and Rest are not adjacent"
+    assert abs(a[1]-b[1])<=2,"Exercise elapsed and Rest are not aligned"
+    return root,seconds,running
+
+
+def toggle_workout_rest(root,start):
+    root,before,running,node=workout_rest(root)
+    assert running!=start,"Unexpected rest stopwatch state before user tap"
+    tap_node(node)
+    root,after,running,_=workout_rest(wait_ui())
+    assert running==start,"Rest stopwatch did not toggle after user tap"
+    assert after>=before,"Rest stopwatch lost accumulated time"
+    return root,after
+
+
+def assert_no_preset_rest(root):
+    retired={"Rest seconds","REST TIMER","+15s","-15s","Pause","Resume","Skip rest"}
+    for n in root.iter("node"):
+        for val in (n.get("text") or "",n.get("content-desc") or ""):
+            assert val not in retired and not re.search(r"\b\d+s rest\b",val),"Retired preset-rest UI: "+val
+
+
+def assert_active_actions(root):
+    """Discard + Finish occupy equal, visible, pinned footer targets."""
+    buttons=[exact_control(root,label,require_clickable=True) for label in ("Discard workout","Finish workout")]
+    bounds=[tuple(map(int,re.findall(r"\d+",n.get("bounds")))) for n in buttons]
+    a,b=bounds; density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    assert all(c[2]-c[0]>=round(48*density)-1 and c[3]-c[1]>=round(48*density)-1 for c in bounds),bounds
+    assert abs(a[1]-b[1])<=2 and abs(a[3]-b[3])<=2 and a[2]<=b[0],"Discard/Finish not side by side"
+    assert abs((a[2]-a[0])-(b[2]-b[0]))<=2,"Discard/Finish have unequal widths"
+    return bounds
+
+
+def assert_no_lower_rest_panel(root):
+    """Scroll the active body, confirming obsolete rest controls are gone and
+    the two new bottom footer targets stay pinned to the same bounds."""
+    root=scroll_until(root,"Exercise elapsed:",up=True)
+    pinned=assert_active_actions(root)
+    previous=None;seen=set()
+    for _ in range(10):
+        assert_no_preset_rest(root)
+        assert not any(n.get("text") in ("Play animation","Pause animation","Catalog credits") for n in root.iter("node"))
+        assert assert_active_actions(root)==pinned,"Workout footer moved when content scrolled"
+        seen.update(n.get("content-desc") or n.get("text") for n in root.iter("node"))
+        # Timer captions are dynamic; their values must not affect detection
+        # of the last scrollable viewport.
+        signature=tuple((n.get("text"),n.get("content-desc"),n.get("bounds")) for n in root.iter("node") if
+                        not (n.get("content-desc") or "").startswith(("Exercise elapsed:","Rest stopwatch:")) and
+                        not re.fullmatch(r"\d+:[0-5]\d",n.get("text") or ""))
+        if signature==previous:
+            assert "Next exercise" in seen and "Previous exercise" in seen,"Exercise navigation disappeared"
+            return scroll_until(root,"Exercise elapsed:",up=True)
+        previous=signature
+        page_swipe(root);root=wait_ui()
+    raise AssertionError("Active workout bottom could not be reached")
+
+
+def workout_record_set(root,fields,number=1):
+    root=scroll_until(root,"Exercise elapsed:",up=True)
+    root=choose(root,"Log set "+str(number))
     require(root,"Actual values")
     for label,value in fields:root=workout_value(root,label,value)
     root=close_input()
     return native_button(root,"Save set")
+
+
+def assert_delete_set_adjacent(root,index,logged=False):
+    root=scroll_until(root,"Exercise elapsed:",up=True)
+    action=("Edit set " if logged else "Log set ")+str(index)
+    root=scroll_to_control(root,action)
+    set_button=exact_control(root,action,require_clickable=True)
+    delete=exact_control(root,"Delete set "+str(index),require_clickable=True)
+    a,b=(tuple(map(int,re.findall(r"\d+",n.get("bounds")))) for n in (set_button,delete))
+    assert a[2]<=b[0]+2 and max(a[1],b[1])<min(a[3],b[3]),"Delete-set icon not adjacent to Log/Edit set"
+    return root
+
+
+def workout_delete_set(root,index,logged,confirm=True):
+    root=scroll_until(root,"Exercise elapsed:",up=True)
+    root=choose(root,"Delete set "+str(index))
+    require(root,"Delete set "+str(index)+"?")
+    if logged:require(root,"recorded values")
+    else:require(root,"planned set")
+    return native_button(root,"Delete set" if confirm else "Cancel")
+
+
+def assert_logged_workout_set(root,index,values):
+    root=scroll_until(root,"Exercise elapsed:",up=True)
+    button="Edit set "+str(index)
+    root=scroll_to_control(root,button)
+    node=exact_control(root,button,require_clickable=True)
+    parents={child:parent for parent in root.iter() for child in parent}
+    card=parents.get(node)
+    while card is not None and not any(n.get("text")=="Set "+str(index) for n in card.iter("node")):
+        card=parents.get(card)
+    assert card is not None and any(n.get("text")==values for n in card.iter("node")),"Recorded values not retained in Set "+str(index)+": "+values
+    return root
 
 
 def workout_finish(root,minutes):
@@ -787,20 +1027,168 @@ def workout_finish(root,minutes):
     return native_button(root,"Save workout")
 
 
+WORKOUT_QA_SECOND="QA Alternate Bench"
+
+
+def assert_workout_ready(root,selected,names,exercise_count,set_count,estimate):
+    """The selected routine must drive the actual top Ready-to-train card."""
+    root=scroll_until(root,"READY TO TRAIN",up=True)
+    ready=exact_control(root,"READY TO TRAIN")
+    start=exact_control(root,"Start workout",require_clickable=True)
+    top=int(re.findall(r"\d+",ready.get("bounds"))[1])
+    bottom=int(re.findall(r"\d+",start.get("bounds"))[1])
+    assert top<bottom
+    # Bound the hero by actual ready heading and Start action. The UI tree may
+    # flatten decorative card parents, so do not match names from cards lower
+    # on the home screen.
+    def rect(n):return tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    hero_nodes=[n for n in root.iter("node") if len(rect(n))==4 and top<=rect(n)[1]<rect(n)[3]<=bottom]
+    titles={n.get("text") for n in hero_nodes} & set(names)
+    assert titles=={selected},"Ready-to-train card did not follow selected routine: "+str(titles)
+    for metric,expected in (("Exercises",str(exercise_count)),("Sets",str(set_count)),("Est. active min",str(estimate))):
+        m=exact_control(root,metric);mb=rect(m)
+        assert top<=mb[1]<mb[3]<=bottom
+        # Prominent number is directly above its caption within the same
+        # visual column (avoid matching an equal number in another metric).
+        candidates=[n for n in hero_nodes if n.get("text")==expected and rect(n)[3]<=mb[1] and min(rect(n)[2],mb[2])>max(rect(n)[0],mb[0])]
+        assert len(candidates)==1,(metric,expected)
+    return root
+
+
+def assert_workout_calendar(root,recorded="45",source="Sample data"):
+    """Calendar uses a compact week row, accurate descriptions, no retired legend."""
+    root=scroll_until(root,"Workout calendar")
+    exact_control(root,"History",require_clickable=True)
+    assert not any((n.get("text") or "").startswith("Checked: recorded") or
+                   ("Recorded" in (n.get("text") or "") and "No data" in (n.get("text") or "") and "Recorded zero" in (n.get("text") or "")) for n in root.iter("node"))
+    # Fixed demo dates are authoritative; inspect descriptions, not glyph colour.
+    root=scroll_until(root,"Thu, 23 Jan 2025:")
+    days=[n for n in root.iter("node") if re.fullmatch(r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d+ Jan 2025: .+",n.get("content-desc") or "")]
+    assert len(days)==7,"Expected one compact accessible tile for each of seven dates"
+    boxes=[tuple(map(int,re.findall(r"\d+",n.get("bounds")))) for n in days]
+    assert all(len(b)==4 and b[2]-b[0]>30 and b[3]-b[1]>30 for b in boxes),boxes
+    assert max(b[1] for b in boxes)-min(b[1] for b in boxes)<=2,"Week tiles not aligned in one row"
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    assert max(b[3]-b[1] for b in boxes)<=round(56*density)+2,"Calendar tiles not compact"
+    # Actual visible union of the header and week row must be compact, even
+    # when non-accessible decorative card parents are flattened in the tree.
+    heading=exact_control(root,"Workout calendar")
+    history=exact_control(root,"History",require_clickable=True)
+    all_bounds=boxes+[tuple(map(int,re.findall(r"\d+",n.get("bounds")))) for n in (heading,history)]
+    assert max(b[3] for b in all_bounds)-min(b[1] for b in all_bounds)<=round(135*density)+2,"Calendar card not compact"
+    require(root,"Thu, 23 Jan 2025: "+recorded+" min · "+source)
+    require(root,"Wed, 22 Jan 2025: 30 min · Sample data")
+    require(root,"Sun, 19 Jan 2025: No record")
+    return root
+
+
+def assert_workout_home_cards(root,selected,names,removed=()):
+    """Scan all routine cards, asserting actual accessibility radio state.
+
+    Looking only at the first viewport could miss a retired action on a card
+    below the fold. Scroll through the Exercise library footer to the bottom.
+    """
+    root=scroll_until(root,"READY TO TRAIN",up=True)
+    retired={"edit","select routine","selected routine","delete routine","recorded activity · daily / monthly","view history"}
+    seen=set();seen_nodes=set();previous=None
+    for _ in range(10):
+        signature=tuple((n.get("text"),n.get("content-desc"),n.get("bounds")) for n in root.iter("node"))
+        snapshot=set()
+        for n in root.iter("node"):
+            label=n.get("content-desc") or "";t=n.get("text") or ""
+            assert label.casefold() not in retired and t.casefold() not in retired,"Retired Workout home action: "+(label or t)
+            assert not any(label in ("Edit routine: "+name,"Select routine: "+name,"Selected routine: "+name) for name in removed),"Deleted routine still visible"
+            if label.startswith(("Edit routine: ","Select routine: ","Selected routine: ")):
+                assert n.get("clickable")=="true",label
+                bounds=tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
+                if len(bounds)!=4 or bounds[2]-bounds[0]<30 or bounds[3]-bounds[1]<30:continue
+                if label.startswith(("Select routine: ","Selected routine: ")):
+                    picked=label.startswith("Selected routine: ")
+                    assert n.get("class")=="android.widget.RadioButton" and n.get("checkable")=="true",label
+                    assert n.get("checked")==str(picked).lower() and n.get("selected")==str(picked).lower(),label
+                assert label not in snapshot,"Duplicate routine action: "+label
+                snapshot.add(label);seen.add(label)
+            if label=="Exercise library" or t=="Exercise library":seen_nodes.add("Exercise library")
+        if signature==previous:break
+        previous=signature
+        page_swipe(root);root=wait_ui()
+    else:raise AssertionError("Workout home bottom not reached")
+    expected={"Edit routine: "+name for name in names}
+    expected|={("Selected routine: " if name==selected else "Select routine: ")+name for name in names}
+    assert seen==expected, (seen,expected)
+    assert "Exercise library" in seen_nodes,"Workout home footer not reached"
+    return scroll_until(root,"READY TO TRAIN",up=True)
+
+
+def workout_delete_routine(root,name,remaining):
+    root=choose(root,"Edit routine: "+name)
+    require(root,"Routine builder")
+    root=scroll_to_control(root,"Delete routine")
+    root=choose(root,"Delete routine");require(root,"Delete routine?")
+    root=native_button(root,"Cancel")
+    require(root,"Routine builder")
+    require(root,"Delete routine")
+    root=choose(root,"Delete routine");require(root,"Delete routine?")
+    root=native_button(root,"Delete")
+    root=assert_workout_ready(root,remaining,(remaining,),1,3,2)
+    return assert_workout_home_cards(root,remaining,(remaining,),removed=(name,))
+
+
+def workout_history_date_label(date):
+    return f"{date.strftime('%a')}, {date.day} {date.strftime('%b %Y')}"
+
+
+def assert_workout_history_page(root,date):
+    require(root,"Workout history")
+    label="Select workout history date: "+workout_history_date_label(date)
+    root=scroll_to_control(root,label,up=True)
+    selectors=[n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Select workout history date:") and n.get("clickable")=="true"]
+    assert len(selectors)==1 and selectors[0].get("content-desc")==label,"Expected one history date selector"
+    retired={"7 days","7 days ✓","30 days","30 days ✓","Workout progress","Exercise progress","Planned sessions","All recorded activity · Daily / Monthly"}
+    assert not any((n.get("text") or "") in retired or (n.get("content-desc") or "") in retired for n in root.iter("node")),"Old workout history range/summary/shortcut remains"
+    return root
+
+
+def workout_history_date(root,current,target):
+    """Select a specific day in the native picker, then verify the new visible date."""
+    root=assert_workout_history_page(root,current)
+    label="Select workout history date: "+workout_history_date_label(current)
+    root=choose(root,label)
+    assert any("DatePicker" in (n.get("class") or "") or "CalendarView" in (n.get("class") or "") or "date_picker" in (n.get("resource-id") or "") for n in root.iter("node")),"Native workout date selector did not open"
+    assert current.month==target.month and current.year==target.year,"Test fixture uses adjacent same-month dates"
+    month=target.strftime("%B").casefold()
+    day=str(target.day);year=str(target.year)
+    matches=[]
+    for n in root.iter("node"):
+        desc=(n.get("content-desc") or "").casefold()
+        if n.get("clickable")!="true" or n.get("enabled")=="false":continue
+        if not (month in desc and re.search(r"\b"+day+r"\b",desc) and re.search(r"\b"+year+r"\b",desc)):continue
+        rect=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",n.get("bounds") or "")
+        if not rect:continue
+        a,b,c,d=map(int,rect.groups())
+        if c-a>30 and d-b>30:matches.append(n)
+    assert len(matches)==1,"Expected unique target date in native calendar: "+target.isoformat()+"; "+str([(n.get("text"),n.get("content-desc"),n.get("class")) for n in root.iter("node") if n.get("clickable")=="true"])
+    tap_node(matches[0]);root=wait_ui()
+    root=native_button(root,"OK")
+    return assert_workout_history_page(root,target)
+
+
 def workout_session(root,name,date=datetime.date(2025,1,23)):
-    root=choose(root,"View history")
-    require(root,"Workout progress")
-    label=f"View session: {name} · {date.strftime('%a')}, {date.day} {date.strftime('%b %Y')}"
+    root=choose(root,"History")
+    root=assert_workout_history_page(root,date)
+    label=f"View session: {name} · {workout_history_date_label(date)}"
     root=scroll_to_control(root,label)
     matches=[n for n in root.iter("node") if n.get("content-desc")==label and n.get("clickable")=="true"]
-    assert len(matches)==1,"Expected one saved session, not duplicate records: "+label
+    assert len(matches)==1,"Expected one saved planner session, not duplicate records: "+label
     return choose(root,label)
 
 
-def workout_demo_flow(root,theme):
-    """Dedicated signed dark/light planner flow with genuine no-network motion."""
+def workout_library(root,theme):
+    """Independent signed offline library/filter/animation shard."""
     root=open_workout_planner(root)
     require(root,"Build your first routine")
+    root=assert_workout_calendar(root)
+    root=scroll_until(root,"READY TO TRAIN",up=True)
     shot("workout-planner-home-"+theme,root)
     try:
         airplane_mode(True)
@@ -820,7 +1208,9 @@ def workout_demo_flow(root,theme):
         for name,exercise_id,gear in WORKOUT_DEMOS:
             root=workout_search(root,name)
             root=choose(root,"Exercise details: "+name)
-            root=assert_animation(root,exercise_id)
+            root=assert_animation(root,exercise_id,pause_resume=exercise_id=="barbell-bench-press",verify_license=exercise_id=="barbell-bench-press")
+            if exercise_id=="barbell-bench-press":
+                root=assert_fullscreen_zoom(root,exercise_id,theme,"library",from_below=True)
             # The selected image is the guide for this particular named asset;
             # instructions and relevant actual equipment metadata coexist.
             require(root,name)
@@ -830,26 +1220,149 @@ def workout_demo_flow(root,theme):
             root=scroll_until(root,"Exercise animation · "+exercise_id,up=True)
             shot("workout-guide-"+exercise_id+"-"+theme,root)
             root=choose(root,"Back")
-        # Remain disconnected for offline routine creation, logging, and readback.
-        root=choose(root,"Back")
-        root=workout_create_routine(root,WORKOUT_QA_PLAN,rower=True,customize=True)
-        shot("workout-planner-builder-"+theme,root)
-        root=choose(root,"Save routine");require(root,WORKOUT_QA_PLAN)
+        return choose(root,"Back")
+    finally:
+        airplane_mode(False)
+
+
+def workout_seed_routines(root,theme,evidence=False):
+    """Create both actual routines through the normal UI, never inject storage."""
+    root=workout_create_routine(root,WORKOUT_QA_PLAN,rower=True,customize=True)
+    if evidence:shot("workout-planner-builder-"+theme,root)
+    root=choose(root,"Save routine");require(root,WORKOUT_QA_PLAN)
+    root=assert_workout_ready(root,WORKOUT_QA_PLAN,(WORKOUT_QA_PLAN,),2,5,5)
+    root=workout_create_routine(root,WORKOUT_QA_SECOND,additional=True)
+    assert not any((n.get("text") or n.get("content-desc"))=="Delete routine" for n in root.iter("node"))
+    root=choose(root,"Save routine")
+    names=(WORKOUT_QA_PLAN,WORKOUT_QA_SECOND)
+    root=assert_workout_ready(root,WORKOUT_QA_SECOND,names,1,3,2)
+    root=assert_workout_home_cards(root,WORKOUT_QA_SECOND,names)
+    if evidence:shot("workout-planner-selected-routine-"+theme,root)
+    root=choose(root,"Select routine: "+WORKOUT_QA_PLAN)
+    root=assert_workout_ready(root,WORKOUT_QA_PLAN,names,2,5,5)
+    root=assert_workout_home_cards(root,WORKOUT_QA_PLAN,names)
+    return root
+
+
+def workout_session_flow(root,theme):
+    """Independent offline routine, set, timer, zoom and calendar/history shard."""
+    root=open_workout_planner(root)
+    require(root,"Build your first routine")
+    try:
+        airplane_mode(True)
+        root=workout_seed_routines(root,theme,evidence=True)
         root=choose(root,"Start workout")
         require(root,"Completed sets: 0 of 5")
+        assert visible_match(root,"Up next · Rowing Machine") is not None,"Upcoming exercise must be near the top"
+        next_label=exact_control(root,"Up next · Rowing Machine")
+        guide=visible_match(root,"Exercise animation · barbell-bench-press")
+        if guide is not None:
+            assert int(re.findall(r"\d+",next_label.get("bounds"))[1])<int(re.findall(r"\d+",guide.get("bounds"))[1]),"Upcoming exercise below the guide"
+        assert_active_actions(root)
+        root,rest_initial,running=assert_workout_timer_row(root)
+        assert rest_initial==0 and not running,"Rest should be idle before the user starts it"
+        # The active routine reuses the same enlarged, accessible guide.
+        root=assert_animation(root,"barbell-bench-press",pause_resume=True)
+        root,bench_start=workout_elapsed(root)
+        root,bench_before_set=advancing_workout_elapsed(root,bench_start)
+        # Modify only this draft's set list. Added/unlogged removal changes the
+        # denominator, and the last remaining set is protected.
+        root=assert_delete_set_adjacent(root,1)
+        root=choose(root,"+ Add set");require(root,"Completed sets: 0 of 6")
+        root=workout_delete_set(root,3,logged=False);require(root,"Completed sets: 0 of 5")
+        root=workout_delete_set(root,2,logged=False);require(root,"Completed sets: 0 of 4")
+        root=scroll_to_control(root,"Log set 1")
+        last=[n for n in root.iter("node") if n.get("content-desc")=="Delete set 1"]
+        assert not any(n.get("enabled")!="false" and n.get("clickable")=="true" for n in last),"Last remaining set can be deleted"
+        root=choose(root,"+ Add set");require(root,"Completed sets: 0 of 5")
+        root,bench_after_set_edits=workout_elapsed(root)
+        assert bench_after_set_edits>=bench_before_set,"Adding/deleting unlogged sets reset the exercise timer"
+        bench_before_set=bench_after_set_edits
         root=workout_record_set(root,[("Weight (kg)","45"),("Reps","10")])
         require(root,"Completed sets: 1 of 5")
+        root,bench_after_set=workout_elapsed(root)
+        assert bench_after_set>=bench_before_set,"Logging a set reset its exercise elapsed time"
         root=scroll_until(root,"45 kg · 10 reps")
         shot("workout-planner-active-"+theme,root)
-        # The actual timer is started by the saved set, not routine selection.
-        root=choose(root,"Pause")
-        root=choose(root,"Resume")
-        root=choose(root,"+15s")
-        root=choose(root,"Skip rest")
+        root=assert_no_lower_rest_panel(root)
+        # Logging no longer starts a preset countdown. Rest is an independently
+        # user-toggled stopwatch, while elapsed always advances for this move.
+        root,rest_zero,running,_=workout_rest(root)
+        assert rest_zero==0 and not running,"Logging a set unexpectedly started rest"
+        root,bench_rest_start=toggle_workout_rest(root,start=True)
+        root,bench_at_rest_start=workout_elapsed(root)
+        root,bench_while_rest=advancing_workout_elapsed(root,bench_at_rest_start)
+        root,bench_rest_running,running,_=workout_rest(root)
+        assert running and bench_rest_running>bench_rest_start,"Rest stopwatch did not advance while running"
+        # A user inspecting and zooming the guide mid-session must not lose
+        # logged work or pause either active stopwatch.
+        root,elapsed_before_zoom=workout_elapsed(root)
+        root,rest_before_zoom,running,_=workout_rest(root)
+        assert running
+        root=assert_fullscreen_zoom(root,"barbell-bench-press",theme,"active")
+        root,elapsed_after_zoom=workout_elapsed(root)
+        root,rest_after_zoom,running,_=workout_rest(root)
+        assert running and rest_after_zoom>rest_before_zoom and elapsed_after_zoom>elapsed_before_zoom,"Full-screen guide interrupted the actual exercise/rest clocks"
+        require(root,"Completed sets: 1 of 5")
+        root=assert_logged_workout_set(root,1,"45 kg · 10 reps")
+        root,bench_rest_stopped=toggle_workout_rest(root,start=False)
+        root,bench_at_rest_stop=workout_elapsed(root)
+        root,bench_after_rest_stop=advancing_workout_elapsed(root,bench_at_rest_stop)
+        root,bench_rest_frozen,running,_=workout_rest(root)
+        assert not running and bench_rest_frozen==bench_rest_stopped,"Stopped rest stopwatch kept advancing"
+        assert bench_after_rest_stop>bench_at_rest_stop
+        # Deliberately leave rest running when switching exercises; navigation
+        # auto-stops and banks that exercise's rest independently of elapsed.
+        root,_=toggle_workout_rest(root,start=True)
+        root,bench_before_switch=workout_elapsed(root)
+        assert bench_before_switch>=bench_after_rest_stop
+        if bench_before_switch<10:
+            root,bench_before_switch=advancing_workout_elapsed(root,bench_before_switch,delay=10-bench_before_switch+0.3)
+        root,bench_rest_before_switch,running,_=workout_rest(root)
+        assert running
+        switch_started=time.monotonic()
         root=choose(root,"Next exercise")
         require(root,"Rowing Machine")
+        root,rower_start=workout_elapsed(root)
+        to_rower=time.monotonic()-switch_started
+        assert rower_start<=math.ceil(to_rower)+2 and rower_start<bench_before_switch,"Next exercise inherited the previous elapsed timer"
+        root,rower_rest_start,running,_=workout_rest(root)
+        assert rower_rest_start==0 and not running,"Next exercise inherited the previous rest stopwatch"
         root=workout_record_set(root,[("Distance (km)","0.5"),("Duration (s)","90")])
         require(root,"Completed sets: 2 of 5")
+        root,rower_after_set=workout_elapsed(root)
+        assert rower_after_set>=rower_start,"Logging cardio reset its exercise elapsed timer"
+        root,rower_rest_after_set,running,_=workout_rest(root)
+        assert rower_rest_after_set==0 and not running,"Logging cardio unexpectedly started rest"
+        root=scroll_until(root,"0.5 km · 90 s")
+        root,_=toggle_workout_rest(root,start=True)
+        # Returning to the first exercise resumes its banked time, excluding
+        # wall-clock time spent on the rower. Transition latency is accounted
+        # for explicitly, so slow ADB calls do not look like timer leakage.
+        root,rower_before_previous=workout_elapsed(root)
+        if rower_before_previous-rower_start<5:
+            root,rower_before_previous=advancing_workout_elapsed(root,rower_before_previous,delay=5-(rower_before_previous-rower_start)+0.3)
+        root,rower_rest_before_previous,running,_=workout_rest(root)
+        assert running
+        if rower_rest_before_previous==0:
+            root,rower_before_previous=advancing_workout_elapsed(root,rower_before_previous)
+            root,rower_rest_before_previous,running,_=workout_rest(root)
+        assert running and rower_rest_before_previous>0
+        switch_started=time.monotonic()
+        root=choose(root,"Previous exercise")
+        require(root,"Barbell Bench Press")
+        root,bench_resumed=workout_elapsed(root)
+        to_bench=time.monotonic()-switch_started
+        assert bench_before_switch<=bench_resumed<=bench_before_switch+math.ceil(to_rower+to_bench)+4,"Exercise timer reset or counted time spent on another exercise"
+        root,bench_rest_return,running,_=workout_rest(root)
+        assert not running and bench_rest_before_switch<=bench_rest_return<=bench_rest_before_switch+math.ceil(to_rower)+3,"Switching did not auto-stop or correctly retain bench rest"
+        shot("workout-planner-exercise-timer-"+theme,root)
+        root=choose(root,"Next exercise")
+        require(root,"Rowing Machine")
+        root,rower_resumed=workout_elapsed(root)
+        assert rower_resumed>=rower_before_previous,"Returning to the rower reset its timer"
+        root,rower_rest_return,running,_=workout_rest(root)
+        assert not running and rower_rest_return>=rower_rest_before_previous,"Switching did not retain rower rest as stopped"
         root=scroll_until(root,"0.5 km · 90 s")
         # Only two sets of the five planned are saved; unlogged sets are not
         # fabricated into history or in the ordinary daily duration record.
@@ -862,23 +1375,66 @@ def workout_demo_flow(root,theme):
         assert not any((n.get("text") or "").startswith("Set 2 ·") for n in root.iter("node"))
         shot("workout-planner-session-"+theme,root)
         root=choose(root,"Done")
-        root=workout_session(root,WORKOUT_QA_PLAN,date=datetime.date(2025,1,23))
+        root=assert_workout_calendar(root,recorded="57.5",source="Local sessions")
+        today=datetime.date(2025,1,23);missing=datetime.date(2025,1,19);sample=datetime.date(2025,1,22)
+        root=workout_session(root,WORKOUT_QA_PLAN,date=today)
         require(root,"COMPLETED WORKOUT")
         root=choose(root,"Back")
-        root=scroll_until(root,"Exercise progress")
-        require(root,"Exercise progress")
-        root=scroll_until(root,"23 Jan · 1 sets · 45 kg · 10 reps")
-        require(root,"23 Jan · 1 sets · 45 kg · 10 reps")
-        root=scroll_until(root,"23 Jan · 1 sets · 0.5 km · 90 s")
+        root=assert_workout_history_page(root,today)
+        root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
+        require(root,"Set 1 · 45 kg · 10 reps")
+        root=scroll_until(root,"Set 1 · 0.5 km · 90 s")
+        require(root,"Set 1 · 0.5 km · 90 s")
+        # A date with no records must not display today's planner sets.
+        root=workout_history_date(root,today,missing)
+        require(root,"No workouts recorded on this date.")
+        assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) or "45 kg · 10 reps" in (n.get("text") or "") for n in root.iter("node"))
+        shot("workout-planner-history-empty-date-"+theme,root)
+        # A different recorded day presents its own actual shared sample total,
+        # not fabricated exercise names / planner sets from today's session.
+        root=workout_history_date(root,missing,sample)
+        require(root,"Sample workout activity");require(root,"30 min")
+        assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
+        root=workout_history_date(root,sample,today)
+        root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
+        require(root,"Set 1 · 45 kg · 10 reps")
+        root=scroll_until(root,"Set 1 · 0.5 km · 90 s")
+        require(root,"Set 1 · 0.5 km · 90 s")
         shot("workout-planner-history-"+theme,root)
         root=choose(root,"Back")
-        # Daily Workout continues to use the existing local log store.
+        # Workout Stats continues to use the existing local log store.
         root=choose(root,"Back")
+        root=choose(root,"Home")
+        root=choose(choose(root,"Quick add"),"Workout Stats")
         root=scroll_until(root,WORKOUT_QA_PLAN+", 12.50 min")
         assert sum((n.get("content-desc") or "").startswith(WORKOUT_QA_PLAN+", 12.50 min,") for n in root.iter("node"))==1
         root=choose(root,WORKOUT_QA_PLAN+", 12.50 min")
         require(root,"COMPLETED WORKOUT")
         root=choose(root,"Done")
+        return root
+    finally:
+        airplane_mode(False)
+
+
+def workout_persistence_flow(root,theme,reuse_fixture=False):
+    """Independent durable draft/history and safe deletion shard."""
+    root=open_workout_planner(root)
+    try:
+        airplane_mode(True)
+        if not reuse_fixture:
+            require(root,"Build your first routine")
+            root=workout_seed_routines(root,theme)
+            root=choose(root,"Start workout")
+            root=workout_record_set(root,[("Weight (kg)","45"),("Reps","10")])
+            require(root,"Completed sets: 1 of 5")
+            root=choose(root,"Next exercise")
+            root=workout_record_set(root,[("Distance (km)","0.5"),("Duration (s)","90")])
+            require(root,"Completed sets: 2 of 5")
+            root=workout_finish(root,"12.5")
+            require(root,"COMPLETED WORKOUT")
+            root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
+            root=scroll_until(root,"Set 1 · 0.5 km · 90 s")
+            root=choose(root,"Done")
         # Restart after saving: no process-local fake can satisfy this.
         shell("am force-stop "+PACKAGE)
         root=open_workout_planner(start())
@@ -889,18 +1445,66 @@ def workout_demo_flow(root,theme):
         shot("workout-planner-previous-"+theme,root)
         root=workout_record_set(root,[("Weight (kg)","47.5"),("Reps","8")])
         require(root,"Completed sets: 1 of 5")
+        root=choose(root,"+ Add set");require(root,"Completed sets: 1 of 6")
+        root=workout_record_set(root,[("Weight (kg)","50"),("Reps","6")],number=2)
+        require(root,"Completed sets: 2 of 6")
+        root=assert_delete_set_adjacent(root,1,logged=True)
+        # Cancelling a destructive recorded-set dialog preserves both entries.
+        root=workout_delete_set(root,1,logged=True,confirm=False)
+        require(root,"Completed sets: 2 of 6")
+        root=assert_logged_workout_set(root,1,"47.5 kg · 8 reps")
+        root=assert_logged_workout_set(root,2,"50 kg · 6 reps")
+        root=workout_delete_set(root,1,logged=True)
+        require(root,"Completed sets: 1 of 5")
+        # The old Set 2 is now the actual Set 1; the removed recorded entry
+        # cannot leak into the subsequent completed history.
+        root=assert_logged_workout_set(root,1,"50 kg · 6 reps")
+        assert not any((n.get("text") or "")=="47.5 kg · 8 reps" for n in root.iter("node"))
+        root=scroll_to_control(root,"Log set 2")
+        shot("workout-planner-reindexed-sets-"+theme,root)
+        root,bench_before_restart=workout_elapsed(root)
+        root,_=toggle_workout_rest(root,start=True)
+        root,bench_before_restart=advancing_workout_elapsed(root,bench_before_restart)
+        root,bench_rest_before_restart=toggle_workout_rest(root,start=False)
+        root=choose(root,"Next exercise")
+        require(root,"Rowing Machine")
+        root,rower_before_restart=workout_elapsed(root)
+        root,_=toggle_workout_rest(root,start=True)
+        root,rower_before_restart=advancing_workout_elapsed(root,rower_before_restart)
+        root,rower_rest_before_restart,running,_=workout_rest(root)
+        assert running
         shell("am force-stop "+PACKAGE)
         root=open_workout_planner(start())
         require(root,"WORKOUT IN PROGRESS");require(root,"1 / 5 sets logged")
         root=choose(root,"Resume workout")
-        root=scroll_until(root,"47.5 kg · 8 reps")
+        require(root,"Rowing Machine")
+        root,rower_after_restart=workout_elapsed(root)
+        assert rower_after_restart>=rower_before_restart,"Process restart lost the active exercise timer"
+        root,rower_rest_after_restart,running,_=workout_rest(root)
+        assert running and rower_rest_after_restart>=rower_rest_before_restart,"Process restart lost the running rest stopwatch"
+        root=choose(root,"Previous exercise")
+        require(root,"Barbell Bench Press")
+        root,bench_after_restart=workout_elapsed(root)
+        assert bench_after_restart>=bench_before_restart,"Process restart lost the banked exercise timer"
+        root,bench_rest_after_restart,running,_=workout_rest(root)
+        assert not running and bench_rest_after_restart==bench_rest_before_restart,"Process restart lost the stopped rest stopwatch"
+        root=assert_logged_workout_set(root,1,"50 kg · 6 reps")
         require(root,"Previous: 45 kg · 10 reps")
         shot("workout-planner-resumed-"+theme,root)
         root=choose(root,"Discard workout");root=native_button(root,"Discard")
+        root=workout_delete_routine(root,WORKOUT_QA_PLAN,WORKOUT_QA_SECOND)
+        shot("workout-planner-after-routine-delete-"+theme,root)
         root=workout_session(root,WORKOUT_QA_PLAN,date=datetime.date(2025,1,23))
         require(root,"COMPLETED WORKOUT")
         root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
-        assert not any("47.5 kg" in (n.get("text") or "") for n in root.iter("node"))
+        assert not any("47.5 kg" in (n.get("text") or "") or "50 kg" in (n.get("text") or "") for n in root.iter("node"))
+        root=choose(root,"Home")
+        root=choose(choose(root,"Quick add"),"Workout Stats")
+        root=scroll_until(root,WORKOUT_QA_PLAN+", 12.50 min")
+        assert sum((n.get("content-desc") or "").startswith(WORKOUT_QA_PLAN+", 12.50 min,") for n in root.iter("node"))==1,"Deleting the routine changed the completed daily duration record"
+        root=choose(root,WORKOUT_QA_PLAN+", 12.50 min")
+        require(root,"COMPLETED WORKOUT")
+        root=scroll_until(root,"Set 1 · 45 kg · 10 reps")
         root=choose(root,"Home")
         return root
     finally:
@@ -913,10 +1517,12 @@ def workout_isolation(root,theme):
     root=open_workout_planner(root)
     require(root,"Build your first routine")
     assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
-    root=choose(root,"View history")
-    require(root,"No completed planner sessions")
+    root=choose(root,"History")
+    require(root,"No workouts recorded on this date.")
     shot("workout-planner-real-empty-"+theme,root)
     root=choose(root,"Back");root=choose(root,"Back")
+    root=choose(root,"Home")
+    root=choose(choose(root,"Quick add"),"Workout Stats")
     root=scroll_until(root,"No manual workout saved for this day")
     assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
     if theme=="dark":
@@ -933,19 +1539,21 @@ def workout_isolation(root,theme):
         root=choose(root,"Home")
         root=enter_demo(root)
         root=open_workout_planner(root)
-        # Demo.switch deliberately reseeds its preview namespace on each
-        # newly entered demo; the freshly generated real plan must not leak.
+        # Demo.switch deliberately reseeds its preview namespace on each newly
+        # entered demo; existing demo-local activity remains date-correct,
+        # but the freshly generated real plan must not leak.
         require(root,"Build your first routine")
         assert not any(WORKOUT_QA_REAL in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
-        root=choose(root,"View history")
-        require(root,"No completed planner sessions")
+        root=choose(root,"History")
+        root=assert_workout_history_page(root,datetime.date(2025,1,23))
+        require(root,"Strength training");require(root,"45 min")
         assert not any(WORKOUT_QA_REAL in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
         shot("workout-planner-demo-isolated-dark",root)
         root=choose(root,"Exit demo")
         shell("am force-stop "+PACKAGE)
         root=open_workout_planner(start())
         require(root,WORKOUT_QA_REAL)
-        root=choose(root,"View history")
+        root=choose(root,"History")
         require(root,WORKOUT_QA_REAL)
         assert not any(WORKOUT_QA_PLAN in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
         shot("workout-planner-real-after-demo-dark",root)
@@ -962,17 +1570,20 @@ def wait_body_model(root):
             "you can still select regions"
         )), "3D fallback displayed instead of interactive body model"
         if "preparing offline body model" not in labels:
-            n=require(root,"Interactive body model. Rotate by dragging")
+            n=require(root,"Interactive body model. Rotate by dragging horizontally.")
             bounds=list(map(int,re.findall(r"\d+",n.get("bounds",""))))
             assert len(bounds)==4 and bounds[2]-bounds[0]>120 and bounds[3]-bounds[1]>120, "Invalid body model bounds"
             return root,bounds
         root=wait_ui()
     raise AssertionError("Offline body model did not finish loading")
 
-BODY_AREAS=("Head","Neck","Shoulders","Chest","Waist","Hip","Back","Upper arm","Forearm","Wrist","Hand","Thigh","Calf","Foot")
+BODY_AREAS=("Neck","Shoulders","Chest","Waist","Hip","Back","Upper arm","Forearm","Wrist","Hand","Thigh","Calf","Foot")
+REFERENCE_DIMENSIONS={"Neck":"37.1","Shoulders":"111.3","Chest":"95.5","Waist":"81.7","Hip":"92.7","Back":"42.8","Upper arm":"31.7","Forearm":"28.8","Wrist":"17.1","Hand":"19.4","Thigh":"54.7","Calf":"35.8","Foot":"27.1"}
+REFERENCE_ONLY_DIMENSIONS={"Shoulders":("Shoulder circumference","Reference estimate"),"Back":("Back width (interscye)","Reference width"),"Forearm":("Forearm circumference (flexed)","Reference · flexed"),"Hand":("Hand length","Reference length"),"Foot":("Foot length","Reference length")}
 TAPE_AREAS={"Neck","Chest","Waist","Hip","Upper arm","Wrist","Thigh","Calf"}
 
 def select_body_area(root,area):
+    root=scroll_until(root,"Body View",up=True,attempts=12)
     root=scroll_to_control(root,"Select areas")
     root=choose(root,"Select areas")
     root=choose(root,area)
@@ -986,20 +1597,19 @@ def assert_body_callouts(root,selected=None,reference=False):
     overview=[n for n in nodes if " reference label" in (n.get("content-desc") or "")]
     selected_nodes=[n for n in nodes if "selected measurement" in (n.get("content-desc") or "")]
     if reference and selected is None:
-        assert len(overview)==14, "Reference full-body must expose all 14 callouts: "+str([n.get("content-desc") for n in overview])
+        assert len(overview)==13, "Reference full-body must expose all 13 approved callouts: "+str([n.get("content-desc") for n in overview])
         assert not selected_nodes,"Unselected reference overview contains selected card"
         names=set();boxes=[]
         for n in overview:
             label=n.get("content-desc");name=label.split(" reference label")[0];names.add(name)
-            if name in TAPE_AREAS:
-                assert re.search(r" · [0-9]+\.[0-9] cm$",label),label
-            else:assert label==name+" reference label",label
+            assert name in REFERENCE_DIMENSIONS and label==name+" reference label · "+REFERENCE_DIMENSIONS[name]+" cm",label
             box=tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
             assert len(box)==4 and box[2]>box[0] and box[3]>box[1],label
             for other,ob in boxes:
                 assert min(box[2],ob[2])<=max(box[0],ob[0]) or min(box[3],ob[3])<=max(box[1],ob[1]),f"Overlapping Reference callouts: {name} and {other}"
             boxes.append((name,box))
         assert names==set(BODY_AREAS),names
+        assert not any(n.get("content-desc","").startswith("Head reference label") for n in nodes), "Retired Head reference label remains"
         require(root,"Waist reference label · 81.7 cm")
     else:
         assert not overview,"Unselected reference labels leaked into current/previous or close-up"
@@ -1063,7 +1673,7 @@ def installed_version():
 
 DEMO_DATE=datetime.date(2025,1,23)
 DEMO_SCALE_DATE=datetime.date(2025,12,25)
-SECTIONS=("measure","body","quick","habits","analytics","profile","sync","home","workout")
+SECTIONS=("measure","body","quick","habits","analytics","profile","sync","home","workout-library","workout-session","workout-persistence")
 
 def tour(root,theme,section="full"):
     def capture(name,expected):
@@ -1111,11 +1721,29 @@ def tour(root,theme,section="full"):
         assert controls[0][2]<=controls[1][0] and controls[1][2]<=controls[2][0], "Incorrect Measure action order or overlap"
         shot("measure-actions-"+theme,root)
         root=scroll_until(root,"Weight, 89.6 kg")
-        metric_bounds=[]
-        for value in ("Weight, 89.6 kg","BMI, 27.8","BFR, 27.1 %"):
-            n=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith(value))
-            metric_bounds.append(tuple(map(int,re.findall(r"\d+",n.get("bounds")))))
-        assert len({b[1] for b in metric_bounds})==1 and metric_bounds[0][2]<=metric_bounds[1][0] and metric_bounds[1][2]<=metric_bounds[2][0], "Measure metrics must use three columns"
+        # Uniform metric cards must be compared fully on-screen; clipping by
+        # the ScrollView could otherwise make unequal cards look equal.
+        metric_prefixes=("Weight, 89.6 kg","BMI, 27.8","BFR, 27.1 %")
+        for _ in range(4):
+            metric_bounds=[]
+            for value in metric_prefixes:
+                n=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith(value))
+                metric_bounds.append(tuple(map(int,re.findall(r"\d+",n.get("bounds")))))
+            scroll=next((n for n in root.iter("node") if n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true"),None)
+            assert scroll is not None,"Measure metric grid missing its ScrollView"
+            sx1,sy1,sx2,sy2=map(int,re.findall(r"\d+",scroll.get("bounds")))
+            if min(b[1] for b in metric_bounds)>sy1+2 and max(b[3] for b in metric_bounds)<sy2-2:break
+            x=(sx1+sx2)//2;offset=min(220,(sy2-sy1)//3)
+            if max(b[3] for b in metric_bounds)>=sy2-2:
+                y=sy1+int((sy2-sy1)*.75);end=y-offset
+            else:
+                y=sy1+int((sy2-sy1)*.25);end=y+offset
+            shell(f"input swipe {x} {y} {x} {end} 300");root=wait_ui()
+        else:raise AssertionError("First Measure metric row could not be fully revealed")
+        assert max(b[1] for b in metric_bounds)-min(b[1] for b in metric_bounds)<=2 and metric_bounds[0][2]<=metric_bounds[1][0] and metric_bounds[1][2]<=metric_bounds[2][0], "Measure metrics must use three aligned columns"
+        assert max(b[3] for b in metric_bounds)-min(b[3] for b in metric_bounds)<=2, "Measure metric cards in the row have unequal heights"
+        widths=[b[2]-b[0] for b in metric_bounds]
+        assert min(widths)>30 and max(widths)-min(widths)<=2, "Measure metric cards have unequal widths"
         # Numeric values and units are laid out by a single styled text view.
         for value_text in ("89.6 kg","27.1 %"):
             assert any((n.get("text") or "")==value_text for n in root.iter("node")), "Measurement and unit must appear together: "+value_text
@@ -1141,25 +1769,35 @@ def tour(root,theme,section="full"):
             assert not any((n.get("text") or "")=="Measurement status" for n in root.iter("node")), "Old status card remains"
         capture("measure-body-composition","Lean Body Mass, 65.3 kg")
         root=assert_card_target(root,"Lean Body Mass")
-        # The card itself still opens Trends. The independent info action
-        # instead stays on Measure and scrolls to the selected bottom panel.
+        # Both the metric card and its info action stay on Measure and scroll
+        # to the selected metric's information panel.
         if theme=="dark":
             root=scroll_to_control(root,"Information about BMI",up=True)
             go("Information about BMI")
-            root=scroll_until(root,"Body composition information")
+            root=scroll_until(root,"Body composition information · BMI")
             require(root,"Overweight range")
             root=scroll_until(root,"BMI 22 comparison")
             require(root,"Class III")
-            root=scroll_until(root,"CDC adult BMI screening:")
+            root=scroll_until(root,"Reference source: CDC adult BMI screening")
+            exact_control(root,"Reference source: CDC adult BMI screening",require_clickable=True)
+            assert not any("https://" in (n.get("text") or "") for n in root.iter("node")),"Raw BMI reference URL still visible"
             assert any(n.get("content-desc")=="Measure" and n.get("selected")=="true" for n in root.iter("node")), "Info action left Measure"
             root=scroll_to_control(root,"Information about BFR",up=True)
             go("Information about BFR")
-            root=scroll_until(root,"Body composition information")
+            root=scroll_until(root,"Body composition information · BFR")
             require(root,"No validated personal range")
             root=scroll_until(root,"No established personal range")
-            root=scroll_until(root,"NIH bioimpedance consensus:")
+            root=scroll_until(root,"Reference source: NIH bioimpedance consensus")
+            exact_control(root,"Reference source: NIH bioimpedance consensus",require_clickable=True)
+            assert not any("https://" in (n.get("text") or "") for n in root.iter("node")),"Raw BFR reference URL still visible"
             assert any(n.get("content-desc")=="Measure" and n.get("selected")=="true" for n in root.iter("node")), "Info action left Measure"
         root=scroll_until(root,"Visceral Fat Index, 11",up=True)
+        go("Visceral Fat Index")
+        root=scroll_until(root,"Body composition information · Visceral Fat Index")
+        assert any(n.get("content-desc")=="Measure" and n.get("selected")=="true" for n in root.iter("node")), "Metric card left Measure"
+        root=scroll_until(root,"Trends & History",up=True,attempts=12)
+        go("Trends & History")
+        go("Weight · 7 days · Select metric or source")
         go("Visceral Fat Index")
         capture("measure-visceral-trend","Visceral Fat Index · 7 days")
         go("Measure")
@@ -1197,7 +1835,10 @@ def tour(root,theme,section="full"):
         assert set(expected_cards)==seen,"Missing body metric cards: "+str(set(expected_cards)-seen)
         capture("measure-body-metrics","Lean Body Mass")
         root=assert_card_target(root,"Lean Body Mass")
-        root=scroll_until(root,"BMI, 27.6",up=True);go("BMI")
+        root=scroll_until(root,"BMI, 27.6",up=True)
+        require(root,"BMI, 27.6")
+        root=scroll_until(root,"Weight · 7 days · Select metric or source",up=True,attempts=14)
+        go("Weight · 7 days · Select metric or source");go("BMI")
         root=scroll_until(root,"BMI · 7 days",up=True);require(root,"Range change ·");require(root,"Range change")
         go("Measure")
         go("Start measurement")
@@ -1239,6 +1880,18 @@ def tour(root,theme,section="full"):
         assert_body_callouts(root)
         go("Reset")
         root=scroll_until(root,"Body View",up=True);root,bounds=wait_body_model(root)
+        # A one-finger vertical gesture started on the actual model must move
+        # the parent page, not accidentally focus a region or trap scrolling.
+        x1,y1,x2,y2=bounds;cx=(x1+x2)//2
+        start_y=y1+int((y2-y1)*.72);end_y=y1+int((y2-y1)*.28)
+        shell(f"input swipe {cx} {start_y} {cx} {end_y} 500")
+        root=wait_ui()
+        moved=visible_match(root,"Interactive body model. Rotate by dragging horizontally.")
+        if moved is not None:
+            after_bounds=tuple(map(int,re.findall(r"\d+",moved.get("bounds"))))
+            assert after_bounds[1]<y1-5 or after_bounds[3]<y2-5, "Vertical drag on model did not scroll the page"
+        assert_body_callouts(root)
+        root=scroll_until(root,"Body View",up=True);root,bounds=wait_body_model(root)
         x1,y1,x2,y2=bounds
         # The larger model can extend a little past the viewport. The GL
         # projection uses its actual layout height, not a clipped XML bound.
@@ -1267,7 +1920,7 @@ def tour(root,theme,section="full"):
         if theme=="light":
             root=scroll_to_control(root,"History");go("History");capture("body-tape-history","Waist · Tape history");require(root,"86.0");require(root,"88.0");back()
         root=scroll_to_control(root,"Clear selection");go("Clear selection")
-        root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root);require(root,"Rotate by dragging")
+        root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root);require(root,"Rotate by dragging horizontally.")
         assert not any("selected measurement" in (n.get("content-desc") or "") for n in root.iter("node")),"Cleared callout remains visible"
         capture("body-metrics","Interactive body model")
         assert_body_callouts(root)
@@ -1313,6 +1966,15 @@ def tour(root,theme,section="full"):
         assert previous is not None,"Seeded actual sample tape history missing Previous inputs"
         go("Previous inputs");root,_=wait_body_model(root)
         assert_body_callouts(root)
+        # Reference-only survey dimensions must not invent saved tape values
+        # or masquerade as personal input in Current or Previous.
+        root=select_body_area(root,"Forearm")
+        require(root,"Forearm selected measurement · — · No tape input")
+        root=scroll_until(root,"No corresponding tape input");require(root,"No corresponding tape input")
+        root=scroll_until(root,"Your inputs",up=True,attempts=12);go("Your inputs");root,_=wait_body_model(scroll_until(root,"Body View",up=True))
+        require(root,"Forearm selected measurement · — · No tape input")
+        root=scroll_until(root,"No corresponding tape input");require(root,"No corresponding tape input")
+        root=scroll_until(root,"Previous inputs",up=True);go("Previous inputs");root,_=wait_body_model(root)
         root=select_body_area(root,"Waist");require(root,"86.0 cm" if theme=="dark" else "88.0 cm")
         assert_body_callouts(root,"Waist")
         go("Reference form");time.sleep(1);root,_=wait_body_model(wait_ui());capture("reference","Waist selected measurement · 81.7 cm · Reference estimate")
@@ -1320,6 +1982,18 @@ def tour(root,theme,section="full"):
         root=scroll_to_control(root,"Reset");go("Reset")
         root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
         assert_body_callouts(root,reference=True);capture("body-reference-labels-front","Waist reference label · 81.7 cm")
+        # Each new survey-only dimension has independently checked expected
+        # demo values, correct measurement kind and selected-only callout.
+        for region,(meaning,tag) in REFERENCE_ONLY_DIMENSIONS.items():
+            root=select_body_area(root,region)
+            assert_body_callouts(root,region,reference=True)
+            require(root,region+" selected measurement · "+REFERENCE_DIMENSIONS[region]+" cm · "+tag)
+            root=scroll_until(root,meaning+" · Reference estimate");require(root,meaning+" · Reference estimate")
+            assert not any(n.get("content-desc")=="Edit tape value" for n in root.iter("node")), "Reference value offered as editable tape"
+        root=scroll_until(root,"Body View",up=True,attempts=12)
+        root=scroll_to_control(root,"Reset");go("Reset")
+        root=scroll_until(root,"Body View",up=True);root,_=wait_body_model(root)
+        assert_body_callouts(root,reference=True)
         # The Reference overview also contains a text label named Back;
         # choose the orientation control by its exact accessibility label.
         for _ in range(8):
@@ -1333,6 +2007,7 @@ def tour(root,theme,section="full"):
         assert_body_callouts(root,reference=True);capture("body-reference-labels-back","Waist reference label · 81.7 cm")
         root=scroll_to_control(root,"Front");go("Front")
         root=scroll_to_control(root,"Select areas");go("Select areas");capture("regions","Select areas")
+        assert not any(n.get("text")=="Head" or n.get("content-desc")=="Head" for n in root.iter("node")), "Retired Head area remains selectable"
         require(root,"Model options");require(root,"Import body model")
         go("Waist");root=scroll_until(root,"Body View",up=True);capture("selected","Waist selected measurement · 81.7 cm · Reference estimate")
         assert_body_callouts(root,"Waist",reference=True)
@@ -1417,7 +2092,7 @@ def tour(root,theme,section="full"):
         go("Home")
         go("Quick add");go("Goals & Plan");root=scroll_until(root,"Weight target");require(root,"Weight target")
         go("Home")
-        for title,slug in [("Meal","meal"),("Water","water"),("Workout","workout"),("Sleep","sleep-entry")]:
+        for title,slug in [("Meal","meal"),("Water","water"),("Workout Stats","workout"),("Sleep","sleep-entry")]:
             go("Quick add");go(title)
             if title=="Meal":
                 capture("meal-import","Energy")
@@ -1517,10 +2192,17 @@ def tour(root,theme,section="full"):
                 root=scroll_until(root,first+"500 mL");require(root,first+"500 mL")
                 root=scroll_until(root,"Log custom water amount",up=True)
                 go("Log custom water amount");capture("water-entry","Water amount");require(root,"Water unit");require(root,"Save entry");go("Cancel");back()
-            elif title=="Workout":
+            elif title=="Workout Stats":
                 capture("workout","Today's Workout")
                 require(root,"No target")
+                assert not any(n.get("content-desc")=="Workout planner" for n in root.iter("node")), "Workout Stats must not use the removed intermediate planner action"
                 goal_node=require(root,"Workout duration · 45 min")
+                goal_box=tuple(map(int,re.findall(r"\d+",goal_node.get("bounds"))))
+                def within_goal(n):
+                    x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds")))
+                    return goal_box[0]<=x1<x2<=goal_box[2] and goal_box[1]<=y1<y2<=goal_box[3]
+                assert any(n.get("text")=="45" and within_goal(n) for n in root.iter("node")), "Workout duration number missing from its ring"
+                assert any(n.get("text")=="min" and within_goal(n) for n in root.iter("node")), "Workout duration unit must be separately visible in its ring"
                 weekly_node=require(root,"Weekly recorded minutes.")
                 gb=tuple(map(int,re.findall(r"\d+",goal_node.get("bounds"))))
                 wb=tuple(map(int,re.findall(r"\d+",weekly_node.get("bounds"))))
@@ -1538,6 +2220,8 @@ def tour(root,theme,section="full"):
                 if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
                 root=wait_ui();go("Save goal")
                 capture("workout-goal","Workout duration · 45 min · Goal 60 min · 75 percent of goal")
+                assert any(n.get("text")=="60 min goal" for n in root.iter("node")), "Workout Stats must visibly show actual goal duration"
+                assert not any(n.get("text")=="75% of goal" for n in root.iter("node")), "Old visible percentage target remains"
                 go("Previous workout day")
                 capture("workout-past","Workout duration · 30 min · Goal 60 min · 50 percent of goal")
                 go("Next workout day");require(root,"Workout duration · 45 min")
@@ -1906,7 +2590,7 @@ def tour(root,theme,section="full"):
         if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
         root=wait_ui();go("Save")
         root=scroll_until(root,"Workout target, 42 min");capture("goals-workout-target","Workout target, 42 min")
-        go("Quick add");go("Workout");capture("goals-workout-shared","Goal 42 min")
+        go("Quick add");go("Workout Stats");capture("goals-workout-shared","Goal 42 min")
         go("Profile")
     if contains_section("profile"):
         go("Profile")
@@ -2179,8 +2863,12 @@ def tour(root,theme,section="full"):
         go("30D");assert any(n.get("text")=="30D" and n.get("selected")=="true" for n in root.iter("node"))
         back();root=scroll_until(root,"Next day",up=True);go("Next day")
         require(root,f"{DEMO_DATE.strftime('%a')}, {DEMO_DATE.day} {DEMO_DATE.strftime('%b %Y')}")
-    if contains_section("workout"):
-        root=workout_demo_flow(root,theme)
+    if contains_section("workout-library"):
+        root=workout_library(root,theme)
+    if contains_section("workout-session"):
+        root=workout_session_flow(root,theme)
+    if contains_section("workout-persistence"):
+        root=workout_persistence_flow(root,theme,reuse_fixture=section=="full")
     return root
 
 def candidate_input():
@@ -2318,7 +3006,7 @@ def theme_suite(apk,version,theme,section):
     else:
         require(root,"Daily habit consistency")
     root=tour(root,theme,section)
-    if section=="workout":
+    if section=="workout-persistence":
         root=workout_isolation(root,theme)
     if section in ("full","home"):
         if theme=="dark":
@@ -2375,7 +3063,7 @@ def upgrade_history_suite(apk,version):
     print("Signed upgrade preserved original water and scale history",flush=True)
 
     root=enter_demo(root)
-    root=choose(choose(root,"Quick add"),"Workout")
+    root=choose(choose(root,"Quick add"),"Workout Stats")
     root=scroll_until(root,"Session details")
     assert not any("Legacy QA Workout" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node"))
     shot("workout-legacy-demo-isolated",root)
@@ -2423,10 +3111,13 @@ SCREENSHOT_GROUPS={
              "nutrition-protein-goal","nutrition-monthly","nutrition-monthly-day",
              "nutrition-daily-nutrients","nutrition-meal-detail","nutrition-meal-detail-reference"),
     "home": ("home","profile","sleep","sleep-goal-editor","sleep-monthly","sleep-history","sleep-log-entry","timeline","timeline-all-records","timeline-day-summary","timeline-metric-dropdown","timeline-previous-day-summary"),
-    "workout": ("workout-planner-home","workout-planner-library",
+    "workout-library": ("workout-planner-home","workout-planner-library",
                 *("workout-guide-"+item[1] for item in WORKOUT_DEMOS),
+                "workout-guide-fullscreen-library"),
+    "workout-session": ("workout-guide-fullscreen-active",
                 "workout-planner-builder","workout-planner-active","workout-planner-session",
-                "workout-planner-history","workout-planner-previous","workout-planner-resumed"),
+                "workout-planner-history","workout-planner-history-empty-date","workout-planner-selected-routine","workout-planner-exercise-timer"),
+    "workout-persistence": ("workout-planner-after-routine-delete","workout-planner-reindexed-sets","workout-planner-previous","workout-planner-resumed"),
 }
 UPGRADE_SCREENSHOTS={"baseline-49-home-empty-dark","baseline-49-water-before-upgrade",
  "baseline-49-history-before-upgrade","baseline-49-workout-before-upgrade","workout-legacy-after-upgrade","workout-legacy-demo-isolated","workout-legacy-after-demo","personal-before","history-real-before-demo",
@@ -2445,7 +3136,7 @@ def expected_screenshots(suite,section):
             names.update(("quick-small","quick-motion-dark"))
     if suite=="light" and "profile" in sections:
         names.update(("settings-light-before-reinstall","settings-light-after-reinstall"))
-    if section=="workout":
+    if section=="workout-persistence":
         names.add("workout-planner-real-empty-"+suite)
         if suite=="dark":names.update(("workout-planner-real-saved-dark","workout-planner-demo-isolated-dark","workout-planner-real-after-demo-dark"))
     return names
