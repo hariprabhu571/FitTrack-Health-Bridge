@@ -135,6 +135,47 @@ def require(root,text):
         print(shell("logcat -d -t 300 AndroidRuntime:E *:S"), flush=True)
         raise AssertionError("Expected visible UI: "+text)
     return matches[0]
+def assert_steps_summary(root,expected_count,stacked=False):
+    """Consolidated Steps hero: real accessibility bounds and no redundant cards."""
+    def matched(prefix):
+        n=visible_match(root,prefix)
+        assert n is not None, "Missing visible Steps summary element: "+prefix
+        return n
+    def bounds(node):
+        x1,y1,x2,y2=map(int,re.findall(r"-?\d+",node.get("bounds") or ""))
+        assert x2>x1 and y2>y1,(node.get("content-desc"),(x1,y1,x2,y2))
+        return x1,y1,x2,y2
+    ring=matched("Steps total · ")
+    assert expected_count in ring.get("content-desc",""),ring.get("content-desc")
+    r=bounds(ring);info=bounds(matched("Activity sources and estimates"))
+    assert abs((r[2]-r[0])-(r[3]-r[1]))<=2,"Steps ring must be square"
+    density=int(re.findall(r"\d+",read_shell("wm density"))[-1])/160
+    assert info[2]-info[0]>=round(48*density)-1 and info[3]-info[1]>=round(48*density)-1,"Info touch target below 48dp"
+    if stacked and visible_match(root,"Calories, ") is None:
+        # Large type wraps into a vertically stacked card. Scroll to both
+        # adjacent metrics; each must still have positive visible bounds.
+        root=scroll_until(root,"Calories, ")
+    distance=bounds(matched("Distance, "));calories=bounds(matched("Calories, "))
+    assert abs(distance[0]-calories[0])<=2 and abs(distance[2]-calories[2])<=2,"Distance and calories columns misaligned"
+    assert distance[3]<=calories[1],"Distance and calories overlap"
+    if not stacked:
+        assert r[2]<=distance[0],"Steps ring overlaps metrics"
+        assert info[3]<=distance[1],"Info target overlaps distance"
+    for retired in ("Daily totals","From recorded steps","Walking calories (estimated)","Distance (all activity)"):
+        assert not any((n.get("text") or "")==retired for n in root.iter("node")),"Retired Steps hero label: "+retired
+    return root
+
+def scroll_step_info(root,label,up=False):
+    for _ in range(5):
+        if visible_match(root,label) is not None:return root
+        scrolls=[n for n in root.iter("node") if n.get("class")=="android.widget.ScrollView" and n.get("scrollable")=="true"]
+        assert scrolls,"Source dialog scroll view unavailable"
+        x1,y1,x2,y2=map(int,re.findall(r"\d+",scrolls[0].get("bounds")))
+        x=(x1+x2)//2;inset=max(10,(y2-y1)//8)
+        shell(f"input swipe {x} {y1+inset if up else y2-inset} {x} {y2-inset if up else y1+inset} 390")
+        root=wait_ui()
+    raise AssertionError("Missing source dialog label: "+label)
+
 def assert_quick_actions(root):
     expected=("Meal","Water","Workout Stats","Workout","Sleep","Timeline","Goals & Plan")
     clickable=[n for n in root.iter("node") if n.get("clickable")=="true"]
@@ -2908,12 +2949,12 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Steps, 8,420")
         tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Steps,"))
         tap_node(tile);root=wait_ui()
-        capture("steps-history","Today's steps");require(root,"8,420 steps")
-        require(root,"105% of daily goal");require(root,"Walking calories (estimated)");require(root,"269 kcal")
+        capture("steps-history","Steps total · 8,420 steps");assert_steps_summary(root,"8,420 steps")
+        require(root,"105% of daily goal");require(root,"Calories, 269 kcal");require(root,"Distance, No shared record")
         go("Previous step period");require(root,"7,518 steps")
         go("Next step period");require(root,"8,420 steps")
         go("Weekly");require(root,"54,404 steps")
-        require(root,"7 of 7 days")
+        go("Activity sources and estimates");root=scroll_step_info(root,"7 of 7 days recorded");require(root,"7 of 7 days recorded");go("Done")
         go("Walking calories activity");capture("steps-metric-toggle","Walking calories (estimated)")
         require(root,"Choose steps date, Thu, 23 Jan 2025")
         assert any((n.get("text")=="Weekly" or n.get("content-desc")=="Weekly") and n.get("selected")=="true" for n in root.iter("node")), "Activity period reset on metric switching"
@@ -2921,17 +2962,19 @@ def tour(root,theme,section="full"):
         assert not any((n.get("text") or "")=="920 kcal" for n in root.iter("node")), "Food calories must not be presented as walking calories"
         root=scroll_until(root,"Steps activity",up=True);go("Steps activity");require(root,"54,404 steps")
         go("Monthly");require(root,"240,781 steps")
-        require(root,"30 of 30 days")
+        go("Activity sources and estimates");root=scroll_step_info(root,"30 of 30 days recorded");require(root,"30 of 30 days recorded");go("Done")
         go("Daily");require(root,"8,420 steps")
-        require(root,"Walking calories (estimated)");require(root,"269 kcal")
-        root=scroll_until(root,"No shared record");require(root,"No shared record")
+        assert_steps_summary(root,"8,420 steps");require(root,"Calories, 269 kcal");require(root,"Distance, No shared record")
         assert not any((n.get("text") or "")=="920 kcal" for n in root.iter("node")), "Food calories must not be presented as calories burned"
-        root=scroll_until(root,"Choose steps source");require(root,"Combined · 8,420 steps");require(root,"Sample Samsung Health");require(root,"8,100 steps")
-        go("Choose steps source");go("Sample Samsung Health");require(root,"8,100 steps")
+        go("Activity sources and estimates");capture("steps-source-info","Choose steps source")
+        require(root,"Health Connect combined");require(root,"8,420 steps");require(root,"Sample Samsung Health");require(root,"8,100 steps")
+        root=scroll_step_info(root,"Estimated walking calories");require(root,"Estimated walking calories");root=scroll_step_info(root,"No shared record",up=True);require(root,"No shared record")
+        root=scroll_step_info(root,"Sample Samsung Health",up=True);go("Sample Samsung Health");go("Done");require(root,"8,100 steps")
         go("Home");root=scroll_until(root,"Steps, 8,100");require(root,"Steps, 8,100")
         tile=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Steps, 8,100"))
-        tap_node(tile);root=wait_ui();root=scroll_until(root,"Choose steps source");go("Choose steps source")
-        go("Health Connect combined");require(root,"8,420 steps")
+        assert "Sample Samsung Health" not in (tile.get("content-desc") or ""), "Selected source must not appear on Home"
+        tap_node(tile);root=wait_ui();go("Activity sources and estimates")
+        go("Health Connect combined");go("Done");require(root,"8,420 steps")
         root=scroll_until(root,"Steps trend");require(root,"Daily recorded steps · Last 7 days")
         root=scroll_until(root,"Daily step history");require(root,"January 2025")
         root=scroll_until(root,"Thu, 23 Jan 2025 · 8,420 steps")
@@ -2950,13 +2993,13 @@ def tour(root,theme,section="full"):
         assert "94 percent of goal" in desc and "Below goal" in desc,desc
         assert require(root,"Fri, 24 Jan 2025 · Future date").get("clickable")!="true"
         capture("steps-history-calendar","Thu, 23 Jan 2025 · 8,420 steps")
-        tap_node(previous);root=wait_ui();require(root,"Recorded steps");require(root,"7,518 steps")
+        tap_node(previous);root=wait_ui();require(root,"Steps total · 7,518 steps")
         # Jan 22's latest demo weight is its 07:30 manual 89.6 kg, after
         # the 06:30 scale reading. Own-date walking estimate: 7518 steps,
         # 178 cm height, 40% step length and 0.5 kcal/kg/km -> 239.806 -> 240.
         expected_previous_kcal=round(7518*(178/100*.40)/1000*.50*89.6)
         assert expected_previous_kcal==240
-        require(root,"Walking calories (estimated)");require(root,f"{expected_previous_kcal} kcal")
+        require(root,f"Calories, {expected_previous_kcal} kcal")
         root=scroll_until(root,"Daily step history");go("Previous steps history month");require(root,"December 2024")
         go("Next steps history month");require(root,"January 2025")
         root=scroll_until(root,"Thu, 23 Jan 2025 · 8,420 steps")
@@ -3348,6 +3391,7 @@ def assert_candidate_empty(root):
         root=scroll_until(root,label)
         desc=require(root,label).get("content-desc","")
         assert expected in desc, (label,desc)
+        assert "No data" not in desc, "Dashboard must not expose source placeholders: "+desc
     root=choose(root,"Measure");root=scroll_until(root,"No saved measurements");shot("measure-empty-dark",root);require(root,"No saved measurements")
     assert not any("↓" in n.get("text","") or "↑" in n.get("text","") for n in root.iter("node"))
     for name in ("Weight","BMI","BFR","Body Water","Bone Mass","BMR","Protein Rate","Physical Age",
@@ -3403,6 +3447,9 @@ def assert_demo_home_profile(root,theme):
         root=scroll_until(root,label)
         node=require(root,label)
         assert (node.get("content-desc") or "").startswith(label), "Dashboard metric card missing: "+label
+        for source_label in ("Sample data","Sample scale","Sample Samsung Health","Sample watch","Demo meals","Health Connect","Manual","HB-411","SnapCalorie"):
+            assert source_label.casefold() not in (node.get("content-desc") or "").casefold(), "Dashboard card must not expose source: "+label
+            assert all((child.get("text") or "").casefold()!=source_label.casefold() for child in node.iter("node")), "Dashboard card shows source: "+label
         if label.startswith("Weight,"):
             assert "-0.4%" in node.get("content-desc",""), "Expected actual sample weight percentage"
         expected={
@@ -3490,9 +3537,9 @@ def theme_suite(apk,version,theme,section):
         root=choose(root,"Exit demo");require(root,"No score")
         root=scroll_until(root,"Steps,")
         tile=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Steps,"))
-        tap_node(tile);root=wait_ui();require(root,"Today's steps")
+        tap_node(tile);root=wait_ui();require(root,"Steps total · No recorded steps")
         assert not any("8,420 steps" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node")), "Demo steps leaked into real session"
-        require(root,"No walking calorie estimate")
+        require(root,"Calories, No walking calorie estimate")
         assert not any("269 kcal" in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node")), "Demo walking estimate leaked into real session"
         root=scroll_until(root,"No shared record");require(root,"No shared record")
         root=choose(root,"Measure");root=scroll_until(root,"No saved measurements")
@@ -3577,7 +3624,7 @@ SCREENSHOT_GROUPS={
     "habits": ("habits","habits-header-scrolled","habits-list","habit-new","habit-icon-preset","habits-week","habits-month","habit-detail","habit-detail-header-scrolled","habit-range",
                "habit-selected-day","habit-colors","habit-edit","habit-water-past","habit-detail-reference","habit-quantitative-sync","habit-report-quantity",
                "home-habit-pending","habit-missed-history","home-habit-missed-hidden"),
-    "analytics": ("analytics","manual-chart","steps-history","steps-metric-toggle","steps-history-calendar","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
+    "analytics": ("analytics","manual-chart","steps-history","steps-source-info","steps-metric-toggle","steps-history-calendar","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
                   "goals","goals-targets","target","goals-workout-target","goals-workout-shared"),
     "profile": ("display-name","scale-profile","profile-saved","settings","ai-share-range","ai-share-preview","privacy","advanced"),
     "sync": ("manual-sync-demo-isolated","reminders","reminders-water","reminders-workout","reminders-add","reminders-time-picker","reminders-preview-saved","reminders-custom","sync","sync-diagnostics","nutrition",

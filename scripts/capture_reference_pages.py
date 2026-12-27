@@ -6,6 +6,7 @@ capture_ui.py's functional, security, light-theme, or upgrade assertions.
 Each page starts independently at Home. Continue other pages after a page
 fails, preserve its actual screenshot, and fail the group at the end.
 """
+import re
 import argparse
 import hashlib
 import json
@@ -111,7 +112,7 @@ def capture_page(page, manifest):
     elif page=="24":
         go("Measure");go("Add manual weight");expected=["Manual Weight Entry","Weight (kg)","89.2","Save entry"]
     elif page=="steps-history":
-        home_tile("Steps");expected=["Open reports","8,420 steps","Walking calories (estimated)","269 kcal","No shared record","Steps trend","Daily step history","January 2025"]
+        home_tile("Steps");expected=["Open reports","Steps total · 8,420 steps","Calories, 269 kcal","Distance, No shared record","Activity sources and estimates","Steps trend","Daily step history","January 2025"]
     elif page=="calories-history":
         # The owner retired the duplicate Nutrition trends route; preserve
         # the exact dietary-calorie tile and monthly Nutrition history coverage.
@@ -123,6 +124,14 @@ def capture_page(page, manifest):
     # content is missing, this still leaves honest actual evidence for diffing.
     name=Path(manifest[page]["actual"]).stem
     ui.shot(name,root)
+    if page=="steps-history":
+        scale=float(ui.read_shell("settings get system font_scale").strip().replace("null","1.0"))
+        size=ui.read_shell("wm size")
+        width=int(re.findall(r"(\d+)x\d+",size)[-1])
+        density=int(re.findall(r"\d+",ui.read_shell("wm density"))[-1])/160
+        stacked=width/density<380 or scale>1.15
+        root=ui.assert_steps_summary(root,"8,420 steps",stacked=stacked)
+        if stacked:root=ui.scroll_until(root,"Open reports",up=True,attempts=8)
     for text in expected:
         if ui.visible_match(root,text) is None:
             root=ui.scroll_until(root,text,attempts=5)

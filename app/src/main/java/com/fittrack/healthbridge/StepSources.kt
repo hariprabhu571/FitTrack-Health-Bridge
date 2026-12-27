@@ -24,7 +24,7 @@ internal object StepSources {
     fun label(origin:String):String? = when {
         origin=="com.sec.android.app.shealth"->"Samsung Health"
         origin=="com.xiaomi.wearable"->"Mi Fitness"
-        origin=="android"->"Phone step counter"
+        origin=="android"||origin=="com.android.healthconnect.phone"||origin.startsWith("com.android.healthconnect.phone.")->"Phone step counter"
         origin=="sample.samsung"->"Sample Samsung Health"
         origin=="sample.watch"->"Sample watch"
         else->null

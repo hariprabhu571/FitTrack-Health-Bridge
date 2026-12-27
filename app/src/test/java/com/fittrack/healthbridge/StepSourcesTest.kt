@@ -27,5 +27,8 @@ class StepSourcesTest {
         assertEquals(mapOf("zero" to 0.0),StepSources.breakdown(row))
         assertEquals("Samsung Health",StepSources.label("com.sec.android.app.shealth"))
         assertEquals("Mi Fitness",StepSources.label("com.xiaomi.wearable"))
+        assertEquals("Phone step counter",StepSources.label("com.android.healthconnect.phone.synthetic"))
+        assertEquals("Phone step counter",StepSources.label("com.android.healthconnect.phone"))
+        assertNull(StepSources.label("com.android.healthconnect.phonewriter"))
     }
 }

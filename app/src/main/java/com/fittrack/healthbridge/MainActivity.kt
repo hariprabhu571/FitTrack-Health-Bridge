@@ -620,7 +620,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             sleepRange.contains(sleepRawReading(date)?.amount)
         }
         val waterStreak=DashboardStreak.minimum(today,waterGoal,{unverified(it,"water")}){waterReading(it)?.amount}
-        val stepsTile=homeMetricTile("Steps",simpleValue(steps,""),null,"shoe",source(today,"steps"),stepsStreak,{
+        val stepsTile=homeMetricTile("Steps",simpleValue(steps,""),null,"shoe",stepsStreak,{
             val trend=if(steps!=null&&previousSteps!=null&&previousSteps>0&&steps!=previousSteps){
                 val prefix=if(steps>previousSteps)"▲ " else "▼ "
                 android.text.SpannableString(prefix+stepsChange).apply{
@@ -632,16 +632,16 @@ class MainActivity : ComponentActivity(), DemoSession {
             val points=series("Steps",7)
             if(points.size>=2)addView(HomeSparkline(points,today,originalHome && steps==8420.0 && previousSteps==7518.0),LinearLayout.LayoutParams(-1,homeRoom(23)).apply{topMargin=dp(3);if(!stacked)marginEnd=-dp(1)})
         }){openSteps(today)}
-        val proteinTile=homeMetricTile("Protein",if(proteinGoal==null)simpleValue(protein,"g") else simpleValue(protein,""),proteinGoal?.let{"/"+simpleValue(it,"g")},"nutrition",source(today,"protein"),proteinStreak,{
+        val proteinTile=homeMetricTile("Protein",if(proteinGoal==null)simpleValue(protein,"g") else simpleValue(protein,""),proteinGoal?.let{"/"+simpleValue(it,"g")},"nutrition",proteinStreak,{
             homeProgress(this,protein,proteinGoal,"g",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(181,169,249) else palette.accent)
         }){day=today;open("Nutrition")}
         val weightTile=homeWeightTile(today)
-        val caloriesTile=homeMetricTile("Calories",if(calorieGoal==null)simpleValue(calories,"kcal") else simpleValue(calories,""),calorieGoal?.let{"/"+simpleValue(it,"kcal")},"flame",source(today,"calories"),calorieLogging,{
+        val caloriesTile=homeMetricTile("Calories",if(calorieGoal==null)simpleValue(calories,"kcal") else simpleValue(calories,""),calorieGoal?.let{"/"+simpleValue(it,"kcal")},"flame",calorieLogging,{
             // A recorded calorie total is not evidence of a nutritionally sufficient day.
             // Show the comparison neutrally; do not reward being below a calorie limit.
             addView(homeUiText(DashboardStreak.calorieBudgetLabel(calories,calorieGoal),9.7f,true))
         }){day=today;nutritionPeriod=0;open("Nutrition")}
-        val sleepTile=homeMetricTile("Sleep",sleepText,null,"moonstar",sleepObservation?.writer?:"No data",sleepStreak,{
+        val sleepTile=homeMetricTile("Sleep",sleepText,null,"moonstar",sleepStreak,{
             val originalSleep=demoSession && sleepGoal==7.5 && today==HomeTimelineReferenceFixture.day && sleep!=null && kotlin.math.abs(sleep-(7.0+20.0/60.0))<.001 &&
                 data.logs().none{it.date==today.toString() && it.kind=="sleep" && HomeTimelineReferenceFixture.recordKind(it.id)!="sleep"}
             if(originalSleep){
@@ -657,7 +657,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(homeUiText("${sleepRange.label} · ${points.size}/7 nights",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
             }
         }){navigateDestination("Sleep")}
-        val waterTile=homeMetricTile("Water",if(waterGoal==null)simpleValue(water,"L",1) else simpleValue(water,"",1),waterGoal?.let{"/"+simpleValue(it,"L",1)},"water",waterReading(today)?.writer?:"No data",waterStreak,{
+        val waterTile=homeMetricTile("Water",if(waterGoal==null)simpleValue(water,"L",1) else simpleValue(water,"",1),waterGoal?.let{"/"+simpleValue(it,"L",1)},"water",waterStreak,{
             homeProgress(this,water,waterGoal,"L",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(144,214,253) else palette.accent,segments=4)
         }){day=today;logDialog("water")}
         listOf(stepsTile to proteinTile,weightTile to caloriesTile,sleepTile to waterTile).forEach{(a,b)->
@@ -829,43 +829,84 @@ class MainActivity : ComponentActivity(), DemoSession {
                     ActivityEnergyMath.latestWeightAtOrBefore(date,weights)).also{readings[date]=it}
         }
     }
-    private fun stepSourceCard(dates:List<LocalDate>){
-        val selectedSource=stepSourcePreference()
-        val available=StepSources.origins(daysJson()).toMutableSet().apply{if(selectedSource.isNotBlank())add(selectedSource)}
-        val selectedName=if(selectedSource.isBlank())"Health Connect combined" else stepSourceName(selectedSource)
-        val card=s24Card(11,12)
-        val choice=s24Action("Steps source · $selectedName","Choose steps source","shoe",compact=true){
-            val keys=listOf(StepSources.COMBINED)+available.sortedBy(::stepSourceName)
-            val labels=keys.map{if(it.isBlank())"Health Connect combined" else stepSourceName(it)}
-            val dialog=AlertDialog.Builder(this@MainActivity).setTitle("Steps source")
-                .setSingleChoiceItems(labels.toTypedArray(),keys.indexOf(selectedSource)){d,index->
-                    syncPrefs.edit().putString(StepSources.PREF,keys[index]).apply()
-                    d.dismiss();render()
-                }.setNegativeButton("Cancel",null).show()
-            FitScreen.tint(this@MainActivity,dialog)
+    private fun showStepSourceInfo(
+        dates:List<LocalDate>,distance:Double?,distanceDays:Int,totalEnergy:Double?,
+        walkingSourceDays:Int,estimatedDays:Int,allActivityEnergy:Double?,activityEnergyDays:Int,knownStepDays:Int
+    ){
+        val initial=stepSourcePreference()
+        var pending=initial
+        val available=StepSources.origins(daysJson()).toMutableSet().apply{if(initial.isNotBlank())add(initial)}
+        val keys=listOf(StepSources.COMBINED)+available.sortedWith(compareBy<String>{stepSourceName(it)}.thenBy{it})
+        val baseNames=keys.map{if(it.isBlank())"Health Connect combined" else stepSourceName(it)}
+        val labels=baseNames.mapIndexed{i,name->
+            if(baseNames.count{it==name}>1)"$name (${baseNames.take(i+1).count{it==name}})" else name
         }
-        card.addView(choice,LinearLayout.LayoutParams(-1,-2))
-        val combined=dates.mapNotNull{StepSources.value(daysJson().optJSONObject(it.toString()),null)}.let{if(it.isEmpty())null else it.sum()}
-        card.addView(uiText("Combined · "+simpleValue(combined,"steps",0),13f,bold=true))
-        val sourceTotals=available.sortedBy(::stepSourceName).mapNotNull{origin->
-            val byDay=dates.mapNotNull{StepSources.value(daysJson().optJSONObject(it.toString()),origin)}
-            if(byDay.isEmpty())null else Triple(origin,byDay.sum(),byDay.size)
+        val body=col().apply{setPadding(dp(20),dp(5),dp(20),dp(10))}
+        body.addView(s24Text("Choose steps source",13f,true))
+        val buttons=mutableListOf<android.widget.RadioButton>()
+        keys.forEachIndexed{index,key->
+            val values=dates.mapNotNull{StepSources.value(daysJson().optJSONObject(it.toString()),key)}
+            val total=values.takeIf{it.isNotEmpty()}?.sum()?.takeIf{it.isFinite()}
+            val line=row().apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(52);setPadding(0,dp(3),0,dp(3))}
+            val radio=android.widget.RadioButton(this).apply{
+                text=labels[index];textSize=14f;setTextColor(palette.text);typeface=FitTrackUi.sans(this@MainActivity)
+                buttonTintList=android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(palette.accent,palette.secondaryText))
+                isChecked=key==pending;minimumHeight=dp(48);setPadding(0,0,dp(6),0)
+            }
+            buttons.add(radio)
+            radio.setOnClickListener{
+                pending=key;buttons.forEachIndexed{j,button->button.isChecked=keys[j]==pending}
+            }
+            val amount=col().apply{
+                gravity=Gravity.END
+                addView(s24Text(simpleValue(total,"",0),13f,bold=true).apply{
+                    contentDescription=if(total==null)"No recorded steps" else simpleValue(total,"steps",0)
+                    gravity=Gravity.END;maxLines=1
+                    if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                },LinearLayout.LayoutParams(-1,nutritionScaledHeight(24)))
+                if(dates.size>1)addView(s24Text("${values.size}/${dates.size} days",10.5f,true).apply{gravity=Gravity.END})
+            }
+            line.addView(radio,LinearLayout.LayoutParams(0,-2,1f))
+            line.addView(amount,LinearLayout.LayoutParams(dp(if(resources.configuration.fontScale>1.15f)115 else 104),-2))
+            body.addView(line,LinearLayout.LayoutParams(-1,-2))
+            s24Line(body)
         }
-        if(sourceTotals.isEmpty())card.addView(uiText("No source breakdown for this period. Sync to fetch available sources.",12f,true))
-        else sourceTotals.forEach{(origin,total,count)->
-            val line=row().apply{gravity=Gravity.CENTER_VERTICAL}
-            line.addView(uiText(stepSourceName(origin)+(if(dates.size>1)" · $count/${dates.size} days" else ""),12.5f,true),LinearLayout.LayoutParams(0,-2,1f))
-            line.addView(uiText(simpleValue(total,"steps",0),13f,bold=true))
-            card.addView(line,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+        if(available.isEmpty())body.addView(s24Text("No source breakdown for this period. Sync to fetch available sources.",12f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
+        fun explanation(title:String,text:String){
+            body.addView(s24Text(title,13.5f,bold=true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
+            body.addView(s24Text(text,12f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
         }
-        card.addView(uiText("Source totals can overlap. Combined uses Health Connect priority, not their sum.",11.5f,true))
+        body.addView(s24Text("Source totals can overlap. Combined uses Health Connect priority, not their sum.",12f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        if(dates.size>1)body.addView(s24Text("$knownStepDays of ${dates.size} days recorded for the currently applied steps source.",11.5f,true).apply{setPadding(0,dp(6),0,0)})
         if(!demoSession){
             val status=runCatching{JSONObject(syncPrefs.getString("availability","{}").orEmpty()).optString("stepSources")}.getOrDefault("")
-            if(status.isNotBlank()&&status!="ok"&&status!="no records")card.addView(uiText("Source refresh unavailable; showing last saved source totals.",11.5f,true))
+            if(status.isNotBlank()&&status!="ok"&&status!="no records")body.addView(s24Text("Source refresh unavailable; showing last saved source totals.",12f,true))
         }
-        if(!demoSession&&selectedSource.isNotBlank()&&dates.any{StepSources.value(daysJson().optJSONObject(it.toString()),selectedSource)==null})
-            card.addView(uiText("Dates without this source remain unknown; choose combined to view older records.",11.5f,true))
-        add(content,card,8)
+        if(initial.isNotBlank()&&dates.any{StepSources.value(daysJson().optJSONObject(it.toString()),initial)==null})
+            body.addView(s24Text("Dates without this source remain unknown; choose combined to view older records.",12f,true))
+        explanation("Distance",when{
+            distance==null->"No shared record. All-activity distance comes from Health Connect."
+            dates.size==1->"All-activity distance from Health Connect."
+            else->"All-activity distance from Health Connect · $distanceDays of ${dates.size} days shared."
+        })
+        val energyOrigin=when{
+            totalEnergy==null->"No walking calorie estimate. Recorded steps, height and a weight at or before the date are required."
+            estimatedDays==0->"Walking-specific recorded energy."
+            walkingSourceDays==0->"Estimated walking calories from recorded steps, height and weight. Step length ≈40% of saved height; flat-walking net energy ≈0.5 kcal/kg/km."
+            else->"$walkingSourceDays walking-specific days · $estimatedDays estimated walking days."
+        }
+        val otherEnergy=if(allActivityEnergy!=null) "\nOther active calories: "+simpleValue(allActivityEnergy,"kcal")+
+            " (all activity"+(if(dates.size>1)", $activityEnergyDays/${dates.size} days" else "")+")." else ""
+        explanation("Calories",energyOrigin+otherEnergy+"\nWalking energy is separate from food intake and all-activity calories. Fat burned is not measured.")
+        body.addView(s24Text(if(dates.size==1)"Percentages compare with yesterday." else "Percentages compare with the previous equivalent recorded period.",12f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(14)})
+        val dialog=AlertDialog.Builder(this).setTitle("Activity sources")
+            .setView(ScrollView(this).apply{isVerticalScrollBarEnabled=false;addView(body)})
+            .setPositiveButton("Done"){_,_->
+                if(pending!=initial){syncPrefs.edit().putString(StepSources.PREF,pending).apply();render()}
+            }.create()
+        if(!demoSession&&(distance==null||totalEnergy==null))link(body,"Review activity data access"){dialog.dismiss();open("Data sync")}
+        dialog.show()
+        FitScreen.tint(this,dialog)
     }
     private fun stepsPage(){
         val today=Demo.today(this@MainActivity)
@@ -938,93 +979,189 @@ class MainActivity : ComponentActivity(), DemoSession {
         }
         add(content,navigation,8)
         val dailyValue=reading(selected)
-        s24Place(content,s24Card(12,12).apply{
-            // The ring occupies the left side only. Keep its centre empty;
-            // both recorded period totals and comparable changes sit on the right.
-            val periodGoal=goal?.let{it*span}?.takeIf{it.isFinite()&&it>0}
-            val progress=NutritionImport.targetProgress(if(isSteps)totalSteps else null,periodGoal)
-            val progressPercent=if(isSteps&&totalSteps!=null&&periodGoal!=null)(totalSteps/periodGoal*100.0).takeIf{it.isFinite()}?.let{number(it,0)} else null
-            val hero=row().apply{
-                gravity=Gravity.CENTER_VERTICAL
-                minimumHeight=nutritionScaledHeight(if(nutritionStacked())208 else 185)
-            }
-            val left=col().apply{
-                gravity=Gravity.CENTER
-                val ring=FrameLayout(this@MainActivity)
-                ring.addView(HabitNutritionCharts.Ring(this@MainActivity,progress),FrameLayout.LayoutParams(-1,-1))
-                addView(ring,LinearLayout.LayoutParams(-1,nutritionScaledHeight(if(nutritionStacked())145 else 132)))
-                val goalLabel=when{
-                    !isSteps->"No burn goal"
-                    periodGoal==null->"No daily goal"
-                    progressPercent==null->"No recorded steps"
-                    isDaily->"$progressPercent% of daily goal"
-                    knownSteps.size<span->"$progressPercent% recorded"
-                    else->"$progressPercent% of period goal"
-                }
-                addView(s24Text(goalLabel,12.5f,true).apply{
-                    gravity=Gravity.CENTER
-                    if(progressPercent!=null)contentDescription=if(isDaily)"$progressPercent percent of daily goal" else "$progressPercent percent of period goal, based on recorded steps"
-                },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
-                if(periodGoal!=null)addView(s24Text("Target "+simpleValue(periodGoal,"steps"),11.5f,true).apply{gravity=Gravity.CENTER})
-            }
-            hero.addView(left,LinearLayout.LayoutParams(0,-2,.85f).apply{marginEnd=dp(9)})
-            val right=col().apply{
-                gravity=Gravity.CENTER_VERTICAL
-                val heading=if(isDaily)"Daily totals" else if(stepsPeriod==1)"7-day recorded totals" else "30-day recorded totals"
-                addView(s24Text(heading,12f,true))
-                fun totalRow(title:String,value:Double?,unitLabel:String,change:Double?,primary:Boolean,neutralChange:Boolean){
-                    addView(s24Text(title,13f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
-                    val valueRow=row().apply{gravity=Gravity.CENTER_VERTICAL}
-                    val displayed=simpleValue(value,unitLabel,0)
-                    valueRow.addView(s24Text(displayed,if(primary)25f else 20f,bold=true).apply{
-                        gravity=Gravity.CENTER_VERTICAL;maxLines=1
-                        if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(15,if(primary)25 else 20,1,android.util.TypedValue.COMPLEX_UNIT_SP)
-                    },LinearLayout.LayoutParams(0,nutritionScaledHeight(if(primary)34 else 29),1f))
-                    if(change!=null)valueRow.addView(s24Text(String.format(Locale.US,"%+.0f%%",change),12f,bold=true).apply{
-                        setTextColor(if(neutralChange)palette.secondaryText else if(change>0)palette.success else if(change<0)palette.missed else palette.secondaryText)
-                        contentDescription=String.format(Locale.US,"%+.0f percent compared with previous equivalent recorded period",change)
-                    },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(4)})
-                    addView(valueRow)
-                }
-                val stepsLabel=if(isDaily&&selected==today)"Today's steps" else if(isDaily)"Recorded steps" else "Total recorded steps"
-                totalRow(stepsLabel,totalSteps,"steps",stepChange,isSteps,false)
-                if(!isDaily)addView(s24Text("${knownSteps.size} of $span days recorded",11.5f,true))
-                totalRow(if(estimatedDays>0)"Walking calories (estimated)" else "Walking calories",totalEnergy,"kcal",energyChange,!isSteps,true)
-                val provenance=when{
-                    totalEnergy==null->"No walking calorie estimate"
-                    estimatedDays==0->if(isDaily)"Walking-specific record" else "$walkingSourceDays of $span walking-specific days"
-                    walkingSourceDays==0->if(isDaily)"From recorded steps" else "$estimatedDays of $span days estimated walking"
-                    else->"$walkingSourceDays walking-specific · $estimatedDays estimated walking"
-                }
-                addView(s24Text(provenance,11.5f,true))
-            }
-            hero.addView(right,LinearLayout.LayoutParams(0,-2,1.15f))
-            addView(hero,LinearLayout.LayoutParams(-1,-2))
-        },topPx=18,insetPx=4)
-        // Health Connect distance remains a separate all-activity measurement.
-        // It is never reused as walking distance for the fallback estimate.
         val distanceValues=dates.mapNotNull{synced(it,"distanceKm")?.takeIf{v->v.isFinite()&&v>=0}}
         val distance=distanceValues.takeIf{it.isNotEmpty()}?.sum()?.takeIf{it.isFinite()}
         val allActivityEnergyValues=dates.mapNotNull{synced(it,"activeCalories")?.takeIf{v->v.isFinite()&&v>=0}}
         val allActivityEnergy=allActivityEnergyValues.takeIf{it.isNotEmpty()}?.sum()?.takeIf{it.isFinite()}
-        add(content,s24Card(11,12).apply{
-            val line=row().apply{gravity=Gravity.CENTER_VERTICAL}
-            line.addView(smallIcon("shoe",palette.accent,23),LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(7)})
-            line.addView(col().apply{
-                addView(s24Text("Distance (all activity)",14f,true))
-                addView(s24Text(simpleValue(distance,"km",2),23f,bold=true))
-                addView(s24Text(if(distance==null)"No shared record" else if(isDaily)source(selected,"distanceKm") else "${distanceValues.size} of $span days recorded",12f,true))
-            },LinearLayout.LayoutParams(0,-2,1f))
-            addView(line)
-            if(allActivityEnergy!=null){
-                s24Line(this)
-                addView(s24Text("All-activity active calories · "+simpleValue(allActivityEnergy,"kcal"),14f,bold=true))
-                addView(s24Text(if(isDaily)"Health Connect · Not walking-specific" else "${allActivityEnergyValues.size} of $span days shared · Not walking-specific",12f,true))
-            }
-        },8)
-        if(isSteps)stepSourceCard(dates)
-        caption(content,"Walking estimate: recorded steps, step length ≈40% of saved height, latest weight recorded on or before that date, and flat-walking net energy ≈0.5 kcal/kg/km. No estimate without these inputs. All-activity calories and food intake are separate; fat burned is not measured.")
-        if(!demoSession&&(distance==null||totalEnergy==null))link(content,"Review activity data access"){open("Data sync")}
+        if(isSteps){
+            s24Place(content,s24Card(12,12).apply{
+                val periodGoal=stepGoal?.let{it*span}?.takeIf{it.isFinite()&&it>0}
+                val progress=NutritionImport.targetProgress(totalSteps,periodGoal)
+                val progressPercent=if(totalSteps!=null&&periodGoal!=null)(totalSteps/periodGoal*100.0).takeIf{it.isFinite()}?.let{number(it,0)} else null
+                val stacked=resources.configuration.screenWidthDp<380||resources.configuration.fontScale>1.15f
+                val holder=FrameLayout(this@MainActivity)
+                val hero=col().apply{
+                    orientation=if(stacked)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+                    gravity=Gravity.CENTER_VERTICAL
+                    minimumHeight=dp(185)
+                }
+                val left=col().apply{
+                    gravity=Gravity.CENTER_HORIZONTAL
+                    val ring=FrameLayout(this@MainActivity).apply{
+                        contentDescription=if(totalSteps==null)"Steps total · No recorded steps" else "Steps total · "+simpleValue(totalSteps,"steps")
+                        isFocusable=true
+                    }
+                    ring.addView(HabitNutritionCharts.Ring(this@MainActivity,progress),FrameLayout.LayoutParams(-1,-1))
+                    val center=col().apply{
+                        gravity=Gravity.CENTER
+                        addView(s24Text(simpleValue(totalSteps,""),25f,bold=true).apply{
+                            gravity=Gravity.CENTER;maxLines=1
+                            if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(14,25,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                        },LinearLayout.LayoutParams(-1,nutritionScaledHeight(34)))
+                        addView(s24Text("Steps",13f,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,-2))
+                    }
+                    ring.addView(center,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER).apply{marginStart=dp(17);marginEnd=dp(17)})
+                    val ringSize=if(stacked)minOf((resources.configuration.screenWidthDp-80).coerceAtLeast(116),(156*resources.configuration.fontScale.coerceAtLeast(1f)).toInt()) else (resources.configuration.screenWidthDp*.35f).toInt().coerceIn(122,156)
+                    val actualRingSize=dp(ringSize)
+                    addView(ring,LinearLayout.LayoutParams(actualRingSize,actualRingSize))
+                    val goalLabel=when{
+                        periodGoal==null->"No daily goal"
+                        progressPercent==null->"No recorded steps"
+                        isDaily->"$progressPercent% of daily goal"
+                        knownSteps.size<span->"$progressPercent% recorded"
+                        else->"$progressPercent% of period goal"
+                    }
+                    addView(s24Text(goalLabel,12.2f,true).apply{
+                        gravity=Gravity.CENTER
+                        if(progressPercent!=null)contentDescription=if(isDaily)"$progressPercent percent of daily goal" else "$progressPercent percent of period goal, based on recorded steps"
+                    },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+                    if(periodGoal!=null)addView(s24Text("Target "+simpleValue(periodGoal,"steps"),11.5f,true).apply{gravity=Gravity.CENTER})
+                    if(stepChange!=null)addView(s24Text(String.format(Locale.US,"%+.0f%%",stepChange)+(if(isDaily)" vs yesterday" else " vs previous"),11.2f,bold=true).apply{
+                        gravity=Gravity.CENTER;setTextColor(if(stepChange>0)palette.success else if(stepChange<0)palette.missed else palette.secondaryText)
+                        contentDescription=String.format(Locale.US,"%+.0f percent compared with previous equivalent recorded period",stepChange)
+                    },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+                }
+                hero.addView(left,if(stacked)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(10)})
+                val right=col().apply{
+                    gravity=Gravity.CENTER_VERTICAL
+                    fun metric(label:String,amount:Double?,units:String,digits:Int,comparison:Double?,description:String){
+                        val block=col().apply{
+                            contentDescription=description+(comparison?.let{String.format(Locale.US,", %+.0f percent compared with previous equivalent recorded period",it)}?:"")
+                            isFocusable=true
+                            addView(s24Text(label,13f,true))
+                            val valueRow=row().apply{gravity=Gravity.CENTER_VERTICAL}
+                            val rendered=simpleValue(amount,units,digits)
+                            valueRow.addView(s24Text(rendered,25f,bold=true).apply{
+                                if(amount!=null && units.isNotBlank()){
+                                    val start=rendered.length-units.length
+                                    text=android.text.SpannableString(rendered).apply{
+                                        setSpan(android.text.style.RelativeSizeSpan(.66f),start,rendered.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                        setSpan(android.text.style.ForegroundColorSpan(palette.secondaryText),start,rendered.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                    }
+                                }
+                                maxLines=1;gravity=Gravity.CENTER_VERTICAL
+                                if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(14,25,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                            },LinearLayout.LayoutParams(0,nutritionScaledHeight(34),1f))
+                            if(comparison!=null)valueRow.addView(s24Text(String.format(Locale.US,"%+.0f%%",comparison),11.5f,bold=true).apply{
+                                setTextColor(palette.secondaryText);contentDescription=String.format(Locale.US,"%+.0f percent compared with previous equivalent recorded period",comparison)
+                            },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(4)})
+                            addView(valueRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+                        }
+                        addView(block,LinearLayout.LayoutParams(-1,-2))
+                    }
+                    metric("Distance",distance,"km",2,null,"Distance, "+(if(distance==null)"No shared record" else simpleValue(distance,"km",2)+", all activity"))
+                    addView(View(this@MainActivity).apply{setBackgroundColor(palette.divider)},LinearLayout.LayoutParams(-1,dp(1)).apply{topMargin=dp(12);bottomMargin=dp(12)})
+                    val energyDescription=when{
+                        totalEnergy==null->"Calories, No walking calorie estimate"
+                        estimatedDays>0->"Calories, "+simpleValue(totalEnergy,"kcal")+", Estimated walking calories"
+                        else->"Calories, "+simpleValue(totalEnergy,"kcal")+", Walking-specific record"
+                    }
+                    metric("Calories",totalEnergy,"kcal",0,energyChange,energyDescription)
+                }
+                hero.addView(right,if(stacked)LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(15)} else LinearLayout.LayoutParams(0,-2,1.08f))
+                holder.addView(hero,FrameLayout.LayoutParams(-1,-2).apply{topMargin=dp(if(stacked)32 else 30)})
+                val info=smallIcon("info",palette.secondaryText,19).apply{
+                    contentDescription="Activity sources and estimates";isFocusable=true;isClickable=true
+                    background=FitTrackUi.ripple(this@MainActivity,android.graphics.Color.TRANSPARENT,18)
+                    setOnClickListener{showStepSourceInfo(dates,distance,distanceValues.size,totalEnergy,walkingSourceDays,estimatedDays,allActivityEnergy,allActivityEnergyValues.size,knownSteps.size)}
+                }
+                holder.addView(info,FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP or Gravity.END))
+                addView(holder,LinearLayout.LayoutParams(-1,-2))
+            },topPx=18,insetPx=4)
+        }else{
+            s24Place(content,s24Card(12,12).apply{
+                // The ring occupies the left side only. Keep its centre empty;
+                // both recorded period totals and comparable changes sit on the right.
+                val periodGoal=goal?.let{it*span}?.takeIf{it.isFinite()&&it>0}
+                val progress=NutritionImport.targetProgress(if(isSteps)totalSteps else null,periodGoal)
+                val progressPercent=if(isSteps&&totalSteps!=null&&periodGoal!=null)(totalSteps/periodGoal*100.0).takeIf{it.isFinite()}?.let{number(it,0)} else null
+                val hero=row().apply{
+                    gravity=Gravity.CENTER_VERTICAL
+                    minimumHeight=nutritionScaledHeight(if(nutritionStacked())208 else 185)
+                }
+                val left=col().apply{
+                    gravity=Gravity.CENTER
+                    val ring=FrameLayout(this@MainActivity)
+                    ring.addView(HabitNutritionCharts.Ring(this@MainActivity,progress),FrameLayout.LayoutParams(-1,-1))
+                    addView(ring,LinearLayout.LayoutParams(-1,nutritionScaledHeight(if(nutritionStacked())145 else 132)))
+                    val goalLabel=when{
+                        !isSteps->"No burn goal"
+                        periodGoal==null->"No daily goal"
+                        progressPercent==null->"No recorded steps"
+                        isDaily->"$progressPercent% of daily goal"
+                        knownSteps.size<span->"$progressPercent% recorded"
+                        else->"$progressPercent% of period goal"
+                    }
+                    addView(s24Text(goalLabel,12.5f,true).apply{
+                        gravity=Gravity.CENTER
+                        if(progressPercent!=null)contentDescription=if(isDaily)"$progressPercent percent of daily goal" else "$progressPercent percent of period goal, based on recorded steps"
+                    },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})
+                    if(periodGoal!=null)addView(s24Text("Target "+simpleValue(periodGoal,"steps"),11.5f,true).apply{gravity=Gravity.CENTER})
+                }
+                hero.addView(left,LinearLayout.LayoutParams(0,-2,.85f).apply{marginEnd=dp(9)})
+                val right=col().apply{
+                    gravity=Gravity.CENTER_VERTICAL
+                    val heading=if(isDaily)"Daily totals" else if(stepsPeriod==1)"7-day recorded totals" else "30-day recorded totals"
+                    addView(s24Text(heading,12f,true))
+                    fun totalRow(title:String,value:Double?,unitLabel:String,change:Double?,primary:Boolean,neutralChange:Boolean){
+                        addView(s24Text(title,13f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+                        val valueRow=row().apply{gravity=Gravity.CENTER_VERTICAL}
+                        val displayed=simpleValue(value,unitLabel,0)
+                        valueRow.addView(s24Text(displayed,if(primary)25f else 20f,bold=true).apply{
+                            gravity=Gravity.CENTER_VERTICAL;maxLines=1
+                            if(android.os.Build.VERSION.SDK_INT>=26)setAutoSizeTextTypeUniformWithConfiguration(15,if(primary)25 else 20,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                        },LinearLayout.LayoutParams(0,nutritionScaledHeight(if(primary)34 else 29),1f))
+                        if(change!=null)valueRow.addView(s24Text(String.format(Locale.US,"%+.0f%%",change),12f,bold=true).apply{
+                            setTextColor(if(neutralChange)palette.secondaryText else if(change>0)palette.success else if(change<0)palette.missed else palette.secondaryText)
+                            contentDescription=String.format(Locale.US,"%+.0f percent compared with previous equivalent recorded period",change)
+                        },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(4)})
+                        addView(valueRow)
+                    }
+                    val stepsLabel=if(isDaily&&selected==today)"Today's steps" else if(isDaily)"Recorded steps" else "Total recorded steps"
+                    totalRow(stepsLabel,totalSteps,"steps",stepChange,isSteps,false)
+                    if(!isDaily)addView(s24Text("${knownSteps.size} of $span days recorded",11.5f,true))
+                    totalRow(if(estimatedDays>0)"Walking calories (estimated)" else "Walking calories",totalEnergy,"kcal",energyChange,!isSteps,true)
+                    val provenance=when{
+                        totalEnergy==null->"No walking calorie estimate"
+                        estimatedDays==0->if(isDaily)"Walking-specific record" else "$walkingSourceDays of $span walking-specific days"
+                        walkingSourceDays==0->if(isDaily)"From recorded steps" else "$estimatedDays of $span days estimated walking"
+                        else->"$walkingSourceDays walking-specific · $estimatedDays estimated walking"
+                    }
+                    addView(s24Text(provenance,11.5f,true))
+                }
+                hero.addView(right,LinearLayout.LayoutParams(0,-2,1.15f))
+                addView(hero,LinearLayout.LayoutParams(-1,-2))
+            },topPx=18,insetPx=4)
+            // Health Connect distance remains a separate all-activity measurement.
+            // It is never reused as walking distance for the fallback estimate.
+            add(content,s24Card(11,12).apply{
+                val line=row().apply{gravity=Gravity.CENTER_VERTICAL}
+                line.addView(smallIcon("shoe",palette.accent,23),LinearLayout.LayoutParams(dp(30),dp(30)).apply{marginEnd=dp(7)})
+                line.addView(col().apply{
+                    addView(s24Text("Distance (all activity)",14f,true))
+                    addView(s24Text(simpleValue(distance,"km",2),23f,bold=true))
+                    addView(s24Text(if(distance==null)"No shared record" else if(isDaily)source(selected,"distanceKm") else "${distanceValues.size} of $span days recorded",12f,true))
+                },LinearLayout.LayoutParams(0,-2,1f))
+                addView(line)
+                if(allActivityEnergy!=null){
+                    s24Line(this)
+                    addView(s24Text("All-activity active calories · "+simpleValue(allActivityEnergy,"kcal"),14f,bold=true))
+                    addView(s24Text(if(isDaily)"Health Connect · Not walking-specific" else "${allActivityEnergyValues.size} of $span days shared · Not walking-specific",12f,true))
+                }
+            },8)
+            caption(content,"Walking estimate: recorded steps, step length ≈40% of saved height, latest weight recorded on or before that date, and flat-walking net energy ≈0.5 kcal/kg/km. No estimate without these inputs. All-activity calories and food intake are separate; fat burned is not measured.")
+            if(!demoSession&&(distance==null||totalEnergy==null))link(content,"Review activity data access"){open("Data sync")}
+        }
         val chartSpan=if(isDaily)7 else span
         val chartValues=(chartSpan-1 downTo 0).map{selected.minusDays(it.toLong())}.map{it to reading(it)}
         s24Place(content,s24Card(12,12).apply{
@@ -1361,7 +1498,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         contentDescription=streak.description(demoSession)
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
-    private fun homeMetricTile(name:String,value:String,suffix:String?,icon:String,recordSource:String,streak:DashboardStreak.Count,body:LinearLayout.()->Unit,click:()->Unit):LinearLayout=uiCard(12).apply {
+    private fun homeMetricTile(name:String,value:String,suffix:String?,icon:String,streak:DashboardStreak.Count,body:LinearLayout.()->Unit,click:()->Unit):LinearLayout=uiCard(12).apply {
         referenceSurface(this,12)
         minimumHeight=homeRoom(108);setPadding(dp(14),dp(8),dp(13),dp(8))
         foreground=FitTrackUi.ripple(this@MainActivity,android.graphics.Color.TRANSPARENT,12)
@@ -1382,16 +1519,15 @@ class MainActivity : ComponentActivity(), DemoSession {
             textScaleX=1f
         },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3);bottomMargin=dp(2)})
         body()
-        if(!demoSession && recordSource!="No data")addView(homeUiText(recordSource,9.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(1)})
         val spoken=mutableListOf<String>()
         fun describeChild(view:View){
             if(view.contentDescription==streak.description(demoSession))return
-            if(view is TextView){val text=view.text.toString();if(text !in listOf(name,headline,recordSource))spoken.add(text)}
+            if(view is TextView){val text=view.text.toString();if(text !in listOf(name,headline))spoken.add(text)}
             else if(view is android.view.ViewGroup)(0 until view.childCount).forEach{describeChild(view.getChildAt(it))}
             else view.contentDescription?.toString()?.takeIf{it.isNotBlank()}?.let{spoken.add(it)}
         }
         (0 until childCount).forEach{describeChild(getChildAt(it))}
-        contentDescription=(listOf(name,headline,recordSource)+spoken+streak.description(demoSession)).joinToString(", ")
+        contentDescription=(listOf(name,headline)+spoken+streak.description(demoSession)).joinToString(", ")
         isFocusable=true;isClickable=true;setOnClickListener{click()}
     }
     private fun homeProgress(parent:LinearLayout,value:Double?,target:Double?,unit:String,tint:Int,showLabel:Boolean=true,segments:Int=1){
@@ -1537,24 +1673,24 @@ class MainActivity : ComponentActivity(), DemoSession {
             canvas.restore()
         }
     }
-    private data class HomeWeight(val value:Double,val date:LocalDate,val time:java.time.LocalTime?,val sourceId:String,val sourceName:String)
+    private data class HomeWeight(val value:Double,val date:LocalDate,val time:java.time.LocalTime?,val sourceId:String)
     private fun homeWeightTile(today:LocalDate):LinearLayout {
         val records=mutableListOf<HomeWeight>()
         ScaleHistory.read(this).forEach{entry->
             val date=entry.date?:return@forEach
             val value=entry.metrics["Weight"]?.takeIf{it.isFinite() && it>0}?:return@forEach
-            if(date<=today)records.add(HomeWeight(value,date,TimelineClock.scale(entry.timestamp,date).time,"scale",if(demoSession)"Sample scale" else "HB-411"))
+            if(date<=today)records.add(HomeWeight(value,date,TimelineClock.scale(entry.timestamp,date).time,"scale"))
         }
         val zone=ZoneId.systemDefault()
         data.logs().filter{it.kind=="weight"}.forEach{entry->
             val date=runCatching{LocalDate.parse(entry.date)}.getOrNull()?:return@forEach
             val value=entry.values["manualWeight"]?.takeIf{it.isFinite() && it>0}?:return@forEach
-            if(date<=today)records.add(HomeWeight(value,date,TimelineClock.manual(entry.timestamp,date,zone).time,"manual","Manual"))
+            if(date<=today)records.add(HomeWeight(value,date,TimelineClock.manual(entry.timestamp,date,zone).time,"manual"))
         }
         daysJson().keys().asSequence().mapNotNull{runCatching{LocalDate.parse(it)}.getOrNull()}.filter{it<=today}.forEach{date->
             val value=synced(date,"weight")?.takeIf{it.isFinite() && it>0}?:return@forEach
             val writer=source(date,"weight")
-            records.add(HomeWeight(value,date,null,"sync:$writer",writer))
+            records.add(HomeWeight(value,date,null,"sync:$writer"))
         }
         // Daily synced weight has no event timestamp, so same-day timestamped local readings take priority.
         val sorted=records.sortedWith(compareByDescending<HomeWeight>{it.date}.thenByDescending{it.time!=null}.thenByDescending{it.time}.thenBy{it.sourceId})
@@ -1568,7 +1704,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val points=matching.filter{it.date>=today.minusDays(6)}.distinctBy{it.date}.sortedBy{it.date}.map{it.date to it.value}
         val reading=if(newest==null)"—" else simpleValue(newest.value,"",1)
         val weightStreak=DashboardStreak.weight(today,records.map{it.date}.toHashSet())
-        return homeMetricTile("Weight",reading,newest?.let{"kg"},"scaleReading",newest?.sourceName?:"No data",weightStreak,{
+        return homeMetricTile("Weight",reading,newest?.let{"kg"},"scaleReading",weightStreak,{
             if(newest!=null&&previous!=null){
                 val delta=100.0*(newest.value-previous.value)/previous.value
                 val prefix=when{delta>0.00001->"▲ ";delta<-.00001->"▼ ";else->""}
