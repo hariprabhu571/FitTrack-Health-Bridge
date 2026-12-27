@@ -133,6 +133,7 @@ object FitTrackHabits {
         private val syncPrefs = c.getSharedPreferences("fittrack_sync", Context.MODE_PRIVATE)
         private val synced = obj(syncPrefs.getString("days", null))
         private val nutritionPreference = syncPrefs.getString("nutrition_source",null)
+        private val stepPreference = syncPrefs.getString(StepSources.PREF,StepSources.COMBINED).orEmpty()
         private val manualLogs = FitTrackData(c).logs().groupBy { it.date }
         private val localWeights = c.getSharedPreferences("hb411_history", Context.MODE_PRIVATE)
             .getString("records", "").orEmpty().lineSequence()
@@ -152,6 +153,7 @@ object FitTrackHabits {
                 Mode.WEIGHT -> return if ((localWeights[date] ?: 0) > 0 || (day?.optDouble("weight", Double.NaN)?.takeIf { it.isFinite() && it > 0 } != null) || manualLogs[date.toString()].orEmpty().any { it.values["manualWeight"]?.let { v -> v.isFinite() && v > 0 } == true }) 1.0 else null
                 Mode.MANUAL -> return if(sampleSession && NutritionHabitReferenceFixture.isMindfulness(h) && date==logicalToday)0.0 else null
             }
+            if(key=="steps"&&stepPreference.isNotBlank())return StepSources.value(day,stepPreference)
             if(key in NutritionImport.keys) {
                 val imported=NutritionImport.cachedValue(day,key,nutritionPreference)
                 val manualMealValues=manualLogs[date.toString()].orEmpty().filter{it.kind=="food"}.map{it.values[key]}
@@ -197,6 +199,7 @@ object FitTrackHabits {
             }
             if(value(h,date)==null)return null
             if(sampleSession)return "Sample records"
+            if(key=="steps"&&stepPreference.isNotBlank())return StepSources.label(stepPreference)?:stepPreference
             if(key !in NutritionImport.keys && day?.optDouble(key,Double.NaN)?.let{it.isFinite() && it>=0}==true){
                 val origin=day?.optString(key+"Source").orEmpty()
                 return if(origin.isBlank())"Health Connect" else "Health Connect · $origin"
@@ -218,6 +221,7 @@ object FitTrackHabits {
                 }
                 val day = synced.optJSONObject(date.toString())
                 val updated = if(key in NutritionImport.keys && NutritionImport.cachedValue(day,key,nutritionPreference)==null) 0L
+                else if(key=="steps")StepSources.timestamp(day,stepPreference)
                 else day?.optLong(key + "UpdatedAt", 0L) ?: 0L
                 val endOfDay = date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 if (updated < endOfDay) observed = null
@@ -266,6 +270,45 @@ object FitTrackHabits {
             .count { it == Status.COMPLETE }
         return Summary(states.count { it == Status.COMPLETE }, states.count { it == Status.MISSED },
             states.count { it == Status.NO_DATA || it == Status.PENDING }, current, best)
+    }
+    /** Home is an actionable list, distinct from the recorded outcome/history. */
+    fun pendingHomeItems(items:List<DailyItem>):List<DailyItem> =
+        items.filter{it.status==Status.PENDING || it.status==Status.NO_DATA}
+    fun homeResolvedMessage(items:List<DailyItem>):String =
+        if(items.isNotEmpty()&&items.all{it.status==Status.COMPLETE})"All habits completed for today"
+        else "No pending habits for today"
+
+    private val homeIconPresets=setOf("shoe","water","moon","nutrition","workout","lotus","goal","report","sun","edit","pulse")
+    /** A habit's icon describes the habit, not its completion. Match the editor's
+     * saved vector presets and legacy emoji, with a non-checkmark category fallback. */
+    fun homeHabitIcon(item:DailyItem,configured:String?):String{
+        val stable=configured?.removePrefix("icon:")
+        if(configured?.startsWith("icon:")==true&&stable!=null&&stable in homeIconPresets)return stable
+        when(configured){
+            "👟"->return "shoe";"💧"->return "water";"🌙"->return "moon";"🥗"->return "nutrition";"💪"->return "workout"
+            "🧘"->return "lotus";"🎯"->return "goal";"📚"->return "report";"☀","☀️"->return "sun";"📝"->return "edit"
+            "❤","❤️"->return "pulse"
+        }
+        val name=item.name
+        return when(item.mode){
+            Mode.STEPS->"shoe"
+            Mode.PROTEIN,Mode.CALORIES->"nutrition"
+            Mode.SLEEP->"sleepbed"
+            Mode.WATER->"water"
+            Mode.WEIGHT->"measure"
+            Mode.EXERCISE->"workout"
+            Mode.MANUAL->when{
+                name.contains("wake",true)||name.contains("morning",true)->"sun"
+                name.contains("water",true)||name.contains("hydration",true)->"water"
+                name.contains("protein",true)||name.contains("nutrition",true)->"nutrition"
+                name.contains("gym",true)||name.contains("workout",true)||name.contains("exercise",true)->"workout"
+                name.contains("sleep",true)->"sleepbed"
+                name.contains("mindfulness",true)||name.contains("meditat",true)->"lotus"
+                name.contains("reading",true)||name.contains("book",true)->"report"
+                name.contains("journal",true)->"edit"
+                else->"goal"
+            }
+        }
     }
     fun todayItems(c: Context): List<DailyItem> {
         val today = Demo.today(c)

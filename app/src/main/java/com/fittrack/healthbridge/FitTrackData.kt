@@ -80,5 +80,9 @@ class FitTrackData(private val context: Context) {
     }
     fun get(key:String, default:String="") = prefs.getString(key,default) ?: default
     fun set(key:String,value:String) { prefs.edit().putString(key,value).apply() }
+    fun sleepGoalRange() = SleepGoalRange.fromStored(prefs.getString("goal_sleepHours",null),prefs.getString("goal_sleepHours_max",null))
+    fun setSleepGoalRange(range:SleepGoalRange) {
+        prefs.edit().putString("goal_sleepHours",range.minimum.toString()).putString("goal_sleepHours_max",range.maximum.toString()).apply()
+    }
     fun target(metric:String) = get("goal_"+metric).toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
 }

@@ -368,9 +368,12 @@ class MainActivity : ComponentActivity(), DemoSession {
         return parsedDays
     }
     private fun nutritionPreference()=syncPrefs.getString("nutrition_source",null)
+    private fun stepSourcePreference()=syncPrefs.getString(StepSources.PREF,StepSources.COMBINED).orEmpty()
+    private fun stepSourceName(origin:String)=StepSources.label(origin)?:writerName(origin,true)
     private fun synced(d:LocalDate,key:String):Double? {
         val cachedDay=daysJson().optJSONObject(d.toString())
-        return if(key in NutritionImport.keys) NutritionImport.cachedValue(cachedDay,key,nutritionPreference())
+        return if(key=="steps")StepSources.value(cachedDay,stepSourcePreference())
+        else if(key in NutritionImport.keys) NutritionImport.cachedValue(cachedDay,key,nutritionPreference())
         else cachedDay?.optDouble(key)?.takeIf { it.isFinite() && it>=0 }
     }
     /** Non-Timeline demo boards depict separate approved examples. Keep seeded alternate rows
@@ -385,6 +388,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     // Imported nutrition is preferred, not summed with manual records, avoiding cross-source double-counting.
     private fun daily(d:LocalDate,key:String):Double? {
         val value=synced(d,key)
+        if(key=="steps"&&stepSourcePreference().isNotBlank())return value
         if(key !in NutritionImport.keys)return value?:local(d,key)
         val manualMealValues=data.logs().filter{it.date==d.toString() && it.kind=="food"}.map{it.values[key]}
         val hasImported=NutritionImport.hasCachedNutrition(daysJson().optJSONObject(d.toString()),nutritionPreference())
@@ -393,6 +397,13 @@ class MainActivity : ComponentActivity(), DemoSession {
     private fun source(d:LocalDate,key:String):String{
         if(synced(d,key)!=null){
             if(demoSession)return "Sample data"
+            if(key=="steps"){
+                val selected=stepSourcePreference()
+                if(selected.isNotBlank())return stepSourceName(selected)
+                val origins=daysJson().optJSONObject(d.toString())?.optString("stepsSource").orEmpty()
+                    .split(",").map{it.trim()}.filter{it.isNotBlank()&&it!="Health Connect"}
+                return if(origins.isEmpty())"Health Connect" else origins.joinToString(" · "){stepSourceName(it)}
+            }
             val cachedDay=daysJson().optJSONObject(d.toString())
             val raw=cachedDay?.optString(key+"Source").orEmpty().ifBlank {
                 if(key in NutritionImport.keys)cachedDay?.optString("mealsSource").orEmpty() else ""
@@ -589,7 +600,27 @@ class MainActivity : ComponentActivity(), DemoSession {
         val calorieGoal=data.target("calories")
         val sleepGoal=sleepTarget()
         val waterGoal=data.target("water")
-        val stepsTile=homeMetricTile("Steps",simpleValue(steps,""),null,"shoe",source(today,"steps"),{
+        // An explicitly partial cached total or failed/stale refresh is not a confirmed
+        // missed target. Do not bridge a gap or falsely claim failure while awaiting backfill.
+        fun unverified(date:LocalDate,key:String):Boolean {
+            if(demoSession || date>=today)return false
+            val close=date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val cached=synced(date,key)
+            val stamp=if(key=="steps")StepSources.timestamp(daysJson().optJSONObject(date.toString()),stepSourcePreference())
+                else daysJson().optJSONObject(date.toString())?.optLong(key+"UpdatedAt",0L)?:0L
+            if(cached!=null && stamp<close)return true
+            val lastSync=syncPrefs.getLong("last_sync",0L)
+            return cached==null && local(date,key)==null && lastSync in 1L until close
+        }
+        val stepsStreak=DashboardStreak.minimum(today,data.target("steps"),{unverified(it,"steps")}){daily(it,"steps")}
+        val proteinStreak=DashboardStreak.minimum(today,proteinGoal,{unverified(it,"protein")}){daily(it,"protein")}
+        val calorieLogging=DashboardStreak.calories(today,{unverified(it,"calories")}){daily(it,"calories")}
+        val sleepRange=data.sleepGoalRange()
+        val sleepStreak=DashboardStreak.count(today,DashboardStreak.Kind.GOAL,{unverified(it,"sleepHours")}){date->
+            sleepRange.contains(sleepRawReading(date)?.amount)
+        }
+        val waterStreak=DashboardStreak.minimum(today,waterGoal,{unverified(it,"water")}){waterReading(it)?.amount}
+        val stepsTile=homeMetricTile("Steps",simpleValue(steps,""),null,"shoe",source(today,"steps"),stepsStreak,{
             val trend=if(steps!=null&&previousSteps!=null&&previousSteps>0&&steps!=previousSteps){
                 val prefix=if(steps>previousSteps)"▲ " else "▼ "
                 android.text.SpannableString(prefix+stepsChange).apply{
@@ -601,14 +632,16 @@ class MainActivity : ComponentActivity(), DemoSession {
             val points=series("Steps",7)
             if(points.size>=2)addView(HomeSparkline(points,today,originalHome && steps==8420.0 && previousSteps==7518.0),LinearLayout.LayoutParams(-1,homeRoom(23)).apply{topMargin=dp(3);if(!stacked)marginEnd=-dp(1)})
         }){openSteps(today)}
-        val proteinTile=homeMetricTile("Protein",if(proteinGoal==null)simpleValue(protein,"g") else simpleValue(protein,""),proteinGoal?.let{"/"+simpleValue(it,"g")},"nutrition",source(today,"protein"),{
+        val proteinTile=homeMetricTile("Protein",if(proteinGoal==null)simpleValue(protein,"g") else simpleValue(protein,""),proteinGoal?.let{"/"+simpleValue(it,"g")},"nutrition",source(today,"protein"),proteinStreak,{
             homeProgress(this,protein,proteinGoal,"g",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(181,169,249) else palette.accent)
         }){day=today;open("Nutrition")}
         val weightTile=homeWeightTile(today)
-        val caloriesTile=homeMetricTile("Calories",if(calorieGoal==null)simpleValue(calories,"kcal") else simpleValue(calories,""),calorieGoal?.let{"/"+simpleValue(it,"kcal")},"flame",source(today,"calories"),{
-            homeProgress(this,calories,calorieGoal,"kcal",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(181,169,249) else palette.accent)
+        val caloriesTile=homeMetricTile("Calories",if(calorieGoal==null)simpleValue(calories,"kcal") else simpleValue(calories,""),calorieGoal?.let{"/"+simpleValue(it,"kcal")},"flame",source(today,"calories"),calorieLogging,{
+            // A recorded calorie total is not evidence of a nutritionally sufficient day.
+            // Show the comparison neutrally; do not reward being below a calorie limit.
+            addView(homeUiText(DashboardStreak.calorieBudgetLabel(calories,calorieGoal),9.7f,true))
         }){day=today;nutritionPeriod=0;open("Nutrition")}
-        val sleepTile=homeMetricTile("Sleep",sleepText,null,"moonstar",sleepObservation?.writer?:"No data",{
+        val sleepTile=homeMetricTile("Sleep",sleepText,null,"moonstar",sleepObservation?.writer?:"No data",sleepStreak,{
             val originalSleep=demoSession && sleepGoal==7.5 && today==HomeTimelineReferenceFixture.day && sleep!=null && kotlin.math.abs(sleep-(7.0+20.0/60.0))<.001 &&
                 data.logs().none{it.date==today.toString() && it.kind=="sleep" && HomeTimelineReferenceFixture.recordKind(it.id)!="sleep"}
             if(originalSleep){
@@ -621,10 +654,10 @@ class MainActivity : ComponentActivity(), DemoSession {
             }else{
                 homeProgress(this,sleep,sleepGoal,"h",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(181,169,249) else palette.accent,showLabel=false)
                 val points=series("Sleep",7)
-                addView(homeUiText("${points.size}/7 nights recorded",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
+                addView(homeUiText("${sleepRange.label} · ${points.size}/7 nights",10.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(2)})
             }
         }){navigateDestination("Sleep")}
-        val waterTile=homeMetricTile("Water",if(waterGoal==null)simpleValue(water,"L",1) else simpleValue(water,"",1),waterGoal?.let{"/"+simpleValue(it,"L",1)},"water",waterReading(today)?.writer?:"No data",{
+        val waterTile=homeMetricTile("Water",if(waterGoal==null)simpleValue(water,"L",1) else simpleValue(water,"",1),waterGoal?.let{"/"+simpleValue(it,"L",1)},"water",waterReading(today)?.writer?:"No data",waterStreak,{
             homeProgress(this,water,waterGoal,"L",if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(144,214,253) else palette.accent,segments=4)
         }){day=today;logDialog("water")}
         listOf(stepsTile to proteinTile,weightTile to caloriesTile,sleepTile to waterTile).forEach{(a,b)->
@@ -637,7 +670,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
         }
 
-        val pendingHabits=habits.filter{it.status!=FitTrackHabits.Status.COMPLETE}
+        val pendingHabits=FitTrackHabits.pendingHomeItems(habits)
         val compact=!stacked && !accessible
         val habitHeight=if(compact)Math.round(40f*homeRoomFactor()) else 48
         val titleRow=row().apply{
@@ -651,7 +684,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(habits.isEmpty()){
             val empty=uiCard(10);menuRow(empty,"plus","Add your first habit"){launch(HabitsActivity::class.java)};add(content,empty,2)
         }else if(pendingHabits.isEmpty()){
-            add(content,homeUiText("All habits completed for today",11f,true).apply{setPadding(dp(8),dp(6),dp(8),dp(6))},2)
+            add(content,homeUiText(FitTrackHabits.homeResolvedMessage(habits),11f,true).apply{setPadding(dp(8),dp(6),dp(8),dp(6))},2)
         }else pendingHabits.forEach{item->
             val r=row().apply{
                 setPadding(dp(10),dp(2),dp(5),dp(2));minimumHeight=dp(habitHeight)
@@ -663,15 +696,12 @@ class MainActivity : ComponentActivity(), DemoSession {
             val quantitative=habit?.isQuantitative==true
             val isManual=item.mode==FitTrackHabits.Mode.MANUAL&&!quantitative
             val statusColour=when(item.status){FitTrackHabits.Status.COMPLETE->if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(161,241,188) else palette.success;FitTrackHabits.Status.MISSED->palette.missed;else->palette.secondaryText}
-            val visualIcon=when {
-                item.mode==FitTrackHabits.Mode.STEPS->"shoe"
-                item.mode==FitTrackHabits.Mode.PROTEIN || (isManual && item.name.contains("protein",true))->"nutrition"
-                item.mode==FitTrackHabits.Mode.SLEEP->"sleepbed"
-                isManual && (item.name.contains("water",true)||item.name.contains("hydration",true))->"water"
-                isManual && (item.name.contains("gym",true)||item.name.contains("workout",true))->"workout"
-                isManual && item.name.contains("sleep",true)->"sleepbed"
-                isManual && item.name.contains("mindfulness",true)->"lotus"
-                else->habitIcon(item.mode)
+            val visualIcon=FitTrackHabits.homeHabitIcon(item,habit?.icon)
+            val visualIconLabel=when(visualIcon){
+                "shoe"->"Steps";"moon","sleepbed"->"Sleep";"sun"->"Morning"
+                "lotus"->"Mindfulness";"report"->"Reading";"edit"->"Journal"
+                "pulse"->"Wellbeing";"workout"->"Exercise";"measure"->"Weight"
+                else->visualIcon.replaceFirstChar{it.uppercase()}
             }
             r.addView(smallIcon(visualIcon,if(item.mode==FitTrackHabits.Mode.STEPS||visualIcon=="nutrition")palette.secondaryText else if(visualIcon=="lotus"&&FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,21),LinearLayout.LayoutParams(dp(32),dp(habitHeight)).apply{marginEnd=dp(10)})
             val detail=when(item.status){
@@ -685,7 +715,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 if(compact)textScaleX=1f
                 gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(maxOf(48,habitHeight))
                 contentDescription=item.name+", "+detail+(if(observed==null)"" else ", observed "+(if(quantitative)observed.toString().removeSuffix(".0") else number(observed,1))+" "+(habit?.unitLabel?:item.mode.unit))+
-                    (if(quantitative&&habit!=null)", goal "+habit.target.toString().removeSuffix(".0")+" "+habit.customUnit else "")
+                    (if(quantitative&&habit!=null)", goal "+habit.target.toString().removeSuffix(".0")+" "+habit.customUnit else "")+", habit icon: "+visualIconLabel
                 isFocusable=true;isClickable=true;setOnClickListener{habitDetail(item.id,quantitative)}
             }
             r.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
@@ -735,20 +765,22 @@ class MainActivity : ComponentActivity(), DemoSession {
         @Deprecated("Deprecated in Android") override fun getOpacity()=android.graphics.PixelFormat.TRANSLUCENT
     }
     private enum class DailyGoalStatus(val label:String){
-        MET("Goal met"),BELOW("Below goal"),PENDING("Pending"),PARTIAL("Partial data"),
+        MET("Goal met"),BELOW("Below goal"),ABOVE("Above goal"),PENDING("Pending"),PARTIAL("Partial data"),
         NO_GOAL("No goal"),NO_DATA("No data"),FUTURE("Future")
     }
     private fun dailyGoalStatus(date:LocalDate,today:LocalDate,key:String,value:Double?,goal:Double?,writer:String):DailyGoalStatus{
         if(date>today)return DailyGoalStatus.FUTURE
         if(value==null||!value.isFinite()||value<0)return DailyGoalStatus.NO_DATA
         if(goal==null||!goal.isFinite()||goal<=0)return DailyGoalStatus.NO_GOAL
+        if(key=="sleepHours" && value > data.sleepGoalRange().maximum+1e-9)return DailyGoalStatus.ABOVE
         if(value+1e-9>=goal)return DailyGoalStatus.MET
         if(date==today)return DailyGoalStatus.PENDING
         // A historical synced total last read before that day closed is only a
         // partial observation, not proof that the full-day target was missed.
         val cached=synced(date,key)
         if(writer!="Manual"&&cached!=null&&kotlin.math.abs(cached-value)<1e-7){
-            val updated=daysJson().optJSONObject(date.toString())?.optLong(key+"UpdatedAt",0L)?:0L
+            val updated=if(key=="steps")StepSources.timestamp(daysJson().optJSONObject(date.toString()),stepSourcePreference())
+                else daysJson().optJSONObject(date.toString())?.optLong(key+"UpdatedAt",0L)?:0L
             val closed=date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
             if(updated<closed)return DailyGoalStatus.PARTIAL
         }
@@ -756,7 +788,7 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun dailyGoalTint(status:DailyGoalStatus,neutral:Int)=when(status){
         DailyGoalStatus.MET->palette.success
-        DailyGoalStatus.BELOW->palette.missed
+        DailyGoalStatus.BELOW,DailyGoalStatus.ABOVE->palette.missed
         else->neutral
     }
     private var stepsPeriod=0
@@ -796,6 +828,44 @@ class MainActivity : ComponentActivity(), DemoSession {
                 ActivityEnergyMath.reading(null,recordedSteps(date),height,
                     ActivityEnergyMath.latestWeightAtOrBefore(date,weights)).also{readings[date]=it}
         }
+    }
+    private fun stepSourceCard(dates:List<LocalDate>){
+        val selectedSource=stepSourcePreference()
+        val available=StepSources.origins(daysJson()).toMutableSet().apply{if(selectedSource.isNotBlank())add(selectedSource)}
+        val selectedName=if(selectedSource.isBlank())"Health Connect combined" else stepSourceName(selectedSource)
+        val card=s24Card(11,12)
+        val choice=s24Action("Steps source · $selectedName","Choose steps source","shoe",compact=true){
+            val keys=listOf(StepSources.COMBINED)+available.sortedBy(::stepSourceName)
+            val labels=keys.map{if(it.isBlank())"Health Connect combined" else stepSourceName(it)}
+            val dialog=AlertDialog.Builder(this@MainActivity).setTitle("Steps source")
+                .setSingleChoiceItems(labels.toTypedArray(),keys.indexOf(selectedSource)){d,index->
+                    syncPrefs.edit().putString(StepSources.PREF,keys[index]).apply()
+                    d.dismiss();render()
+                }.setNegativeButton("Cancel",null).show()
+            FitScreen.tint(this@MainActivity,dialog)
+        }
+        card.addView(choice,LinearLayout.LayoutParams(-1,-2))
+        val combined=dates.mapNotNull{StepSources.value(daysJson().optJSONObject(it.toString()),null)}.let{if(it.isEmpty())null else it.sum()}
+        card.addView(uiText("Combined · "+simpleValue(combined,"steps",0),13f,bold=true))
+        val sourceTotals=available.sortedBy(::stepSourceName).mapNotNull{origin->
+            val byDay=dates.mapNotNull{StepSources.value(daysJson().optJSONObject(it.toString()),origin)}
+            if(byDay.isEmpty())null else Triple(origin,byDay.sum(),byDay.size)
+        }
+        if(sourceTotals.isEmpty())card.addView(uiText("No source breakdown for this period. Sync to fetch available sources.",12f,true))
+        else sourceTotals.forEach{(origin,total,count)->
+            val line=row().apply{gravity=Gravity.CENTER_VERTICAL}
+            line.addView(uiText(stepSourceName(origin)+(if(dates.size>1)" · $count/${dates.size} days" else ""),12.5f,true),LinearLayout.LayoutParams(0,-2,1f))
+            line.addView(uiText(simpleValue(total,"steps",0),13f,bold=true))
+            card.addView(line,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+        }
+        card.addView(uiText("Source totals can overlap. Combined uses Health Connect priority, not their sum.",11.5f,true))
+        if(!demoSession){
+            val status=runCatching{JSONObject(syncPrefs.getString("availability","{}").orEmpty()).optString("stepSources")}.getOrDefault("")
+            if(status.isNotBlank()&&status!="ok"&&status!="no records")card.addView(uiText("Source refresh unavailable; showing last saved source totals.",11.5f,true))
+        }
+        if(!demoSession&&selectedSource.isNotBlank()&&dates.any{StepSources.value(daysJson().optJSONObject(it.toString()),selectedSource)==null})
+            card.addView(uiText("Dates without this source remain unknown; choose combined to view older records.",11.5f,true))
+        add(content,card,8)
     }
     private fun stepsPage(){
         val today=Demo.today(this@MainActivity)
@@ -952,6 +1022,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(s24Text(if(isDaily)"Health Connect · Not walking-specific" else "${allActivityEnergyValues.size} of $span days shared · Not walking-specific",12f,true))
             }
         },8)
+        if(isSteps)stepSourceCard(dates)
         caption(content,"Walking estimate: recorded steps, step length ≈40% of saved height, latest weight recorded on or before that date, and flat-walking net energy ≈0.5 kcal/kg/km. No estimate without these inputs. All-activity calories and food intake are separate; fat burned is not measured.")
         if(!demoSession&&(distance==null||totalEnergy==null))link(content,"Review activity data access"){open("Data sync")}
         val chartSpan=if(isDaily)7 else span
@@ -1275,13 +1346,29 @@ class MainActivity : ComponentActivity(), DemoSession {
         val mins=Math.round(hours*60)
         return "${mins/60}h ${mins%60}m"
     }
-    private fun homeMetricTile(name:String,value:String,suffix:String?,icon:String,recordSource:String,body:LinearLayout.()->Unit,click:()->Unit):LinearLayout=uiCard(12).apply {
+    private fun homeStreakBadge(streak:DashboardStreak.Count):View=row().apply {
+        val recordedCount=streak.days?:0
+        val tint=if(streak.kind.reward&&recordedCount>0) {
+            if(FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(255,181,104)
+            else android.graphics.Color.rgb(157,74,20)
+        }else palette.secondaryText
+        addView(smallIcon(if(streak.kind.reward)"flame" else "calendar",tint,14),LinearLayout.LayoutParams(dp(15),dp(20)))
+        addView(homeUiText(streak.display,9.5f,bold=true).apply{
+            setTextColor(tint);fontFeatureSettings="tnum";includeFontPadding=false
+            maxLines=1;gravity=Gravity.CENTER_VERTICAL
+        },LinearLayout.LayoutParams(-2,-2))
+        setPadding(dp(3),0,0,0)
+        contentDescription=streak.description(demoSession)
+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+    private fun homeMetricTile(name:String,value:String,suffix:String?,icon:String,recordSource:String,streak:DashboardStreak.Count,body:LinearLayout.()->Unit,click:()->Unit):LinearLayout=uiCard(12).apply {
         referenceSurface(this,12)
         minimumHeight=homeRoom(108);setPadding(dp(14),dp(8),dp(13),dp(8))
         foreground=FitTrackUi.ripple(this@MainActivity,android.graphics.Color.TRANSPARENT,12)
         addView(row().apply{
             addView(smallIcon(icon,if(icon in listOf("nutrition","sleep","moonstar") && FitTrackTheme.isDark(this@MainActivity))android.graphics.Color.rgb(185,176,241) else palette.accent,20),LinearLayout.LayoutParams(dp(26),dp(24)).apply{marginEnd=dp(5)})
-            addView(homeUiText(name,10.2f,true),LinearLayout.LayoutParams(0,-2,1f))
+            addView(homeUiText(name,10.2f,true).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,-2,1f))
+            addView(homeStreakBadge(streak),LinearLayout.LayoutParams(-2,-2))
         })
         val headline=value+(suffix?.let{" $it"}?:"")
         val amount=android.text.SpannableString(headline)
@@ -1298,12 +1385,13 @@ class MainActivity : ComponentActivity(), DemoSession {
         if(!demoSession && recordSource!="No data")addView(homeUiText(recordSource,9.5f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(1)})
         val spoken=mutableListOf<String>()
         fun describeChild(view:View){
+            if(view.contentDescription==streak.description(demoSession))return
             if(view is TextView){val text=view.text.toString();if(text !in listOf(name,headline,recordSource))spoken.add(text)}
             else if(view is android.view.ViewGroup)(0 until view.childCount).forEach{describeChild(view.getChildAt(it))}
             else view.contentDescription?.toString()?.takeIf{it.isNotBlank()}?.let{spoken.add(it)}
         }
         (0 until childCount).forEach{describeChild(getChildAt(it))}
-        contentDescription=(listOf(name,headline,recordSource)+spoken).joinToString(", ")
+        contentDescription=(listOf(name,headline,recordSource)+spoken+streak.description(demoSession)).joinToString(", ")
         isFocusable=true;isClickable=true;setOnClickListener{click()}
     }
     private fun homeProgress(parent:LinearLayout,value:Double?,target:Double?,unit:String,tint:Int,showLabel:Boolean=true,segments:Int=1){
@@ -1479,7 +1567,8 @@ class MainActivity : ComponentActivity(), DemoSession {
         val comparisonLabel=if(yesterday!=null)"vs yesterday" else "vs last check-in"
         val points=matching.filter{it.date>=today.minusDays(6)}.distinctBy{it.date}.sortedBy{it.date}.map{it.date to it.value}
         val reading=if(newest==null)"—" else simpleValue(newest.value,"",1)
-        return homeMetricTile("Weight",reading,newest?.let{"kg"},"scaleReading",newest?.sourceName?:"No data",{
+        val weightStreak=DashboardStreak.weight(today,records.map{it.date}.toHashSet())
+        return homeMetricTile("Weight",reading,newest?.let{"kg"},"scaleReading",newest?.sourceName?:"No data",weightStreak,{
             if(newest!=null&&previous!=null){
                 val delta=100.0*(newest.value-previous.value)/previous.value
                 val prefix=when{delta>0.00001->"▲ ";delta<-.00001->"▼ ";else->""}
@@ -2344,7 +2433,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
             val goal=(if(key=="sleepHours")sleepTarget() else data.target(key))?.takeIf{it.isFinite()&&it>0}
             val target=goal?.let{g->when(key){
-                "sleepHours"->s24SleepAmount(g)
+                "sleepHours"->data.sleepGoalRange().label
                 "water"->s24WaterAmount(g)
                 "protein"->simpleValue(g,"g",0)
                 else->simpleValue(g,"steps",0)
@@ -2961,13 +3050,6 @@ class MainActivity : ComponentActivity(), DemoSession {
     }
     private fun nutritionAmount(value:Double?,unit:String,digits:Int=1):String =
         value?.takeIf{it.isFinite() && it>=0}?.let{number(it,digits)+" "+unit}?:"—"
-    private fun nutrientDisplay(key:String,value:Double?):Pair<String,String>{
-        val match=Regex("""^(.*)\s+\(([^()]*)\)$""").matchEntire(key)
-        val title=(match?.groupValues?.get(1)?:key).let{if(it=="Dietary fiber")"Fiber" else it}
-        val unit=match?.groupValues?.get(2).orEmpty()
-        val amount=value?.takeIf{it.isFinite() && it>=0}?.let{java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()+(if(unit.isBlank())"" else " "+unit)}?:"—"
-        return title to amount
-    }
     private fun importedNutrients(parent:LinearLayout,meals:List<JSONObject>,showCommon:Boolean=false){
         val extras=meals.map{it.optJSONObject("extras")}
         val supplied=extras.flatMap{it?.keys()?.asSequence()?.toList().orEmpty()}.distinct()
@@ -2980,7 +3062,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         keys.forEach{key->
             val values=extras.map{it?.optDouble(key)?.takeIf{n->n.isFinite() && n>=0}}
             val total=NutritionPresentation.nutrientTotal(values)
-            val (name,amount)=nutrientDisplay(key,total.value)
+            val (name,amount)=NutritionPresentation.nutrientDisplay(key,total.value)
             nutritionValueRow(parent,name,amount,if(total.supplied in 1 until total.records)"${total.supplied} of ${total.records} records supplied this value" else null)
         }
     }
@@ -3270,34 +3352,38 @@ class MainActivity : ComponentActivity(), DemoSession {
     private var sleepPeriod=0
 
     private fun sleepRawReading(date:LocalDate)=s24Daily(date,"sleepHours",demoSession)
-    private fun sleepTarget()=data.target("sleepHours")?.takeIf{it<=24.0}
-    private fun sleepGoalMet(duration:Double?,goal:Double?) =
-        duration!=null&&goal!=null&&duration+1e-9>=goal
-    private fun sleepPercent(duration:Double?,goal:Double?):String? {
-        if(duration==null||goal==null)return null
-        val percent=duration/goal*100.0
-        return if(percent.isFinite()&&percent<100000.0)"${Math.round(percent)}% of goal" else "Above target"
+    private fun sleepTarget()=data.sleepGoalRange().minimum
+    private fun sleepGoalMet(duration:Double?,goal:SleepGoalRange) = goal.contains(duration)
+    private fun sleepRecordedStatus(date:LocalDate,reading:S24Daily?,goal:SleepGoalRange):String {
+        val status=goal.status(reading?.amount)
+        if(!demoSession&&status=="Below goal"&&reading!=null&&date<Demo.today(this)&&reading.writer!="Manual"){
+            val close=date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            if((daysJson().optJSONObject(date.toString())?.optLong("sleepHoursUpdatedAt",0L)?:0L)<close)return "Partial data"
+        }
+        return status
     }
 
     private fun editSleepGoal(){
-        val initial=sleepTarget()
-        val amount=field("Sleep target (hours)",initial?.toString().orEmpty())
+        val initial=data.sleepGoalRange()
+        val minimum=field("Minimum sleep (hours)",initial.minimum.toString())
+        val maximum=field("Maximum sleep (hours)",initial.maximum.toString())
         val form=col().apply{
             setPadding(dp(19),dp(10),dp(19),dp(12))
-            addView(uiText("Set your daily sleep duration in hours.",15f,bold=true))
-            addView(uiText("For example, 7.5 hours is 7h 30m. This updates the Sleep target in Goals & Plan only.",13f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
-            addView(amount,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+            addView(uiText("Set your daily sleep range in hours.",15f,bold=true))
+            addView(uiText("For example, 7–9 hours. Both bounds are included.",13f,true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+            addView(minimum,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+            addView(maximum,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         }
         val popup=AlertDialog.Builder(this).setTitle("Sleep goal").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",null).show()
         FitScreen.tint(this,popup)
         popup.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            val value=amount.text.toString().trim().replace(',','.').toDoubleOrNull()
-            if(value==null||!value.isFinite()||value<=0||value>24){
-                amount.error="Enter a positive sleep target up to 24 hours"
-                amount.requestFocus();return@setOnClickListener
+            val low=minimum.text.toString().trim().replace(',','.').toDoubleOrNull()
+            val high=maximum.text.toString().trim().replace(',','.').toDoubleOrNull()
+            if(low==null||high==null||!SleepGoalRange.valid(low,high)){
+                maximum.error="Enter a range with 0 < minimum < maximum ≤ 24"
+                maximum.requestFocus();return@setOnClickListener
             }
-            // Same setting and valid range as Goals & Plan. Do not modify its optional due date or any other goals.
-            data.set("goal_sleepHours",value.toString())
+            data.setSleepGoalRange(SleepGoalRange(low,high))
             popup.dismiss();render();toast("Sleep goal updated")
         }
     }
@@ -3330,21 +3416,17 @@ class MainActivity : ComponentActivity(), DemoSession {
         sleepDayNavigation()
         val raw=sleepRawReading(day)
         val current=raw?.takeIf{it.amount.isFinite()&&it.amount in 0.0..24.0}
-        val goal=sleepTarget()
+        val goal=data.sleepGoalRange()
         val met=sleepGoalMet(current?.amount,goal)
-        val percent=sleepPercent(current?.amount,goal)
         val status=when{
             raw!=null&&current==null->"Check recorded duration"
-            current==null->"No recorded sleep duration"
-            goal==null->"Target not set"
-            met->"Goal met · "+percent.orEmpty()
-            else->"Below goal · "+percent.orEmpty()
+            else->sleepRecordedStatus(day,current,goal)
         }
         val ringSize=dp(minOf(190,(resources.configuration.screenWidthDp-96)*58/100).coerceAtLeast(125))
         val hero=nutritionCard().apply{
             gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(12),dp(10),dp(12),dp(12))
             val ring=FrameLayout(this@MainActivity)
-            ring.addView(HabitNutritionCharts.Ring(this@MainActivity,NutritionImport.targetProgress(current?.amount,goal)),FrameLayout.LayoutParams(-1,-1))
+            ring.addView(HabitNutritionCharts.Ring(this@MainActivity,NutritionImport.targetProgress(current?.amount,goal.minimum)),FrameLayout.LayoutParams(-1,-1))
             val center=col().apply{
                 gravity=Gravity.CENTER
                 addView(smallIcon("moonstar",s24Violet,21),LinearLayout.LayoutParams(dp(24),dp(24)))
@@ -3356,7 +3438,7 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
             ring.addView(center,FrameLayout.LayoutParams(-1,-1))
             ring.contentDescription="Sleep Duration · "+(current?.let{s24SleepAmount(it.amount)}?:"No valid recorded duration")+
-                (goal?.let{" · Target "+s24SleepAmount(it)}?:" · Target not set")+" · $status"
+                " · Target "+goal.label+" · $status"
             if(raw!=null){
                 ring.isClickable=true;ring.isFocusable=true
                 ring.contentDescription="${ring.contentDescription} · View sleep records"
@@ -3368,9 +3450,9 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(col().apply{
                     gravity=Gravity.CENTER_VERTICAL
                     addView(uiText("Sleep goal",13.5f,true))
-                    addView(uiText(goal?.let(::s24SleepAmount)?:"Not set",23f,bold=true))
+                    addView(uiText(goal.label,23f,bold=true))
                     addView(uiText(status,13.5f,bold=true).apply{
-                        setTextColor(if(met)palette.success else if(current!=null&&goal!=null)palette.missed else palette.secondaryText)
+                        setTextColor(if(met)palette.success else if(current!=null&&status!="Partial data")palette.missed else palette.secondaryText)
                     },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
                 },LinearLayout.LayoutParams(0,-2,1f))
             },LinearLayout.LayoutParams(-1,-2))
@@ -3409,8 +3491,8 @@ class MainActivity : ComponentActivity(), DemoSession {
         val raw=elapsed.associateWith(::sleepRawReading)
         val readings=raw.mapValues{(_,entry)->entry?.takeIf{it.amount.isFinite()&&it.amount in 0.0..24.0}}
         val durations=readings.values.mapNotNull{it?.amount}
-        val goal=sleepTarget()
-        val met=goal?.let{target->durations.count{sleepGoalMet(it,target)}}
+        val goal=data.sleepGoalRange()
+        val met=durations.count{sleepGoalMet(it,goal)}
         val avg=durations.takeIf{it.isNotEmpty()}?.average()
         val overview=nutritionCard().apply{
             val header=if(nutritionStacked())col() else row()
@@ -3421,14 +3503,13 @@ class MainActivity : ComponentActivity(), DemoSession {
             val tiles=if(nutritionStacked())col() else row().apply{gravity=Gravity.TOP}
             nutritionMetric(tiles,"Average sleep",avg?.let(::s24SleepAmount)?:"—","sleepbed",valueSize=22f,iconTint=s24Violet)
             nutritionMetric(tiles,"Days with records","${durations.size}/${elapsed.size}","calendar",valueSize=22f)
-            nutritionMetric(tiles,"Sleep goal",goal?.let(::s24SleepAmount)?:"—","goal",valueSize=22f)
+            nutritionMetric(tiles,"Sleep goal",goal.label,"goal",valueSize=22f)
             add(this,tiles,7)
             val score=when{
-                goal==null->"Sleep goal not set"
                 durations.isEmpty()->"No recorded days to evaluate"
                 else->"Goal met days · $met of ${durations.size} recorded days"
             }
-            addView(uiText(score,14.5f,bold=true).apply{setTextColor(if(met!=null&&met>0)palette.success else palette.secondaryText)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(9)})
+            addView(uiText(score,14.5f,bold=true).apply{setTextColor(if(met>0)palette.success else palette.secondaryText)},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(9)})
         }
         s24Place(content,overview,topPx=16,insetPx=7)
         fun navigateMonth(delta:Long){
@@ -3462,9 +3543,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                                 future->"Future day"
                                 duration==null&&raw[date]!=null->"Invalid daily total"
                                 duration==null->"No record"
-                                goal==null->"Recorded"
-                                achieved->"Goal met"
-                                else->"Below goal"
+                                else->sleepRecordedStatus(date,entry,goal)
                             }
                             if(selected)background=GradientDrawable().apply{
                                 setColor(palette.surface);cornerRadius=dp(10).toFloat();setStroke(dp(2),palette.accent)
@@ -3472,8 +3551,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                             addView(uiText(date.dayOfMonth.toString(),13f,future,bold=selected).apply{gravity=Gravity.CENTER})
                             val marker=when{
                                 future->View(this@MainActivity)
-                                duration==null->HabitNutritionCharts.Symbol(this@MainActivity,"dot",palette.secondaryText)
-                                goal==null->HabitNutritionCharts.Symbol(this@MainActivity,"dot",palette.accent)
+                                duration==null||status=="Partial data"->HabitNutritionCharts.Symbol(this@MainActivity,"dot",palette.secondaryText)
                                 achieved->HabitNutritionCharts.Symbol(this@MainActivity,"recorded",palette.success)
                                 else->sleepMissedMarker()
                             }
@@ -3488,8 +3566,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                 addView(line)
             }
             val legend=if(nutritionStacked())col() else row()
-            val keys=if(goal==null)listOf(Triple("•","Recorded",palette.accent),Triple("—","No record",palette.secondaryText))
-                else listOf(Triple("✓","Goal met",palette.success),Triple("×","Below goal",palette.missed),Triple("—","Unknown",palette.secondaryText))
+            val keys=listOf(Triple("✓","Goal met",palette.success),Triple("×","Outside range",palette.missed),Triple("—","Unknown",palette.secondaryText))
             keys.forEach{(symbol,label,tone)->
                 val key=row().apply{
                     gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(28)
@@ -3511,7 +3588,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         val detail=nutritionCard().apply{
             addView(uiText("Selected day: "+nutritionDisplayDate(day),15.5f,bold=true))
             addView(uiText(selected?.let{s24SleepAmount(it.amount)}?:if(raw[day]!=null)"Check recorded duration" else "No recorded duration",26f,bold=true),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-            selected?.let{entry->addView(uiText((sleepPercent(entry.amount,goal)?:"No target")+" · "+entry.writer,13f,true))}
+            selected?.let{entry->addView(uiText(sleepRecordedStatus(day,entry,goal)+" · "+entry.writer,13f,true))}
         }
         s24Place(content,detail,topPx=18,insetPx=7)
     }
@@ -4026,7 +4103,7 @@ class MainActivity : ComponentActivity(), DemoSession {
         fun dueDate(key:String):LocalDate?=runCatching{LocalDate.parse(data.get("goal_due_"+key))}.getOrNull()
         fun targetDisplay(key:String,value:Double?):String{
             if(value==null)return "Not set"
-            if(key=="sleepHours")return homeDuration(value)
+            if(key=="sleepHours")return data.sleepGoalRange().label
             if(key=="weight")return value.toFloat().toString()+" kg"
             val unit=if(key=="exerciseMinutes")"min" else units.getValue(key)
             val digits=java.math.BigDecimal.valueOf(value).stripTrailingZeros().scale().coerceAtLeast(if(key=="water")1 else 0)
@@ -4036,17 +4113,19 @@ class MainActivity : ComponentActivity(), DemoSession {
             val initial=target(key)
             var due=dueDate(key)
             val initialText=if(key=="weight")initial?.toFloat()?.toString().orEmpty() else initial?.toString().orEmpty()
-            val numeric=field("$title target ("+units.getValue(key)+")",initialText).apply{
+            val numeric=field(if(key=="sleepHours")"Minimum sleep (hours)" else "$title target ("+units.getValue(key)+")",initialText).apply{
                 textSize=16f;minHeight=dp(48);minimumHeight=dp(48)
                 setPadding(dp(12),dp(8),dp(12),dp(8))
                 setOnFocusChangeListener{_,focused->
                     background=FitTrackUi.round(this@MainActivity,palette.elevated,11,if(focused)palette.accent else palette.divider)
                 }
             }
+            val sleepMaximum=if(key=="sleepHours")field("Maximum sleep (hours)",data.sleepGoalRange().maximum.toString()) else null
             val box=col().apply{
                 setPadding(dp(18),dp(8),dp(18),dp(11))
-                addView(uiText(if(key=="weight")"Target weight (kg)" else if(key=="exerciseMinutes")"Daily duration (minutes)" else "Daily target ("+units.getValue(key)+")",14f,bold=true))
+                addView(uiText(if(key=="weight")"Target weight (kg)" else if(key=="exerciseMinutes")"Daily duration (minutes)" else if(key=="sleepHours")"Daily sleep range (hours)" else "Daily target ("+units.getValue(key)+")",14f,bold=true))
                 addView(numeric,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+                sleepMaximum?.let{addView(it,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})}
             }
             add(box,uiText("Due date (optional)",13.5f,true),11)
             val dateRow=row()
@@ -4083,10 +4162,11 @@ class MainActivity : ComponentActivity(), DemoSession {
             }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
                 val value=numeric.text.toString().trim().replace(',','.').toDoubleOrNull()
+                val upper=sleepMaximum?.text?.toString()?.trim()?.replace(',','.')?.toDoubleOrNull()
                 val valid=value!=null&&value.isFinite()&&value>0&&when(key){
                     "weight"->value in 25.0..350.0
                     "steps"->value%1.0==0.0
-                    "sleepHours"->value<=24.0
+                    "sleepHours"->upper!=null&&SleepGoalRange.valid(value,upper)
                     "exerciseMinutes"->value<=1440.0
                     else->true
                 }
@@ -4094,7 +4174,7 @@ class MainActivity : ComponentActivity(), DemoSession {
                     numeric.error=when(key){
                         "weight"->"Enter a target from 25 to 350 kg"
                         "steps"->"Enter a positive whole number of steps"
-                        "sleepHours"->"Enter a positive target up to 24 hours"
+                        "sleepHours"->"Enter a range with 0 < minimum < maximum ≤ 24"
                         "exerciseMinutes"->"Enter a positive target up to 1440 minutes"
                         else->"Enter a valid positive target"
                     }
@@ -4111,7 +4191,8 @@ class MainActivity : ComponentActivity(), DemoSession {
                             if(current!=null)putFloat("start",current.toFloat())else remove("start")
                         }.apply()
                     }
-                }else data.set("goal_"+key,n.toString())
+                }else if(key=="sleepHours")data.setSleepGoalRange(SleepGoalRange(n,upper!!))
+                else data.set("goal_"+key,n.toString())
                 data.set("goal_due_"+key,due?.toString().orEmpty())
                 dialog.dismiss();render()
             }

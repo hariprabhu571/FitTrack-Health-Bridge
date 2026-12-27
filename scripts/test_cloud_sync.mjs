@@ -47,6 +47,15 @@ assert.equal((await apply([op(9,4,{restored:true})])).status,'applied');
 await assert.rejects(apply([op(10,0,{x:true},'unknown','bad')]));
 await role(A);
 assert.equal((await db.query('select count(*)::int as n from public.fittrack_sync_documents where revision > 3')).rows[0].n,1);
+// New goal upper bound round trips with the legacy minimum without a server migration.
+const range=await apply([op(11,0,{value:'7'},'goal_sleepHours','goals'),op(12,0,{value:'9'},'goal_sleepHours_max','goals')]);
+assert.equal(range.status,'applied');
+assert.deepEqual((await rows()).filter(x=>x.collection==='goals').map(x=>[x.record_id,x.payload.value]),[['goal_sleepHours','7'],['goal_sleepHours_max','9']]);
+await role(B);
+assert.equal((await rows()).filter(x=>x.collection==='goals').length,0);
+await role(A);
+assert.equal((await apply([op(13,Number(range.receipts[1].revision),{value:'9.5'},'goal_sleepHours_max','goals')])).status,'applied');
+assert.equal((await rows()).find(x=>x.record_id==='goal_sleepHours_max').payload.value,'9.5');
 await db.exec('RESET ROLE');
 await db.query('delete from auth.users where id=$1',[B]);
 assert.equal((await db.query('select count(*)::int as n from public.fittrack_sync_documents where owner_id=$1',[B])).rows[0].n,0);

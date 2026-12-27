@@ -85,6 +85,7 @@ object Demo {
                 row.put(key,value).put(key+"Source",source).put(key+"UpdatedAt",stamp)
             }
             record("steps",when(i){0->8420;1->7518;else->8100+(1700*sin(i*1.93)).toInt()})
+            if(i==0)row.put(StepSources.BREAKDOWN,JSONObject().put("sample.samsung",8100).put("sample.watch",8420)).put(StepSources.STAMP,stamp)
             record("sleepHours",if(i==0) 7+20.0/60 else 7.3+1.1*sin(i*1.74),"Demo sleep")
             record("exerciseMinutes",30+(i*13)%45)
             record("water",2.0+(i*7%12)*.1)

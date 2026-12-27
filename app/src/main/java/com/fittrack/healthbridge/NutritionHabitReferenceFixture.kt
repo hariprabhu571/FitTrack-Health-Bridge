@@ -116,7 +116,8 @@ internal object NutritionHabitReferenceFixture {
         )
     }
 
-    internal val lunchExtras=mapOf("Dietary fiber (g)" to 7.6,"Sugar (g)" to 6.1,
+    // Exercise display-only rounding of a floating-point import without changing the illustrated value.
+    internal val lunchExtras=mapOf("Dietary fiber (g)" to 7.6,"Sugar (g)" to 6.100000000000001,
         "Sodium (mg)" to 680.0,"Cholesterol (mg)" to 95.0,"Saturated fat (g)" to 3.4)
 
     fun seedNutritionDay(row:JSONObject,date:LocalDate,today:LocalDate,stamp:Long,zone:ZoneId){

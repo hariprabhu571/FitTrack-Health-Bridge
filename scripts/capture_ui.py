@@ -2831,6 +2831,40 @@ def tour(root,theme,section="full"):
         # Remove the isolated created test habit, keeping all prior demo records.
         root=scroll_until(root,"Edit habit",up=True);go("Edit habit")
         go("Delete habit");require(root,"Delete Swimming?");go("Delete")
+        # Real Home regression: a configured Morning icon is independent of a
+        # pending check, and a missed outcome remains in history, not the queue.
+        root=scroll_until(root,"+ Add habit");go("+ Add habit")
+        tap(root,"Habit name");shell("input text Wake%sup%s7%sAM")
+        if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
+        root=wait_ui();root=scroll_until(root,"Choose Morning icon");go("Choose Morning icon")
+        assert any(n.get("content-desc")=="Choose Morning icon" and n.get("selected")=="true" for n in root.iter("node"))
+        go("Save");go("Home")
+        assert "4 of 6 tracked" in require(root,"Daily habit consistency").get("content-desc","")
+        wake="Wake up 7 AM"
+        root=scroll_until(root,"Mark "+wake+" complete",attempts=10)
+        row=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith(wake+", Manual pending"))
+        assert "habit icon: Morning" in row.get("content-desc",""), "Configured habit icon is not independent of status"
+        capture("home-habit-pending","Mark "+wake+" complete")
+        go(wake);go("23 Jan 2025 · Pending")
+        root=scroll_until(root,"Mark missed");go("Mark missed")
+        root=scroll_until(root,"Selected day");require(root,"Missed")
+        root=scroll_until(root,"23 Jan 2025 · Missed",up=True)
+        capture("habit-missed-history","23 Jan 2025 · Missed")
+        go("Home")
+        assert "4 of 6 tracked" in require(root,"Daily habit consistency").get("content-desc","")
+        root=scroll_until(root,"Today's habits")
+        # The known pending mindfulness item is still present, while the missed
+        # manual habit no longer has a Home row or mark-complete action.
+        root=scroll_until(root,"5 min mindfulness",attempts=10)
+        shell("input swipe 510 1750 510 570 400");root=wait_ui()
+        require(root,"5 min mindfulness")
+        assert not any(wake in ((n.get("text") or "")+" "+(n.get("content-desc") or "")) for n in root.iter("node")), "Missed habit still exposed on Home"
+        capture("home-habit-missed-hidden","5 min mindfulness")
+        go("Habits");go("Details "+wake)
+        root=scroll_until(root,"23 Jan 2025 · Missed")
+        require(root,"23 Jan 2025 · Missed")
+        root=scroll_until(root,"Edit habit",up=True);go("Edit habit")
+        go("Delete habit");require(root,"Delete "+wake+"?");go("Delete")
     if contains_section("analytics"):
         go("Measure");go("Trends & History")
         root=scroll_until(root,"Weight · 7 days")
@@ -2892,6 +2926,12 @@ def tour(root,theme,section="full"):
         require(root,"Walking calories (estimated)");require(root,"269 kcal")
         root=scroll_until(root,"No shared record");require(root,"No shared record")
         assert not any((n.get("text") or "")=="920 kcal" for n in root.iter("node")), "Food calories must not be presented as calories burned"
+        root=scroll_until(root,"Choose steps source");require(root,"Combined · 8,420 steps");require(root,"Sample Samsung Health");require(root,"8,100 steps")
+        go("Choose steps source");go("Sample Samsung Health");require(root,"8,100 steps")
+        go("Home");root=scroll_until(root,"Steps, 8,100");require(root,"Steps, 8,100")
+        tile=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Steps, 8,100"))
+        tap_node(tile);root=wait_ui();root=scroll_until(root,"Choose steps source");go("Choose steps source")
+        go("Health Connect combined");require(root,"8,420 steps")
         root=scroll_until(root,"Steps trend");require(root,"Daily recorded steps · Last 7 days")
         root=scroll_until(root,"Daily step history");require(root,"January 2025")
         root=scroll_until(root,"Thu, 23 Jan 2025 · 8,420 steps")
@@ -3141,29 +3181,40 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,historical_label,up=True);go("›")
         require(root,f"{today.strftime('%a')}, {today.day} {today.strftime('%b %Y')}")
         root=scroll_until(root,"Lunch")
-        go("Lunch");capture("nutrition-meal-detail-reference","Meal detail");require(root,"Lunch");require(root,"410 kcal");go("Close")
+        go("Lunch");capture("nutrition-meal-detail-reference","Meal detail");require(root,"Lunch");require(root,"410 kcal")
+        # The demo sugar record deliberately includes floating-point noise.
+        # Verify the rendered value rather than only requiring its label.
+        root=scroll_until(root,"6.1 g")
+        assert any(n.get("text")=="6.1 g" for n in root.iter("node")), "Imported nutrient precision not bounded"
+        go("Close")
     if contains_section("home"):
         go("Home")
         root=scroll_until(root,"7h 20m")
         tile=next(n for n in root.iter("node") if n.get("content-desc","").startswith("Sleep,"))
-        tap_node(tile);root=wait_ui();capture("sleep","Sleep Duration · 7h 20m · Target 7h 30m · Below goal · 98% of goal")
-        go("Previous sleep day");require(root,"Sleep Duration · 7h 30m");require(root,"Goal met · 100% of goal")
+        tap_node(tile);root=wait_ui();capture("sleep","Sleep Duration · 7h 20m · Target 7.5–9 h · Below goal")
+        go("Previous sleep day");require(root,"Sleep Duration · 7h 30m");require(root,"Goal met")
         go("Next sleep day");require(root,"Sleep Duration · 7h 20m")
-        go("Sleep Goal");capture("sleep-goal-editor","Sleep target (hours)")
-        tap(root,"Sleep target (hours)")
-        shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 8")
-        if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
-        root=wait_ui();go("Save");require(root,"Target 8h 00m")
+        go("Sleep Goal");capture("sleep-goal-editor","Minimum sleep (hours)");require(root,"Maximum sleep (hours)")
+        def set_sleep_field(label,value):
+            tap(root,label)
+            shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text "+value)
+            if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
+        set_sleep_field("Minimum sleep (hours)","8");root=wait_ui()
+        set_sleep_field("Maximum sleep (hours)","8.5");root=wait_ui()
+        go("Save");require(root,"Target 8–8.5 h")
         go("Quick add");go("Goals & Plan")
-        root=scroll_until(root,"Sleep target, 8h 0m");require(root,"Sleep target, 8h 0m")
+        root=scroll_until(root,"Sleep target, 8–8.5 h");go("Sleep target, 8–8.5 h")
+        require(root,"Due date (optional)")
+        set_sleep_field("Minimum sleep (hours)","7");root=wait_ui()
+        set_sleep_field("Maximum sleep (hours)","9");root=wait_ui()
+        go("Save");require(root,"Sleep target, 7–9 h")
         go("Home")
         root=scroll_until(root,"7h 20m")
         tile=next(n for n in root.iter("node") if (n.get("content-desc") or "").startswith("Sleep,"))
-        tap_node(tile);root=wait_ui();require(root,"Target 8h 00m")
-        go("Sleep Goal");tap(root,"Sleep target (hours)")
-        shell("input keyevent KEYCODE_MOVE_END; input keyevent KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL KEYCODE_DEL; input text 7.5")
-        if "mInputShown=true" in read_shell("dumpsys input_method"):shell("input keyevent BACK")
-        root=wait_ui();go("Save");require(root,"Target 7h 30m")
+        tap_node(tile);root=wait_ui();require(root,"Target 7–9 h");require(root,"Goal met")
+        go("Sleep Goal");set_sleep_field("Minimum sleep (hours)","7.5");root=wait_ui()
+        set_sleep_field("Maximum sleep (hours)","9");root=wait_ui()
+        go("Save");require(root,"Target 7.5–9 h")
         go("Monthly");capture("sleep-monthly","Monthly overview")
         require(root,"Goal met days · 8 of 23 recorded days")
         for retired in ("15 below goal","23 of 23 elapsed days recorded"):
@@ -3180,7 +3231,7 @@ def tour(root,theme,section="full"):
         root=scroll_until(root,"Wearable (Demo)");require(root,"Wearable (Demo)")
         capture("sleep-history","Wearable (Demo)")
         assert not any("Open selected sleep day" in (n.get("content-desc") or "") for n in root.iter("node")), "Removed View daily log button remains"
-        root=scroll_to_control(root,"Daily",up=True);go("Daily");require(root,"Goal met · 100% of goal")
+        root=scroll_to_control(root,"Daily",up=True);go("Daily");require(root,"Goal met")
         go("Next sleep day");require(root,"Sleep Duration · 7h 20m")
         root=scroll_until(root,"Manual Log");require(root,"Source: Wearable (Demo)");require(root,"Daily total only; sleep start and end times were not shared")
         manual=next(n for n in root.iter("node") if n.get("content-desc")=="Manual Log" and n.get("clickable")=="true")
@@ -3293,6 +3344,10 @@ def install_candidate(apk,version):
 
 def assert_candidate_empty(root):
     shot("home-empty-dark",root);require(root,"No score")
+    for label,expected in (("Steps,","no configured goal"),("Protein,","no configured goal"),("Weight,","measurement logging streak: 0 days"),("Calories,","days with meals logged: 0 days"),("Sleep,","goal streak: 0 days"),("Water,","no configured goal")):
+        root=scroll_until(root,label)
+        desc=require(root,label).get("content-desc","")
+        assert expected in desc, (label,desc)
     root=choose(root,"Measure");root=scroll_until(root,"No saved measurements");shot("measure-empty-dark",root);require(root,"No saved measurements")
     assert not any("↓" in n.get("text","") or "↑" in n.get("text","") for n in root.iter("node"))
     for name in ("Weight","BMI","BFR","Body Water","Bone Mass","BMR","Protein Rate","Physical Age",
@@ -3350,8 +3405,18 @@ def assert_demo_home_profile(root,theme):
         assert (node.get("content-desc") or "").startswith(label), "Dashboard metric card missing: "+label
         if label.startswith("Weight,"):
             assert "-0.4%" in node.get("content-desc",""), "Expected actual sample weight percentage"
+        expected={
+            "Steps":"goal streak: 1 day, includes today",
+            "Protein":"goal streak: 1 day, today not counted yet",
+            "Weight":"measurement logging streak: 91 days, includes today",
+            "Calories":"days with meals logged: 8 days, includes today",
+            "Sleep":"goal streak: 1 day, today not counted yet",
+            "Water":"goal streak: 1 day, today not counted yet",
+        }[label.split(",")[0]]
+        assert expected in node.get("content-desc",""), (label,expected,node.get("content-desc",""))
         if label.startswith("Calories,"):
-            assert "46% of goal" in node.get("content-desc",""), "Expected actual sample calorie progress"
+            assert "Logged: 46% of budget" in node.get("content-desc",""), "Expected neutral budget comparison"
+            assert "goal streak" not in node.get("content-desc","")
     root=scroll_until(root,"7h 20m",up=True);require(root,"7h 20m")
     root=scroll_until(root,"Today's habits");require(root,"Today's habits")
     root=scroll_until(root,"See all habits");require(root,"See all habits")
@@ -3510,7 +3575,8 @@ SCREENSHOT_GROUPS={
              "body-metrics","body-reference-labels-front","body-reference-labels-back","zoom","side","rear","reference","regions","selected","tape"),
     "quick": ("quick","meal-import","writers","meal","meal-saved","water","water-monthly","water-entries","water-entry","workout","workout-goal","workout-past","workout-monthly","workout-entry","sleep-entry","manual-weight","manual-weight-saved"),
     "habits": ("habits","habits-header-scrolled","habits-list","habit-new","habit-icon-preset","habits-week","habits-month","habit-detail","habit-detail-header-scrolled","habit-range",
-               "habit-selected-day","habit-colors","habit-edit","habit-water-past","habit-detail-reference","habit-quantitative-sync","habit-report-quantity"),
+               "habit-selected-day","habit-colors","habit-edit","habit-water-past","habit-detail-reference","habit-quantitative-sync","habit-report-quantity",
+               "home-habit-pending","habit-missed-history","home-habit-missed-hidden"),
     "analytics": ("analytics","manual-chart","steps-history","steps-metric-toggle","steps-history-calendar","calories-history","reports","weekly","weekly-habits","monthly-report","monthly-habits","report-exports",
                   "goals","goals-targets","target","goals-workout-target","goals-workout-shared"),
     "profile": ("display-name","scale-profile","profile-saved","settings","ai-share-range","ai-share-preview","privacy","advanced"),

@@ -61,10 +61,11 @@ internal class FitTrackCloudLocalStore(context:Context):FitTrackCloudSync.LocalS
     }
     private fun validGoal(key:String,value:String):Boolean=when{
         value.isEmpty()->true
+        key=="goal_sleepHours_max"->value.toDoubleOrNull()?.let{it.isFinite()&&it>0&&it<=24}==true
         key.startsWith("goal_due_")->runCatching{LocalDate.parse(value).toString()==value}.getOrDefault(false)
         else->value.toDoubleOrNull()?.let{it.isFinite()&&it>0}==true
     }
-    private val goals=setOf("goal_steps","goal_calories","goal_protein","goal_sleepHours","goal_water","goal_exerciseMinutes","goal_due_steps","goal_due_calories","goal_due_protein","goal_due_sleepHours","goal_due_water","goal_due_exerciseMinutes","goal_due_weight")
+    private val goals=setOf("goal_steps","goal_calories","goal_protein","goal_sleepHours","goal_sleepHours_max","goal_water","goal_exerciseMinutes","goal_due_steps","goal_due_calories","goal_due_protein","goal_due_sleepHours","goal_due_water","goal_due_exerciseMinutes","goal_due_weight")
     override fun read():Map<FitTrackCloudSync.Key,FitTrackCloudSync.Record> = onMain{readMain()}
     private fun readMain():Map<FitTrackCloudSync.Key,FitTrackCloudSync.Record>{
         guard()

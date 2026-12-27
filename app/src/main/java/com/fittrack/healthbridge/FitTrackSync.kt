@@ -96,8 +96,10 @@ object FitTrackSync {
     }
     try {
      val count = action()
-     successful++
-     if (count > 0) domainsWithData++
+     if(label!="stepSources"){
+      successful++
+      if (count > 0) domainsWithData++
+     }
      status.put(label, if (count > 0) "ok" else "no records")
     } catch (e: CancellationException) {
      throw e
@@ -132,6 +134,31 @@ object FitTrackSync {
      }
     }
     count
+   }
+
+   // Independently query each writer; raw records discover origins only and are
+   // never summed. Commit the breakdown only after every origin read succeeds.
+   // A failed breakdown read cannot invalidate the combined aggregate or prior cache.
+   domain(StepsRecord::class, "stepSources") {
+    val origins=records(StepsRecord::class).map{it.metadata.dataOrigin}.distinctBy{it.packageName}
+    val byDate=mutableMapOf<LocalDate,JSONObject>()
+    for(origin in origins){
+     val result=client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(
+      metrics=setOf(StepsRecord.COUNT_TOTAL),timeRangeFilter=localRange,
+      timeRangeSlicer=Period.ofDays(1),dataOriginFilter=setOf(origin)))
+     result.forEach{row->
+      val d=row.startTime.toLocalDate()
+      val value=row.result[StepsRecord.COUNT_TOTAL]
+      if(value!=null&&value>=0&&included(d))byDate.getOrPut(d){JSONObject()}.put(origin.packageName,value)
+     }
+    }
+    var d=first
+    while(!d.isAfter(today)){
+     val target=day(d)
+     target.put(StepSources.BREAKDOWN,byDate[d]?:JSONObject()).put(StepSources.STAMP,now.toEpochMilli())
+     d=d.plusDays(1)
+    }
+    byDate.size
    }
 
    // Distances and active energy are distinct from steps and dietary energy.

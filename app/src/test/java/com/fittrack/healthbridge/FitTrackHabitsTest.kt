@@ -59,6 +59,35 @@ class FitTrackHabitsTest {
         assertEquals(2.5,edited.target,0.0)
         assertFalse(edited.copy(customUnit="").isQuantitative)
     }
+    @Test fun homePendingListOmitsBothResolvedOutcomesButKeepsAwaitingData() {
+        val mode=FitTrackHabits.Mode.MANUAL
+        val missed=state(mode=mode,mark="MISSED")
+        assertEquals(Status.MISSED,missed)
+        val items=listOf(
+            FitTrackHabits.DailyItem("done","Done",Status.COMPLETE,mode),
+            FitTrackHabits.DailyItem("missed","Wake up 7 AM",missed,mode),
+            FitTrackHabits.DailyItem("open","Pending habit",Status.PENDING,mode),
+            FitTrackHabits.DailyItem("waiting","Steps",Status.NO_DATA,FitTrackHabits.Mode.STEPS)
+        )
+        assertEquals(listOf("open","waiting"),FitTrackHabits.pendingHomeItems(items).map{it.id})
+        val history=FitTrackHabits.summarize(items.map{it.status})
+        assertEquals(1,history.complete)
+        assertEquals(1,history.missed)
+        val resolved=items.take(2)
+        assertTrue(FitTrackHabits.pendingHomeItems(resolved).isEmpty())
+        assertEquals("No pending habits for today",FitTrackHabits.homeResolvedMessage(resolved))
+        assertEquals("All habits completed for today",FitTrackHabits.homeResolvedMessage(listOf(items.first())))
+    }
+    @Test fun homeHabitIconRespectsConfiguredVectorAndNeverUsesCompletionTick() {
+        val wake=FitTrackHabits.DailyItem("wake","Wake up 7 AM",Status.PENDING,FitTrackHabits.Mode.MANUAL)
+        assertEquals("sun",FitTrackHabits.homeHabitIcon(wake,"icon:auto"))
+        assertEquals("sun",FitTrackHabits.homeHabitIcon(wake,"✓"))
+        assertEquals("water",FitTrackHabits.homeHabitIcon(wake,"icon:water"))
+        assertEquals("lotus",FitTrackHabits.homeHabitIcon(wake,"🧘"))
+        assertEquals("goal",FitTrackHabits.homeHabitIcon(wake.copy(name="Custom task"),"icon:auto"))
+        assertEquals("shoe",FitTrackHabits.homeHabitIcon(wake.copy(mode=FitTrackHabits.Mode.STEPS),"icon:auto"))
+        assertEquals("goal",FitTrackHabits.homeHabitIcon(wake.copy(name="Custom task"),"icon:check"))
+    }
     @Test fun customUnitsMustBeCompactAndExplicit() {
         assertTrue(FitTrackHabits.validCustomUnit("km"))
         assertTrue(FitTrackHabits.validCustomUnit("minutes"))
